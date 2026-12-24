@@ -139,7 +139,10 @@ export class LingoPulseApiClient {
   constructor(config: ApiClientConfig) {
     this.baseUrl = (config.baseUrl ?? '').replace(/\/$/, '');
     this.token = config.token.trim();
-    this.fetchImpl = config.fetchImpl ?? fetch;
+    // Wrap globalThis.fetch to avoid "Failed to execute 'fetch' on 'Window': Illegal invocation"
+    // when invoked as a method (`this.fetchImpl(...)`) in browsers.
+    this.fetchImpl =
+      config.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   private async request<T>(

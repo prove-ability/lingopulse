@@ -91,4 +91,27 @@ describe('LingoPulseApiClient', () => {
       message: 'HTTP 502 error',
     });
   });
+
+  it('invokes default globalThis.fetch with globalThis receiver (prevents browser Illegal invocation)', async () => {
+    const strictFetch = function (
+      this: unknown,
+      _input: RequestInfo | URL,
+      _init?: RequestInit
+    ): Promise<Response> {
+      if (this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      return Promise.resolve(jsonRes({ ok: true, projects: [] }));
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = strictFetch as typeof fetch;
+    try {
+      const client = new LingoPulseApiClient({ token: 'lp_admin_test' });
+      const projects = await client.listProjects();
+      expect(projects).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

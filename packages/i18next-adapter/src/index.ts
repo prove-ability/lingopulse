@@ -41,7 +41,8 @@ export function createLingoPulseBackend(
   const cdnBaseUrl = (options.cdnBaseUrl ?? DEFAULT_CDN_BASE).replace(/\/$/, '');
   const unflatten = options.unflatten ?? true;
   const manifestTtlMs = options.manifestTtlMs ?? 15_000;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl: typeof fetch =
+    options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
 
   let cachedManifest: Manifest | null = null;
   let manifestExpiresAt = 0;

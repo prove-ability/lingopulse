@@ -74,7 +74,9 @@ export class LingoPulseClient {
     this.seenSampleRate = options.seenSampleRate ?? 0.02;
     this.flushIntervalMs = options.flushIntervalMs ?? 10_000;
     this.maxQueueSize = options.maxQueueSize ?? 50;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    // Wrap globalThis.fetch to prevent browser "Illegal invocation" when called via `this.fetchImpl(...)`.
+    this.fetchImpl =
+      options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.sessionId = randomId('sess');
     this.anonId = options.anonId ?? this.getOrCreateAnonId();
 
