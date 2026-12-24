@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { and, desc, eq } from 'drizzle-orm';
 import {
   environments,
+  experimentVariants,
+  experiments,
   namespaces,
   projects,
   releaseSnapshots,
@@ -11,6 +13,7 @@ import {
 } from '@lingopulse/db';
 import {
   extractPlaceholders,
+  type ActiveExperiment,
   type BundlePayload,
   type EnvironmentName,
   type Manifest,
@@ -195,6 +198,41 @@ releaseRoutes.post('/:projectId/releases', async (c) => {
     snapshotsToInsert.push({ namespaceName, locale, messages });
   }
 
+  // Collect running A/B experiments for this environment so SDKs bucket traffic immediately
+  const runningExps = await db
+    .select({
+      id: experiments.id,
+      namespace: namespaces.name,
+      stringKey: stringKeys.key,
+      trafficPercent: experiments.trafficPercent,
+    })
+    .from(experiments)
+    .innerJoin(stringKeys, eq(experiments.stringKeyId, stringKeys.id))
+    .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
+    .where(
+      and(eq(experiments.environmentId, envRow.id), eq(experiments.status, 'running'))
+    );
+
+  const activeExperiments: ActiveExperiment[] = await Promise.all(
+    runningExps.map(async (exp) => {
+      const variants = await db
+        .select()
+        .from(experimentVariants)
+        .where(eq(experimentVariants.experimentId, exp.id));
+      return {
+        id: exp.id,
+        namespace: exp.namespace,
+        stringKey: exp.stringKey,
+        trafficPercent: exp.trafficPercent,
+        variants: variants.map((v) => ({
+          key: v.variantKey,
+          weight: v.weight,
+          messages: v.messages ?? {},
+        })),
+      };
+    })
+  );
+
   const manifest: Manifest = {
     schemaVersion: 1,
     project: project.slug,
@@ -203,7 +241,7 @@ releaseRoutes.post('/:projectId/releases', async (c) => {
     publishedAt: new Date().toISOString(),
     defaultLocale: project.defaultLocale,
     locales: manifestLocales,
-    activeExperiments: [],
+    activeExperiments,
   };
 
   const [createdRelease] = await db

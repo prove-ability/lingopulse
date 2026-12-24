@@ -1,4 +1,9 @@
-import type { EnvironmentName, Manifest, QaFinding } from '@lingopulse/core';
+import type {
+  EnvironmentName,
+  EvaluatedVariantStat,
+  Manifest,
+  QaFinding,
+} from '@lingopulse/core';
 
 /**
  * Typed error raised when the LingoPulse API returns a non-2xx response.
@@ -87,6 +92,36 @@ export interface QaIssueRecord {
   status: 'open' | 'resolved' | 'ignored';
   detectedAt: string;
   resolvedAt: string | null;
+}
+
+export interface ExperimentRecord {
+  id: string;
+  environmentId: string;
+  environmentName: EnvironmentName;
+  stringKeyId: string;
+  namespace: string;
+  stringKey: string;
+  name: string;
+  status: 'draft' | 'running' | 'paused' | 'completed';
+  trafficPercent: number;
+  minSamplePerVariant: number;
+  winningVariantKey: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+  variants: Array<{
+    id: string;
+    variantKey: string;
+    weight: number;
+    messages: Record<string, string>;
+    isControl: boolean;
+    stats: EvaluatedVariantStat | null;
+  }>;
+  evaluation: {
+    minSamplePerVariant: number;
+    isSampleSufficient: boolean;
+    recommendedWinnerKey: string | null;
+  };
 }
 
 export interface ReleaseRecord {
@@ -410,6 +445,65 @@ export class LingoPulseApiClient {
       'PATCH',
       `/api/v1/projects/${encodeURIComponent(projectId)}/qa/issues/${encodeURIComponent(issueId)}`,
       { status }
+    );
+  }
+
+  async listExperiments(
+    projectId: string,
+    env?: EnvironmentName
+  ): Promise<ExperimentRecord[]> {
+    const query = env ? `?env=${encodeURIComponent(env)}` : '';
+    const res = await this.request<{ ok: true; experiments: ExperimentRecord[] }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/experiments${query}`
+    );
+    return res.experiments;
+  }
+
+  async createExperiment(
+    projectId: string,
+    input: {
+      env: EnvironmentName;
+      stringKeyId: string;
+      name: string;
+      trafficPercent: number;
+      minSamplePerVariant: number;
+      variants: Array<{
+        variantKey: string;
+        weight: number;
+        messages: Record<string, string>;
+        isControl: boolean;
+      }>;
+    }
+  ): Promise<void> {
+    await this.request(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/experiments`,
+      input
+    );
+  }
+
+  async updateExperimentStatus(
+    projectId: string,
+    expId: string,
+    status: 'draft' | 'running' | 'paused' | 'completed'
+  ): Promise<void> {
+    await this.request(
+      'PATCH',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/experiments/${encodeURIComponent(expId)}/status`,
+      { status }
+    );
+  }
+
+  async promoteExperimentWinner(
+    projectId: string,
+    expId: string,
+    variantKey: string
+  ): Promise<void> {
+    await this.request(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/experiments/${encodeURIComponent(expId)}/promote`,
+      { variantKey }
     );
   }
 }

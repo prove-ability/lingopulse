@@ -1,0 +1,261 @@
+import { Hono } from 'hono';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import {
+  environments,
+  experimentDailyStats,
+  experimentVariants,
+  experiments,
+  namespaces,
+  stringKeys,
+  translations,
+} from '@lingopulse/db';
+import {
+  evaluateExperimentStats,
+  type EnvironmentName,
+} from '@lingopulse/core';
+import { requireProjectSecret } from '../lib/auth.js';
+import { createDb } from '../lib/db.js';
+import type { Env } from '../types.js';
+
+export const experimentRoutes = new Hono<{ Bindings: Env }>();
+
+experimentRoutes.use('/:projectId/*', requireProjectSecret);
+
+/**
+ * Lists A/B experiments with variants, aggregated daily stats, and Z-test evaluation.
+ */
+experimentRoutes.get('/:projectId/experiments', async (c) => {
+  const projectId = c.req.param('projectId');
+  const envName = c.req.query('env') as EnvironmentName | undefined;
+  const db = createDb(c.env.DATABASE_URL);
+
+  const expRows = await db
+    .select({
+      id: experiments.id,
+      environmentId: experiments.environmentId,
+      environmentName: environments.name,
+      stringKeyId: experiments.stringKeyId,
+      namespace: namespaces.name,
+      stringKey: stringKeys.key,
+      name: experiments.name,
+      status: experiments.status,
+      trafficPercent: experiments.trafficPercent,
+      minSamplePerVariant: experiments.minSamplePerVariant,
+      winningVariantKey: experiments.winningVariantKey,
+      startedAt: experiments.startedAt,
+      endedAt: experiments.endedAt,
+      createdAt: experiments.createdAt,
+    })
+    .from(experiments)
+    .innerJoin(environments, eq(experiments.environmentId, environments.id))
+    .innerJoin(stringKeys, eq(experiments.stringKeyId, stringKeys.id))
+    .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
+    .where(
+      envName
+        ? and(eq(environments.projectId, projectId), eq(environments.name, envName))
+        : eq(environments.projectId, projectId)
+    )
+    .orderBy(desc(experiments.createdAt));
+
+  const results = await Promise.all(
+    expRows.map(async (exp) => {
+      const [variants, statTotals] = await Promise.all([
+        db
+          .select()
+          .from(experimentVariants)
+          .where(eq(experimentVariants.experimentId, exp.id)),
+        db
+          .select({
+            variantKey: experimentDailyStats.variantKey,
+            exposures: sql<number>`coalesce(sum(${experimentDailyStats.exposures}), 0)::int`,
+            conversions: sql<number>`coalesce(sum(${experimentDailyStats.conversions}), 0)::int`,
+          })
+          .from(experimentDailyStats)
+          .where(eq(experimentDailyStats.experimentId, exp.id))
+          .groupBy(experimentDailyStats.variantKey),
+      ]);
+
+      const totalsMap = new Map(statTotals.map((s) => [s.variantKey, s]));
+      const evaluation = evaluateExperimentStats(
+        variants.map((v) => ({
+          variantKey: v.variantKey,
+          isControl: v.isControl,
+          exposures: totalsMap.get(v.variantKey)?.exposures ?? 0,
+          conversions: totalsMap.get(v.variantKey)?.conversions ?? 0,
+        })),
+        exp.minSamplePerVariant
+      );
+
+      return {
+        ...exp,
+        variants: variants.map((v) => ({
+          ...v,
+          stats: evaluation.variants.find((e) => e.variantKey === v.variantKey) ?? null,
+        })),
+        evaluation: {
+          minSamplePerVariant: evaluation.minSamplePerVariant,
+          isSampleSufficient: evaluation.isSampleSufficient,
+          recommendedWinnerKey: evaluation.recommendedWinnerKey,
+        },
+      };
+    })
+  );
+
+  return c.json({ ok: true, experiments: results });
+});
+
+interface CreateExperimentBody {
+  env: EnvironmentName;
+  stringKeyId: string;
+  name: string;
+  trafficPercent?: number;
+  minSamplePerVariant?: number;
+  variants: Array<{
+    variantKey: string;
+    weight: number;
+    messages: Record<string, string>;
+    isControl: boolean;
+  }>;
+}
+
+experimentRoutes.post('/:projectId/experiments', async (c) => {
+  const projectId = c.req.param('projectId');
+  const body = await c.req.json<CreateExperimentBody>().catch(() => null);
+  if (
+    !body?.env ||
+    !body.stringKeyId ||
+    !body.name?.trim() ||
+    !Array.isArray(body.variants) ||
+    body.variants.length < 2
+  ) {
+    return c.json(
+      { ok: false, error: 'env, stringKeyId, name, and at least 2 variants are required' },
+      400
+    );
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const [envRow] = await db
+    .select()
+    .from(environments)
+    .where(and(eq(environments.projectId, projectId), eq(environments.name, body.env)))
+    .limit(1);
+  if (!envRow) return c.json({ ok: false, error: 'Environment not found' }, 404);
+
+  const [created] = await db
+    .insert(experiments)
+    .values({
+      environmentId: envRow.id,
+      stringKeyId: body.stringKeyId,
+      name: body.name.trim(),
+      status: 'draft',
+      trafficPercent: Math.min(100, Math.max(1, body.trafficPercent ?? 100)),
+      minSamplePerVariant: Math.max(10, body.minSamplePerVariant ?? 500),
+    })
+    .returning();
+  if (!created) return c.json({ ok: false, error: 'Failed to create experiment' }, 500);
+
+  await db.insert(experimentVariants).values(
+    body.variants.map((v) => ({
+      experimentId: created.id,
+      variantKey: v.variantKey.trim(),
+      weight: Math.max(1, v.weight),
+      messages: v.messages,
+      isControl: Boolean(v.isControl),
+    }))
+  );
+
+  return c.json({ ok: true, experiment: created }, 201);
+});
+
+interface UpdateStatusBody {
+  status: 'draft' | 'running' | 'paused' | 'completed';
+}
+
+experimentRoutes.patch('/:projectId/experiments/:expId/status', async (c) => {
+  const expId = c.req.param('expId');
+  const body = await c.req.json<UpdateStatusBody>().catch(() => null);
+  if (
+    !body ||
+    !['draft', 'running', 'paused', 'completed'].includes(body.status)
+  ) {
+    return c.json({ ok: false, error: 'Valid status required' }, 400);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const patch: Record<string, unknown> = { status: body.status };
+  if (body.status === 'running') patch.startedAt = new Date();
+  if (body.status === 'completed') patch.endedAt = new Date();
+
+  const [updated] = await db
+    .update(experiments)
+    .set(patch)
+    .where(eq(experiments.id, expId))
+    .returning();
+
+  if (!updated) return c.json({ ok: false, error: 'Experiment not found' }, 404);
+  return c.json({ ok: true, experiment: updated });
+});
+
+interface PromoteBody {
+  variantKey: string;
+}
+
+/**
+ * Promotes a chosen winning variant into `translations` as draft copy and marks
+ * the experiment completed. Publish a release afterward to ship the winner via CDN.
+ */
+experimentRoutes.post('/:projectId/experiments/:expId/promote', async (c) => {
+  const expId = c.req.param('expId');
+  const body = await c.req.json<PromoteBody>().catch(() => null);
+  if (!body?.variantKey) {
+    return c.json({ ok: false, error: 'variantKey is required' }, 400);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const [exp] = await db
+    .select()
+    .from(experiments)
+    .where(eq(experiments.id, expId))
+    .limit(1);
+  if (!exp) return c.json({ ok: false, error: 'Experiment not found' }, 404);
+
+  const [variant] = await db
+    .select()
+    .from(experimentVariants)
+    .where(
+      and(
+        eq(experimentVariants.experimentId, exp.id),
+        eq(experimentVariants.variantKey, body.variantKey)
+      )
+    )
+    .limit(1);
+  if (!variant) return c.json({ ok: false, error: 'Variant not found' }, 404);
+
+  for (const [locale, value] of Object.entries(variant.messages ?? {})) {
+    if (!value) continue;
+    await db
+      .insert(translations)
+      .values({
+        stringKeyId: exp.stringKeyId,
+        locale,
+        value,
+        status: 'approved',
+      })
+      .onConflictDoUpdate({
+        target: [translations.stringKeyId, translations.locale],
+        set: { value, status: 'approved', updatedAt: new Date() },
+      });
+  }
+
+  await db
+    .update(experiments)
+    .set({
+      status: 'completed',
+      winningVariantKey: variant.variantKey,
+      endedAt: new Date(),
+    })
+    .where(eq(experiments.id, exp.id));
+
+  return c.json({ ok: true, promotedVariant: variant.variantKey });
+});

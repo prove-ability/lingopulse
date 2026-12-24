@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { EnvironmentName } from '@lingopulse/core';
 import { ConnectPanel } from './components/ConnectPanel';
+import { ExperimentsTab } from './components/ExperimentsTab';
 import { GlossaryTab } from './components/GlossaryTab';
 import { QaTab } from './components/QaTab';
 import { SettingsTab } from './components/SettingsTab';
@@ -9,6 +10,7 @@ import {
   LingoPulseApiClient,
   LingoPulseApiError,
   type ApiKeyRecord,
+  type ExperimentRecord,
   type GlossaryTermRecord,
   type ProjectSummary,
   type QaIssueRecord,
@@ -47,6 +49,7 @@ export function App() {
   const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
   const [glossary, setGlossary] = useState<GlossaryTermRecord[]>([]);
   const [qaIssues, setQaIssues] = useState<QaIssueRecord[]>([]);
+  const [experiments, setExperiments] = useState<ExperimentRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
@@ -81,18 +84,20 @@ export function App() {
     async (projectId: string, targetEnv: EnvironmentName) => {
       setBusy(true);
       try {
-        const [s, r, k, g, q] = await Promise.all([
+        const [s, r, k, g, q, exps] = await Promise.all([
           client.getStrings(projectId),
           client.getReleases(projectId, targetEnv),
           client.listKeys(projectId),
           client.listGlossary(projectId),
           client.listQaIssues(projectId, 'open'),
+          client.listExperiments(projectId, targetEnv),
         ]);
         setStrings(s);
         setReleases(r);
         setKeys(k);
         setGlossary(g);
         setQaIssues(q);
+        setExperiments(exps);
       } catch (err) {
         setBanner({
           kind: 'err',
@@ -389,10 +394,49 @@ export function App() {
         )}
 
         {activeTab === 'experiments' && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-300">
-            Phase 4에서 활성 실험 키 한정 A/B 버킷팅, 일별 집계(`experiment_daily_stats`), 최소 표본
-            경고 UI가 연결됩니다.
-          </section>
+          <ExperimentsTab
+            env={env}
+            defaultLocale={selectedProject.defaultLocale}
+            strings={strings}
+            experiments={experiments}
+            busy={busy}
+            onCreate={async (input) => {
+              setBusy(true);
+              try {
+                await client.createExperiment(selectedProject.id, input);
+                setBanner({ kind: 'ok', text: `실험 '${input.name}' 생성 완료!` });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onStatusChange={async (expId, status) => {
+              setBusy(true);
+              try {
+                await client.updateExperimentStatus(selectedProject.id, expId, status);
+                setBanner({
+                  kind: 'ok',
+                  text: `실험 상태가 '${status}'로 변경되었습니다. (${env} 배포를 눌러 CDN에 반영하세요)`,
+                });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onPromote={async (expId, variantKey) => {
+              setBusy(true);
+              try {
+                await client.promoteExperimentWinner(selectedProject.id, expId, variantKey);
+                setBanner({
+                  kind: 'ok',
+                  text: `'${variantKey}' 문구가 승인 반영되었습니다. ${env} 배포를 누르면 라이브에 적용됩니다.`,
+                });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         )}
 
         {activeTab === 'glossary' && (
