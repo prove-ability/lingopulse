@@ -2,18 +2,35 @@
   "name": "@lingopulse/core",
   "version": "0.1.0",
   "description": "Zero-dependency runtime engine for LingoPulse i18n OTA, QA metadata, and copy A/B testing",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/prove-ability/lingopulse.git",
+    "directory": "packages/core"
+  },
   "type": "module",
-  "main": "./dist/index.js",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
-  "files": ["dist"],
+  "files": ["dist", "README.md"],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsup",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "rm -rf dist"
   }
