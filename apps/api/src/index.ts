@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { sql } from 'drizzle-orm';
+import { createDb } from './lib/db.js';
 import { releaseRoutes } from './routes/releases.js';
 import { telemetryRoutes } from './routes/telemetry.js';
 import type { Env } from './types.js';
@@ -16,6 +18,24 @@ app.get('/health', (c) =>
     runtime: 'cloudflare-workers',
   })
 );
+
+app.get('/health/db', async (c) => {
+  try {
+    const db = createDb(c.env.DATABASE_URL);
+    const result = await db.execute(
+      sql`SELECT count(*)::int AS table_count FROM information_schema.tables WHERE table_schema = 'public'`
+    );
+    const row = result.rows[0] as { table_count?: number } | undefined;
+    return c.json({
+      ok: true,
+      db: 'neon-postgres',
+      tableCount: row?.table_count ?? 0,
+    });
+  } catch (err) {
+    console.error('DB health check failed:', err);
+    return c.json({ ok: false, error: 'Database unreachable' }, 503);
+  }
+});
 
 app.route('/api/v1/sdk', telemetryRoutes);
 app.route('/api/v1/projects', releaseRoutes);
