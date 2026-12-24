@@ -2,14 +2,19 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { sql } from 'drizzle-orm';
 import { createDb } from './lib/db.js';
+import { adminRoutes } from './routes/admin.js';
+import { cdnRoutes } from './routes/cdn.js';
+import { projectRoutes } from './routes/projects.js';
 import { releaseRoutes } from './routes/releases.js';
 import { telemetryRoutes } from './routes/telemetry.js';
 import type { Env } from './types.js';
 
 const app = new Hono<{ Bindings: Env }>();
 
+app.use('/cdn/*', cors());
 app.use('/api/v1/sdk/*', cors());
 app.use('/api/v1/projects/*', cors());
+app.use('/api/v1/admin/*', cors());
 
 app.get('/health', (c) =>
   c.json({
@@ -37,7 +42,10 @@ app.get('/health/db', async (c) => {
   }
 });
 
+app.route('/cdn', cdnRoutes);
+app.route('/api/v1/admin', adminRoutes);
 app.route('/api/v1/sdk', telemetryRoutes);
+app.route('/api/v1/projects', projectRoutes);
 app.route('/api/v1/projects', releaseRoutes);
 
 export default app;

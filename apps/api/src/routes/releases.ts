@@ -15,22 +15,72 @@ import {
   type EnvironmentName,
   type Manifest,
 } from '@lingopulse/core';
+import { requireProjectSecret } from '../lib/auth.js';
 import { shortHash } from '../lib/crypto.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
 export const releaseRoutes = new Hono<{ Bindings: Env }>();
 
+releaseRoutes.use('/:projectId/*', requireProjectSecret);
+
 interface PublishBody {
   env: EnvironmentName;
   notes?: string;
 }
 
+function resolveCdnBase(reqUrl: string, configuredBase?: string): string {
+  const url = new URL(reqUrl);
+  if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') {
+    return `${url.origin}/cdn`;
+  }
+  if (configuredBase) {
+    return configuredBase.replace(/\/$/, '');
+  }
+  return `${url.origin}/cdn`;
+}
+
+/**
+ * Lists release history for a project (optionally filtered by environment name).
+ */
+releaseRoutes.get('/:projectId/releases', async (c) => {
+  const projectId = c.req.param('projectId');
+  const envName = c.req.query('env');
+  const db = createDb(c.env.DATABASE_URL);
+
+  const rows = await db
+    .select({
+      id: releases.id,
+      environmentId: releases.environmentId,
+      environmentName: environments.name,
+      activeReleaseId: environments.activeReleaseId,
+      versionNumber: releases.versionNumber,
+      notes: releases.notes,
+      bundleHashes: releases.bundleHashes,
+      publishedAt: releases.publishedAt,
+    })
+    .from(releases)
+    .innerJoin(environments, eq(releases.environmentId, environments.id))
+    .where(
+      envName
+        ? and(eq(environments.projectId, projectId), eq(environments.name, envName))
+        : eq(environments.projectId, projectId)
+    )
+    .orderBy(desc(releases.versionNumber))
+    .limit(30);
+
+  return c.json({
+    ok: true,
+    releases: rows.map((r) => ({
+      ...r,
+      isActive: r.activeReleaseId === r.id,
+    })),
+  });
+});
+
 /**
  * Publishes immutable versioned bundles to R2 via native binding,
  * validates placeholders, then swaps the short-TTL manifest pointer.
- *
- * TODO(auth): Attach session JWT or `sk_*` Secret Key middleware before production deployment.
  */
 releaseRoutes.post('/:projectId/releases', async (c) => {
   const projectId = c.req.param('projectId');
@@ -85,7 +135,11 @@ releaseRoutes.post('/:projectId/releases', async (c) => {
     const actual = extractPlaceholders(row.value);
     const missing = expected.filter((token) => !actual.includes(token));
     if (missing.length > 0) {
-      placeholderErrors.push({ key: `${row.namespaceName}:${row.key}`, locale: row.locale, missing });
+      placeholderErrors.push({
+        key: `${row.namespaceName}:${row.key}`,
+        locale: row.locale,
+        missing,
+      });
     }
 
     const groupKey = `${row.locale}::${row.namespaceName}`;
@@ -101,7 +155,7 @@ releaseRoutes.post('/:projectId/releases', async (c) => {
     );
   }
 
-  const cdnBase = c.env.CDN_BASE_URL.replace(/\/$/, '');
+  const cdnBase = resolveCdnBase(c.req.url, c.env.CDN_BASE_URL);
   const manifestLocales: Manifest['locales'] = {};
   const bundleHashes: Record<string, string> = {};
   const snapshotsToInsert: Array<{
