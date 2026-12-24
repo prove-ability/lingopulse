@@ -1,0 +1,251 @@
+import {
+  boolean,
+  date,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+export const organizations = pgTable('organizations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  plan: text('plan').notNull().default('free'),
+  aiCreditsUsed: integer('ai_credits_used').notNull().default(0),
+  aiCreditsLimit: integer('ai_credits_limit').notNull().default(1000),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const orgMembers = pgTable(
+  'org_members',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull(),
+    email: text('email').notNull(),
+    role: text('role').notNull().default('editor'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique().on(t.orgId, t.userId)]
+);
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    slug: text('slug').notNull(),
+    defaultLocale: text('default_locale').notNull().default('ko'),
+    supportedLocales: text('supported_locales').array().notNull().default(['ko', 'en']),
+    allowedOrigins: text('allowed_origins').array().notNull().default([]),
+    byokProvider: text('byok_provider'),
+    byokKeyEncrypted: text('byok_key_encrypted'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique().on(t.orgId, t.slug)]
+);
+
+export const environments = pgTable(
+  'environments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    activeReleaseId: uuid('active_release_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique().on(t.projectId, t.name)]
+);
+
+export const apiKeys = pgTable('api_keys', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  projectId: uuid('project_id')
+    .notNull()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  environmentId: uuid('environment_id').references(() => environments.id, {
+    onDelete: 'cascade',
+  }),
+  name: text('name').notNull(),
+  keyType: text('key_type').notNull(),
+  keyPrefix: text('key_prefix').notNull(),
+  keyHash: text('key_hash').notNull().unique(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const namespaces = pgTable(
+  'namespaces',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique().on(t.projectId, t.name)]
+);
+
+export const stringKeys = pgTable(
+  'string_keys',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    namespaceId: uuid('namespace_id')
+      .notNull()
+      .references(() => namespaces.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    contextNote: text('context_note'),
+    maxLength: integer('max_length'),
+    placeholders: jsonb('placeholders').$type<string[]>().notNull().default([]),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    isArchived: boolean('is_archived').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique().on(t.namespaceId, t.key)]
+);
+
+export const translations = pgTable(
+  'translations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    stringKeyId: uuid('string_key_id')
+      .notNull()
+      .references(() => stringKeys.id, { onDelete: 'cascade' }),
+    locale: text('locale').notNull(),
+    value: text('value').notNull(),
+    status: text('status').notNull().default('draft'),
+    version: integer('version').notNull().default(1),
+    updatedBy: uuid('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique().on(t.stringKeyId, t.locale)]
+);
+
+export const releases = pgTable(
+  'releases',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    versionNumber: integer('version_number').notNull(),
+    manifestJson: jsonb('manifest_json').notNull(),
+    bundleHashes: jsonb('bundle_hashes').$type<Record<string, string>>().notNull(),
+    notes: text('notes'),
+    publishedBy: uuid('published_by'),
+    publishedAt: timestamp('published_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique().on(t.environmentId, t.versionNumber)]
+);
+
+export const releaseSnapshots = pgTable(
+  'release_snapshots',
+  {
+    releaseId: uuid('release_id')
+      .notNull()
+      .references(() => releases.id, { onDelete: 'cascade' }),
+    namespaceName: text('namespace_name').notNull(),
+    locale: text('locale').notNull(),
+    messages: jsonb('messages').$type<Record<string, string>>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.releaseId, t.namespaceName, t.locale] })]
+);
+
+export const glossaryTerms = pgTable('glossary_terms', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  projectId: uuid('project_id')
+    .notNull()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  sourceTerm: text('source_term').notNull(),
+  targetLocale: text('target_locale'),
+  targetTerm: text('target_term'),
+  doNotTranslate: boolean('do_not_translate').notNull().default(false),
+  toneRule: text('tone_rule'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const qaIssues = pgTable('qa_issues', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  projectId: uuid('project_id')
+    .notNull()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  stringKeyId: uuid('string_key_id')
+    .notNull()
+    .references(() => stringKeys.id, { onDelete: 'cascade' }),
+  locale: text('locale').notNull(),
+  issueType: text('issue_type').notNull(),
+  severity: text('severity').notNull().default('warning'),
+  metadata: jsonb('metadata').notNull().default({}),
+  status: text('status').notNull().default('open'),
+  detectedAt: timestamp('detected_at', { withTimezone: true }).defaultNow().notNull(),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+});
+
+export const experiments = pgTable('experiments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  environmentId: uuid('environment_id')
+    .notNull()
+    .references(() => environments.id, { onDelete: 'cascade' }),
+  stringKeyId: uuid('string_key_id')
+    .notNull()
+    .references(() => stringKeys.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  status: text('status').notNull().default('draft'),
+  trafficPercent: integer('traffic_percent').notNull().default(100),
+  minSamplePerVariant: integer('min_sample_per_variant').notNull().default(500),
+  winningVariantKey: text('winning_variant_key'),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const experimentVariants = pgTable(
+  'experiment_variants',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    experimentId: uuid('experiment_id')
+      .notNull()
+      .references(() => experiments.id, { onDelete: 'cascade' }),
+    variantKey: text('variant_key').notNull(),
+    weight: integer('weight').notNull().default(50),
+    messages: jsonb('messages').$type<Record<string, string>>().notNull().default({}),
+    isControl: boolean('is_control').notNull().default(false),
+  },
+  (t) => [unique().on(t.experimentId, t.variantKey)]
+);
+
+export const experimentDailyStats = pgTable(
+  'experiment_daily_stats',
+  {
+    experimentId: uuid('experiment_id')
+      .notNull()
+      .references(() => experiments.id, { onDelete: 'cascade' }),
+    variantKey: text('variant_key').notNull(),
+    locale: text('locale').notNull(),
+    statDate: date('stat_date').notNull(),
+    exposures: integer('exposures').notNull().default(0),
+    conversions: integer('conversions').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.experimentId, t.variantKey, t.locale, t.statDate],
+    }),
+  ]
+);

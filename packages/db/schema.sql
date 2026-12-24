@@ -1,0 +1,207 @@
+-- LingoPulse PostgreSQL Schema (Phase 1 Core + Phase 2~4 Extensions)
+-- Designed for multi-tenant isolation, immutable CDN releases, and low-cost telemetry aggregation.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- 1. Organizations & Members (Unlimited seats per pricing strategy)
+CREATE TABLE organizations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'pro', 'growth')),
+  ai_credits_used INT NOT NULL DEFAULT 0,
+  ai_credits_limit INT NOT NULL DEFAULT 1000,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE org_members (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'editor' CHECK (role IN ('owner', 'admin', 'editor', 'viewer')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (org_id, user_id)
+);
+
+-- 2. Projects & Environments
+CREATE TABLE projects (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  default_locale TEXT NOT NULL DEFAULT 'ko',
+  supported_locales TEXT[] NOT NULL DEFAULT ARRAY['ko', 'en'],
+  allowed_origins TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  byok_provider TEXT,
+  byok_key_encrypted TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (org_id, slug)
+);
+
+CREATE TABLE environments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (name IN ('dev', 'staging', 'prod')),
+  active_release_id UUID,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (project_id, name)
+);
+
+-- 3. Separated API Keys (Publishable vs Secret, SHA-256 hash only)
+CREATE TABLE api_keys (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  environment_id UUID REFERENCES environments(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  key_type TEXT NOT NULL CHECK (key_type IN ('publishable', 'secret')),
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_api_keys_project ON api_keys(project_id) WHERE revoked_at IS NULL;
+
+-- 4. Namespaces, String Keys, and Translations
+CREATE TABLE namespaces (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (project_id, name)
+);
+
+CREATE TABLE string_keys (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  namespace_id UUID NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  context_note TEXT,
+  max_length INT,
+  placeholders JSONB NOT NULL DEFAULT '[]'::JSONB,
+  last_seen_at TIMESTAMPTZ,
+  is_archived BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (namespace_id, key)
+);
+
+CREATE INDEX idx_string_keys_project ON string_keys(project_id) WHERE is_archived = false;
+CREATE INDEX idx_string_keys_last_seen ON string_keys(project_id, last_seen_at);
+
+CREATE TABLE translations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  string_key_id UUID NOT NULL REFERENCES string_keys(id) ON DELETE CASCADE,
+  locale TEXT NOT NULL,
+  value TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'reviewed', 'approved')),
+  version INT NOT NULL DEFAULT 1,
+  updated_by UUID,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (string_key_id, locale)
+);
+
+CREATE INDEX idx_translations_key_locale ON translations(string_key_id, locale);
+
+-- 5. Immutable Releases & Instant Pointer Rollback
+CREATE TABLE releases (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  environment_id UUID NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+  version_number INT NOT NULL,
+  manifest_json JSONB NOT NULL,
+  bundle_hashes JSONB NOT NULL,
+  notes TEXT,
+  published_by UUID,
+  published_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (environment_id, version_number)
+);
+
+ALTER TABLE environments
+  ADD CONSTRAINT fk_environments_active_release
+  FOREIGN KEY (active_release_id) REFERENCES releases(id) ON DELETE SET NULL;
+
+-- Snapshot per release so DB can reproduce or diff any historical release
+CREATE TABLE release_snapshots (
+  release_id UUID NOT NULL REFERENCES releases(id) ON DELETE CASCADE,
+  namespace_name TEXT NOT NULL,
+  locale TEXT NOT NULL,
+  messages JSONB NOT NULL,
+  PRIMARY KEY (release_id, namespace_name, locale)
+);
+
+-- 6. Phase 2: Glossary & Tone Rules
+CREATE TABLE glossary_terms (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source_term TEXT NOT NULL,
+  target_locale TEXT,
+  target_term TEXT,
+  do_not_translate BOOLEAN NOT NULL DEFAULT false,
+  tone_rule TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 7. Phase 2~3: Automated & Visual QA Issues
+CREATE TABLE qa_issues (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  string_key_id UUID NOT NULL REFERENCES string_keys(id) ON DELETE CASCADE,
+  locale TEXT NOT NULL,
+  issue_type TEXT NOT NULL CHECK (
+    issue_type IN (
+      'missing_translation',
+      'placeholder_mismatch',
+      'korean_josa',
+      'glossary_violation',
+      'length_overflow',
+      'dom_overflow',
+      'dead_key',
+      'tone_mismatch'
+    )
+  ),
+  severity TEXT NOT NULL DEFAULT 'warning' CHECK (severity IN ('info', 'warning', 'error')),
+  metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'ignored', 'resolved')),
+  detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  resolved_at TIMESTAMPTZ
+);
+
+CREATE INDEX idx_qa_issues_open ON qa_issues(project_id, status) WHERE status = 'open';
+
+-- 8. Phase 4: Copy A/B Experiments & Daily Aggregated Stats
+CREATE TABLE experiments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  environment_id UUID NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+  string_key_id UUID NOT NULL REFERENCES string_keys(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'running', 'paused', 'completed')),
+  traffic_percent INT NOT NULL DEFAULT 100 CHECK (traffic_percent BETWEEN 1 AND 100),
+  min_sample_per_variant INT NOT NULL DEFAULT 500,
+  winning_variant_key TEXT,
+  started_at TIMESTAMPTZ,
+  ended_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE experiment_variants (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  experiment_id UUID NOT NULL REFERENCES experiments(id) ON DELETE CASCADE,
+  variant_key TEXT NOT NULL,
+  weight INT NOT NULL DEFAULT 50 CHECK (weight > 0),
+  messages JSONB NOT NULL DEFAULT '{}'::JSONB,
+  is_control BOOLEAN NOT NULL DEFAULT false,
+  UNIQUE (experiment_id, variant_key)
+);
+
+-- Daily rollup avoids storing massive raw impression logs in Postgres
+CREATE TABLE experiment_daily_stats (
+  experiment_id UUID NOT NULL REFERENCES experiments(id) ON DELETE CASCADE,
+  variant_key TEXT NOT NULL,
+  locale TEXT NOT NULL,
+  stat_date DATE NOT NULL,
+  exposures INT NOT NULL DEFAULT 0,
+  conversions INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (experiment_id, variant_key, locale, stat_date)
+);
