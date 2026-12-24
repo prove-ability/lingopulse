@@ -1,0 +1,94 @@
+import { describe, expect, it, vi } from 'vitest';
+import { LingoPulseApiClient, LingoPulseApiError } from '../api.js';
+
+function jsonRes(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('LingoPulseApiClient', () => {
+  it('attaches Bearer token header and parses project list cleanly', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonRes({
+        ok: true,
+        projects: [
+          {
+            id: 'proj_1',
+            orgId: 'org_1',
+            name: 'My SaaS',
+            slug: 'my-saas',
+            defaultLocale: 'ko',
+            supportedLocales: ['ko', 'en'],
+            createdAt: '2026-12-24T00:00:00Z',
+          },
+        ],
+      })
+    );
+
+    const client = new LingoPulseApiClient({
+      baseUrl: 'http://127.0.0.1:8787',
+      token: 'lp_admin_secret',
+      fetchImpl: fetchMock,
+    });
+
+    const projects = await client.listProjects();
+    expect(projects).toHaveLength(1);
+    expect(projects[0]?.slug).toBe('my-saas');
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('http://127.0.0.1:8787/api/v1/admin/projects');
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer lp_admin_secret'
+    );
+  });
+
+  it('surfaces structured 422 placeholder validation details via LingoPulseApiError', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonRes(
+        {
+          ok: false,
+          error: 'Placeholder validation failed',
+          details: [{ key: 'common:checkout.cta', locale: 'en', missing: ['planName'] }],
+        },
+        422
+      )
+    );
+
+    const client = new LingoPulseApiClient({
+      token: 'sk_live_abc',
+      fetchImpl: fetchMock,
+    });
+
+    try {
+      await client.publishRelease('proj_1', 'prod', 'v1');
+      expect.unreachable('Expected publishRelease to throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(LingoPulseApiError);
+      const apiErr = err as LingoPulseApiError;
+      expect(apiErr.status).toBe(422);
+      expect(apiErr.message).toBe('Placeholder validation failed');
+      expect(apiErr.details).toEqual([
+        { key: 'common:checkout.cta', locale: 'en', missing: ['planName'] },
+      ]);
+    }
+  });
+
+  it('handles non-JSON error responses gracefully without crashing', async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response('Bad Gateway', { status: 502 })
+    );
+
+    const client = new LingoPulseApiClient({
+      token: 'sk_live_abc',
+      fetchImpl: fetchMock,
+    });
+
+    await expect(client.getStrings('proj_1')).rejects.toMatchObject({
+      name: 'LingoPulseApiError',
+      status: 502,
+      message: 'HTTP 502 error',
+    });
+  });
+});

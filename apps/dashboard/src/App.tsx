@@ -1,110 +1,247 @@
-import { useState } from 'react';
-import { extractPlaceholders, interpolate } from '@lingopulse/core';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { EnvironmentName } from '@lingopulse/core';
+import { ConnectPanel } from './components/ConnectPanel';
+import { QaTab } from './components/QaTab';
+import { SettingsTab } from './components/SettingsTab';
+import { StringsTab } from './components/StringsTab';
+import {
+  LingoPulseApiClient,
+  LingoPulseApiError,
+  type ApiKeyRecord,
+  type ProjectSummary,
+  type ReleaseRecord,
+  type StringItem,
+} from './lib/api';
 
 type Tab = 'strings' | 'qa' | 'experiments' | 'glossary' | 'settings';
 
-interface StringRow {
-  namespace: string;
-  key: string;
-  placeholders: string[];
-  ko: string;
-  en: string;
-  context: string;
-}
+const SESSION_TOKEN_KEY = 'lp_dashboard_token';
+const SESSION_BASE_KEY = 'lp_dashboard_base_url';
 
-const INITIAL_ROWS: StringRow[] = [
-  {
-    namespace: 'common',
-    key: 'checkout.cta',
-    placeholders: ['planName'],
-    ko: '{planName} {planName|으로/로} 시작하기',
-    en: 'Start with {planName}',
-    context: '결제 메인 버튼 (짧은 문구 권장)',
-  },
-  {
-    namespace: 'common',
-    key: 'greeting',
-    placeholders: ['name'],
-    ko: '안녕하세요, {name}님!',
-    en: 'Hello, {name}!',
-    context: '대시보드 상단 인사말',
-  },
-  {
-    namespace: 'common',
-    key: 'nav.pricing',
-    placeholders: [],
-    ko: '요금제',
-    en: 'Pricing',
-    context: '상단 네비게이션 메뉴',
-  },
-];
-
-const NAV_ITEMS: Array<{ id: Tab; label: string; badge?: string }> = [
+const NAV_ITEMS: Array<{ id: Tab; label: string }> = [
   { id: 'strings', label: '문구 & 번역 (A)' },
-  { id: 'qa', label: 'QA 센터 (B)', badge: '예시' },
+  { id: 'qa', label: 'QA 센터 (B)' },
   { id: 'experiments', label: '실험실 (C)' },
   { id: 'glossary', label: '용어집 & AI 규칙' },
-  { id: 'settings', label: '설정 & SDK 연동' },
+  { id: 'settings', label: '릴리스 · 키 · 설정' },
 ];
 
 export function App() {
+  const [token, setToken] = useState<string>(
+    () => sessionStorage.getItem(SESSION_TOKEN_KEY) ?? ''
+  );
+  const [apiBaseUrl, setApiBaseUrl] = useState<string>(
+    () => sessionStorage.getItem(SESSION_BASE_KEY) ?? ''
+  );
+  const [connected, setConnected] = useState(false);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [env, setEnv] = useState<EnvironmentName>('prod');
   const [activeTab, setActiveTab] = useState<Tab>('strings');
-  const [rows, setRows] = useState<StringRow[]>(INITIAL_ROWS);
-  const [releaseVersion, setReleaseVersion] = useState(42);
-  const [samplePlan, setSamplePlan] = useState('프로');
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const missingPlaceholderRows = rows.flatMap((row) => {
-    const koMissing = row.placeholders.filter((p) => !extractPlaceholders(row.ko).includes(p));
-    const enMissing = row.placeholders.filter((p) => !extractPlaceholders(row.en).includes(p));
-    const issues: string[] = [];
-    if (koMissing.length > 0) issues.push(`${row.key} (ko): 누락 ${koMissing.join(', ')}`);
-    if (enMissing.length > 0) issues.push(`${row.key} (en): 누락 ${enMissing.join(', ')}`);
-    return issues;
-  });
+  const [strings, setStrings] = useState<StringItem[]>([]);
+  const [releases, setReleases] = useState<ReleaseRecord[]>([]);
+  const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  function updateRow(index: number, field: 'ko' | 'en', value: string) {
-    setRows((prev) =>
-      prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
-    );
+  const client = useMemo(
+    () => new LingoPulseApiClient({ token, baseUrl: apiBaseUrl }),
+    [token, apiBaseUrl]
+  );
+
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === selectedProjectId) ?? null,
+    [projects, selectedProjectId]
+  );
+
+  const activeRelease = useMemo(
+    () => releases.find((r) => r.isActive) ?? null,
+    [releases]
+  );
+
+  const qaErrorCount = useMemo(
+    () =>
+      strings.reduce(
+        (sum, item) => sum + Object.keys(item.qa.missingPlaceholders).length,
+        0
+      ),
+    [strings]
+  );
+
+  const refreshProjectData = useCallback(
+    async (projectId: string, targetEnv: EnvironmentName) => {
+      setBusy(true);
+      try {
+        const [s, r, k] = await Promise.all([
+          client.getStrings(projectId),
+          client.getReleases(projectId, targetEnv),
+          client.listKeys(projectId),
+        ]);
+        setStrings(s);
+        setReleases(r);
+        setKeys(k);
+      } catch (err) {
+        setBanner({
+          kind: 'err',
+          text: err instanceof Error ? err.message : '프로젝트 데이터 로드 실패',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client]
+  );
+
+  useEffect(() => {
+    if (selectedProjectId && connected) {
+      void refreshProjectData(selectedProjectId, env);
+    }
+  }, [selectedProjectId, env, connected, refreshProjectData]);
+
+  async function handleConnect(nextToken: string, nextBaseUrl: string) {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const nextClient = new LingoPulseApiClient({ token: nextToken, baseUrl: nextBaseUrl });
+      const list = await nextClient.listProjects();
+      sessionStorage.setItem(SESSION_TOKEN_KEY, nextToken);
+      sessionStorage.setItem(SESSION_BASE_KEY, nextBaseUrl);
+      setToken(nextToken);
+      setApiBaseUrl(nextBaseUrl);
+      setProjects(list);
+      setConnected(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function handlePublish() {
-    if (missingPlaceholderRows.length > 0) {
-      setStatusMessage('배포 차단: 누락된 변수(placeholder)를 먼저 수정하세요.');
-      return;
+  async function handleBootstrap(input: {
+    orgSlug: string;
+    projectSlug: string;
+    projectName: string;
+  }) {
+    setBusy(true);
+    try {
+      const res = await client.bootstrapProject(input);
+      const list = await client.listProjects();
+      setProjects(list);
+      setBanner({ kind: 'ok', text: `프로젝트 '${res.project.slug}' 생성 완료!` });
+      return res;
+    } finally {
+      setBusy(false);
     }
-    setReleaseVersion((v) => v + 1);
-    setStatusMessage(`v${releaseVersion + 1} 배포 시뮬레이션 완료 (R2 manifest 포인터 갱신 예정)`);
+  }
+
+  async function handlePublish() {
+    if (!selectedProject) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await client.publishRelease(selectedProject.id, env);
+      setBanner({
+        kind: 'ok',
+        text: `${env} v${res.manifest.releaseVersion} 배포 완료! (R2 manifest 갱신됨)`,
+      });
+      await refreshProjectData(selectedProject.id, env);
+    } catch (err) {
+      if (err instanceof LingoPulseApiError && err.status === 422) {
+        setBanner({
+          kind: 'err',
+          text: `배포 차단 (422): 변수(placeholder) 누락 항목을 QA 센터에서 확인하세요.`,
+        });
+      } else {
+        setBanner({
+          kind: 'err',
+          text: err instanceof Error ? err.message : '배포 실패',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!connected || !selectedProject) {
+    return (
+      <div className="min-h-screen bg-slate-950 px-4 text-slate-100">
+        <ConnectPanel
+          token={token}
+          apiBaseUrl={apiBaseUrl}
+          connected={connected}
+          loading={busy}
+          projects={projects}
+          selectedProjectId={selectedProjectId}
+          onConnect={handleConnect}
+          onSelectProject={(id) => {
+            setSelectedProjectId(id);
+            setBanner(null);
+          }}
+          onBootstrap={handleBootstrap}
+        />
+      </div>
+    );
   }
 
   return (
     <div className="flex min-h-screen bg-slate-950 text-slate-100">
-      <aside className="w-60 shrink-0 border-r border-slate-800 bg-slate-900/60 p-4">
-        <div className="mb-6">
-          <div className="text-lg font-bold tracking-tight text-indigo-400">LingoPulse</div>
-          <div className="text-xs text-slate-400">my-saas · prod · v{releaseVersion}</div>
+      <aside className="flex w-64 shrink-0 flex-col justify-between border-r border-slate-800 bg-slate-900/60 p-4">
+        <div>
+          <div className="mb-5">
+            <div className="text-lg font-bold tracking-tight text-indigo-400">LingoPulse</div>
+            <div className="mt-0.5 text-xs text-slate-300">{selectedProject.name}</div>
+            <div className="font-mono text-[11px] text-slate-500">
+              {selectedProject.slug} · {env} ·{' '}
+              {activeRelease ? `v${activeRelease.versionNumber}` : '미배포'}
+            </div>
+          </div>
+
+          <div className="mb-4 flex gap-1 rounded-lg bg-slate-950 p-1 text-xs">
+            {(['dev', 'staging', 'prod'] as const).map((eName) => (
+              <button
+                key={eName}
+                type="button"
+                onClick={() => setEnv(eName)}
+                className={`flex-1 rounded py-1 font-medium transition ${
+                  env === eName
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {eName}
+              </button>
+            ))}
+          </div>
+
+          <nav className="space-y-1">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
+                  activeTab === item.id
+                    ? 'bg-indigo-600/20 font-medium text-indigo-300'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <span>{item.label}</span>
+                {item.id === 'qa' && qaErrorCount > 0 && (
+                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                    {qaErrorCount}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
         </div>
-        <nav className="space-y-1">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
-                activeTab === item.id
-                  ? 'bg-indigo-600/20 font-medium text-indigo-300'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <span>{item.label}</span>
-              {item.badge && (
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
+
+        <button
+          type="button"
+          onClick={() => setSelectedProjectId(null)}
+          className="rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+        >
+          ← 프로젝트 전환 / 연결 설정
+        </button>
       </aside>
 
       <main className="flex-1 p-8">
@@ -113,130 +250,145 @@ export function App() {
             <h1 className="text-2xl font-semibold">
               {NAV_ITEMS.find((i) => i.id === activeTab)?.label}
             </h1>
-            <p className="mt-1 text-sm text-slate-400">
-              Vite + React SPA · Hono API (Workers) · R2 CDN · Neon PostgreSQL
+            <p className="mt-1 text-xs text-slate-400">
+              실시간 Neon PostgreSQL · Cloudflare R2 CDN · Hono Workers API 연결됨
             </p>
           </div>
           <div className="flex items-center gap-3">
             <button
-              onClick={() => {
-                if (releaseVersion > 1) {
-                  setReleaseVersion((v) => v - 1);
-                  setStatusMessage(`v${releaseVersion - 1} 롤백 시뮬레이션 완료`);
-                }
-              }}
-              className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+              type="button"
+              disabled={busy}
+              onClick={() => void refreshProjectData(selectedProject.id, env)}
+              className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-40"
             >
-              이전 버전 롤백
+              새로고침
             </button>
             <button
-              onClick={handlePublish}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+              type="button"
+              disabled={busy}
+              onClick={() => void handlePublish()}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
-              prod 배포 (v{releaseVersion + 1})
+              {env} 배포 ({activeRelease ? `v${activeRelease.versionNumber + 1}` : 'v1'})
             </button>
           </div>
         </header>
 
-        {statusMessage && (
+        {banner && (
           <div
             className={`mb-5 rounded-lg border px-4 py-2.5 text-sm ${
-              statusMessage.startsWith('배포 차단')
+              banner.kind === 'err'
                 ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
                 : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
             }`}
           >
-            {statusMessage}
+            {banner.text}
           </div>
         )}
 
         {activeTab === 'strings' && (
-          <section className="space-y-4">
-            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-sm">
-              <span className="text-slate-400">한국어 조사 실시간 미리보기 (`planName`):</span>
-              <input
-                value={samplePlan}
-                onChange={(e) => setSamplePlan(e.target.value)}
-                className="w-32 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-100"
-              />
-              <span className="font-medium text-indigo-300">
-                → {interpolate(rows[0]?.ko ?? '', { planName: samplePlan })}
-              </span>
-            </div>
-
-            <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/50">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-800 bg-slate-900 text-xs uppercase text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3">Key / 맥락</th>
-                    <th className="px-4 py-3">한국어 (ko)</th>
-                    <th className="px-4 py-3">English (en)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800">
-                  {rows.map((row, idx) => (
-                    <tr key={`${row.namespace}:${row.key}`}>
-                      <td className="px-4 py-3 align-top">
-                        <div className="font-mono text-xs text-indigo-300">{row.key}</div>
-                        <div className="mt-1 text-xs text-slate-500">{row.context}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <input
-                          value={row.ko}
-                          onChange={(e) => updateRow(idx, 'ko', e.target.value)}
-                          className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm"
-                        />
-                      </td>
-                      <td className="px-4 py-3">
-                        <input
-                          value={row.en}
-                          onChange={(e) => updateRow(idx, 'en', e.target.value)}
-                          className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm"
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <StringsTab
+            locales={selectedProject.supportedLocales}
+            items={strings}
+            busy={busy}
+            onSaveString={async (input) => {
+              setBusy(true);
+              try {
+                await client.upsertString(selectedProject.id, input);
+                setBanner({ kind: 'ok', text: `저장됨: ${input.namespace}:${input.key}` });
+                await refreshProjectData(selectedProject.id, env);
+              } catch (err) {
+                setBanner({
+                  kind: 'err',
+                  text: err instanceof Error ? err.message : '저장 실패',
+                });
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onArchiveString={async (keyId) => {
+              setBusy(true);
+              try {
+                await client.archiveString(selectedProject.id, keyId);
+                setBanner({ kind: 'ok', text: '키가 아카이브되었습니다.' });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onImportJson={async (input) => {
+              setBusy(true);
+              try {
+                const res = await client.importJson(selectedProject.id, input);
+                setBanner({
+                  kind: 'ok',
+                  text: `${input.locale} (${input.namespace}) ${res.imported}개 키 임포트 완료!`,
+                });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         )}
 
         {activeTab === 'qa' && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
-            <h2 className="mb-3 text-base font-medium">실시간 변수(Placeholder) 검증</h2>
-            {missingPlaceholderRows.length === 0 ? (
-              <p className="text-sm text-emerald-400">
-                모든 번역의 필수 변수가 정상 유지되고 있습니다.
-              </p>
-            ) : (
-              <ul className="space-y-2 text-sm text-rose-300">
-                {missingPlaceholderRows.map((msg) => (
-                  <li key={msg} className="rounded bg-rose-500/10 px-3 py-2">
-                    {msg}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <QaTab items={strings} locales={selectedProject.supportedLocales} />
         )}
 
         {activeTab === 'experiments' && (
           <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-300">
-            Phase 4에서 활성 실험 키 한정 A/B 버킷팅, 일별 집계(`experiment_daily_stats`), 최소 표본 경고 UI가 연결됩니다.
+            Phase 4에서 활성 실험 키 한정 A/B 버킷팅, 일별 집계(`experiment_daily_stats`), 최소 표본
+            경고 UI가 연결됩니다.
           </section>
         )}
 
         {activeTab === 'glossary' && (
           <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-300">
-            Phase 2에서 브랜드 용어집, 금지어, 말투(해요체/하십시오체) 규칙 및 AI 맥락 번역 연동이 추가됩니다.
+            Phase 2에서 브랜드 용어집, 금지어, 말투(해요체/하십시오체) 규칙 및 AI 맥락 번역 연동이
+            추가됩니다.
           </section>
         )}
 
         {activeTab === 'settings' && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-300">
-            API 키(`pk_*` / `sk_*`), 허용 Origin 목록, JSON 임포트/익스포트, BYOK AI 키 설정 화면이 들어갑니다.
-          </section>
+          <SettingsTab
+            project={selectedProject}
+            env={env}
+            releases={releases}
+            keys={keys}
+            busy={busy}
+            onRollback={async (releaseId) => {
+              setBusy(true);
+              try {
+                const res = await client.rollbackRelease(selectedProject.id, releaseId);
+                setBanner({ kind: 'ok', text: `v${res.rolledBackTo}로 즉시 롤백 완료!` });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onCreateKey={async (input) => {
+              setBusy(true);
+              try {
+                const res = await client.createKey(selectedProject.id, input);
+                setBanner({ kind: 'ok', text: `새 ${input.keyType} 키가 발급되었습니다.` });
+                await refreshProjectData(selectedProject.id, env);
+                return res.rawKey;
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onRevokeKey={async (keyId) => {
+              setBusy(true);
+              try {
+                await client.revokeKey(selectedProject.id, keyId);
+                setBanner({ kind: 'ok', text: 'API 키가 폐기되었습니다.' });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         )}
       </main>
     </div>

@@ -1,0 +1,270 @@
+import type { EnvironmentName, Manifest } from '@lingopulse/core';
+
+/**
+ * Typed error raised when the LingoPulse API returns a non-2xx response.
+ * `details` carries structured diagnostics such as 422 placeholder mismatches.
+ */
+export class LingoPulseApiError extends Error {
+  readonly status: number;
+  readonly details?: unknown;
+
+  constructor(message: string, status: number, details?: unknown) {
+    super(message);
+    this.name = 'LingoPulseApiError';
+    this.status = status;
+    this.details = details;
+  }
+}
+
+export interface ProjectSummary {
+  id: string;
+  orgId: string;
+  name: string;
+  slug: string;
+  defaultLocale: string;
+  supportedLocales: string[];
+  createdAt: string;
+}
+
+export interface TranslationEntry {
+  value: string;
+  status: string;
+  version: number;
+}
+
+export interface StringItem {
+  id: string;
+  namespace: string;
+  key: string;
+  contextNote: string | null;
+  maxLength: number | null;
+  placeholders: string[];
+  lastSeenAt: string | null;
+  updatedAt: string;
+  translations: Record<string, TranslationEntry>;
+  qa: {
+    missingPlaceholders: Record<string, string[]>;
+  };
+}
+
+export interface ReleaseRecord {
+  id: string;
+  environmentId: string;
+  environmentName: EnvironmentName;
+  versionNumber: number;
+  notes: string | null;
+  bundleHashes: Record<string, string>;
+  publishedAt: string;
+  isActive: boolean;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  name: string;
+  keyType: 'publishable' | 'secret';
+  keyPrefix: string;
+  environmentId: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+export interface BootstrapResponse {
+  ok: true;
+  project: ProjectSummary;
+  keys: {
+    publishableKey: string;
+    secretKey: string;
+    warning: string;
+  };
+}
+
+export interface PublishResponse {
+  ok: true;
+  release: {
+    id: string;
+    versionNumber: number;
+    publishedAt: string;
+  };
+  manifest: Manifest;
+}
+
+export interface ApiClientConfig {
+  /** Leave empty in Vite dev to use the `/api` -> `127.0.0.1:8787` proxy. */
+  baseUrl?: string;
+  token: string;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Strict TypeScript client for the LingoPulse Hono Workers API.
+ *
+ * NOTE for maintainers/agents:
+ * - In Phase 1, authentication uses either `ADMIN_BOOTSTRAP_TOKEN` (for listing/bootstrapping
+ *   projects) or a project-scoped `sk_*` secret key (for project CRUD/releases).
+ * - Never persist raw tokens to source code; the dashboard stores them in `sessionStorage` only.
+ */
+export class LingoPulseApiClient {
+  private readonly baseUrl: string;
+  private readonly token: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(config: ApiClientConfig) {
+    this.baseUrl = (config.baseUrl ?? '').replace(/\/$/, '');
+    this.token = config.token.trim();
+    this.fetchImpl = config.fetchImpl ?? fetch;
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (this.token) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    const text = await res.text();
+    let parsed: Record<string, unknown> | null = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!res.ok) {
+      const msg =
+        (typeof parsed?.error === 'string' && parsed.error) ||
+        `HTTP ${res.status} error`;
+      throw new LingoPulseApiError(msg, res.status, parsed?.details);
+    }
+
+    return parsed as T;
+  }
+
+  async listProjects(): Promise<ProjectSummary[]> {
+    const res = await this.request<{ ok: true; projects: ProjectSummary[] }>(
+      'GET',
+      '/api/v1/admin/projects'
+    );
+    return res.projects;
+  }
+
+  async bootstrapProject(input: {
+    orgSlug: string;
+    orgName?: string;
+    projectSlug: string;
+    projectName?: string;
+    defaultLocale?: string;
+    supportedLocales?: string[];
+  }): Promise<BootstrapResponse> {
+    return this.request<BootstrapResponse>('POST', '/api/v1/admin/bootstrap', input);
+  }
+
+  async getStrings(projectId: string, namespace?: string): Promise<StringItem[]> {
+    const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    const res = await this.request<{ ok: true; items: StringItem[] }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/strings${query}`
+    );
+    return res.items;
+  }
+
+  async upsertString(
+    projectId: string,
+    input: {
+      namespace?: string;
+      key: string;
+      contextNote?: string;
+      translations: Record<string, string>;
+    }
+  ): Promise<{ ok: true; id: string; namespace: string; key: string }> {
+    return this.request(
+      'PUT',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/strings`,
+      input
+    );
+  }
+
+  async archiveString(projectId: string, keyId: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/strings/${encodeURIComponent(keyId)}`
+    );
+  }
+
+  async importJson(
+    projectId: string,
+    input: { locale: string; namespace: string; messages: Record<string, unknown> }
+  ): Promise<{ ok: true; imported: number }> {
+    return this.request(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/import`,
+      input
+    );
+  }
+
+  async getReleases(projectId: string, env?: EnvironmentName): Promise<ReleaseRecord[]> {
+    const query = env ? `?env=${encodeURIComponent(env)}` : '';
+    const res = await this.request<{ ok: true; releases: ReleaseRecord[] }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/releases${query}`
+    );
+    return res.releases;
+  }
+
+  async publishRelease(
+    projectId: string,
+    env: EnvironmentName,
+    notes?: string
+  ): Promise<PublishResponse> {
+    return this.request<PublishResponse>(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/releases`,
+      { env, notes }
+    );
+  }
+
+  async rollbackRelease(
+    projectId: string,
+    releaseId: string
+  ): Promise<{ ok: true; rolledBackTo: number }> {
+    return this.request(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(releaseId)}/rollback`,
+      {}
+    );
+  }
+
+  async listKeys(projectId: string): Promise<ApiKeyRecord[]> {
+    const res = await this.request<{ ok: true; keys: ApiKeyRecord[] }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/keys`
+    );
+    return res.keys;
+  }
+
+  async createKey(
+    projectId: string,
+    input: { name: string; keyType: 'publishable' | 'secret'; envTag?: 'live' | 'stg' | 'dev' }
+  ): Promise<{ ok: true; key: ApiKeyRecord; rawKey: string }> {
+    return this.request(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/keys`,
+      input
+    );
+  }
+
+  async revokeKey(projectId: string, keyId: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}`
+    );
+  }
+}
