@@ -75,6 +75,20 @@ export interface AiTranslateResponse {
   }>;
 }
 
+export interface QaIssueRecord {
+  id: string;
+  stringKeyId: string;
+  namespace: string;
+  key: string;
+  locale: string;
+  issueType: string;
+  severity: string;
+  metadata: Record<string, unknown>;
+  status: 'open' | 'resolved' | 'ignored';
+  detectedAt: string;
+  resolvedAt: string | null;
+}
+
 export interface ReleaseRecord {
   id: string;
   environmentId: string;
@@ -362,6 +376,40 @@ export class LingoPulseApiClient {
         dryRun: input.dryRun,
       },
       extraHeaders
+    );
+  }
+
+  async createEditSession(
+    projectId: string,
+    input: { allowedOrigin?: string; ttlSeconds?: number } = {}
+  ): Promise<{ ok: true; token: string; expiresAt: string }> {
+    return this.request(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/edit-sessions`,
+      input
+    );
+  }
+
+  async listQaIssues(
+    projectId: string,
+    status: 'open' | 'resolved' | 'ignored' | 'all' = 'open'
+  ): Promise<QaIssueRecord[]> {
+    const res = await this.request<{ ok: true; issues: QaIssueRecord[] }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/qa/issues?status=${encodeURIComponent(status)}`
+    );
+    return res.issues;
+  }
+
+  async updateQaIssueStatus(
+    projectId: string,
+    issueId: string,
+    status: 'open' | 'resolved' | 'ignored'
+  ): Promise<void> {
+    await this.request(
+      'PATCH',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/qa/issues/${encodeURIComponent(issueId)}`,
+      { status }
     );
   }
 }

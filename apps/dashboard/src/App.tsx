@@ -11,6 +11,7 @@ import {
   type ApiKeyRecord,
   type GlossaryTermRecord,
   type ProjectSummary,
+  type QaIssueRecord,
   type ReleaseRecord,
   type StringItem,
 } from './lib/api';
@@ -45,6 +46,7 @@ export function App() {
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
   const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
   const [glossary, setGlossary] = useState<GlossaryTermRecord[]>([]);
+  const [qaIssues, setQaIssues] = useState<QaIssueRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
@@ -65,29 +67,32 @@ export function App() {
 
   const qaErrorCount = useMemo(
     () =>
+      qaIssues.length +
       strings.reduce(
         (sum, item) =>
           sum +
           Object.values(item.qa.findings ?? {}).reduce((inner, list) => inner + list.length, 0),
         0
       ),
-    [strings]
+    [strings, qaIssues]
   );
 
   const refreshProjectData = useCallback(
     async (projectId: string, targetEnv: EnvironmentName) => {
       setBusy(true);
       try {
-        const [s, r, k, g] = await Promise.all([
+        const [s, r, k, g, q] = await Promise.all([
           client.getStrings(projectId),
           client.getReleases(projectId, targetEnv),
           client.listKeys(projectId),
           client.listGlossary(projectId),
+          client.listQaIssues(projectId, 'open'),
         ]);
         setStrings(s);
         setReleases(r);
         setKeys(k);
         setGlossary(g);
+        setQaIssues(q);
       } catch (err) {
         setBanner({
           kind: 'err',
@@ -340,7 +345,47 @@ export function App() {
         )}
 
         {activeTab === 'qa' && (
-          <QaTab items={strings} locales={selectedProject.supportedLocales} />
+          <QaTab
+            items={strings}
+            locales={selectedProject.supportedLocales}
+            persistedIssues={qaIssues}
+            busy={busy}
+            onLaunchInContext={async (targetUrl) => {
+              setBusy(true);
+              try {
+                const parsed = new URL(targetUrl);
+                const session = await client.createEditSession(selectedProject.id, {
+                  allowedOrigin: parsed.origin,
+                });
+                parsed.searchParams.set('lp_edit_token', session.token);
+                window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+                setBanner({
+                  kind: 'ok',
+                  text: `라이브 편집 세션 발급 완료 (만료: ${new Date(session.expiresAt).toLocaleTimeString()})`,
+                });
+              } catch (err) {
+                setBanner({
+                  kind: 'err',
+                  text: err instanceof Error ? err.message : '편집 세션 발급 실패',
+                });
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onUpdateIssueStatus={async (issueId, status) => {
+              setBusy(true);
+              try {
+                await client.updateQaIssueStatus(selectedProject.id, issueId, status);
+                setBanner({
+                  kind: 'ok',
+                  text: status === 'resolved' ? 'QA 이슈를 해결 처리했습니다.' : 'QA 이슈를 무시 처리했습니다.',
+                });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         )}
 
         {activeTab === 'experiments' && (

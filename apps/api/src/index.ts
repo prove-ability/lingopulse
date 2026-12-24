@@ -5,8 +5,13 @@ import { createDb } from './lib/db.js';
 import { adminRoutes } from './routes/admin.js';
 import { aiRoutes } from './routes/ai.js';
 import { cdnRoutes } from './routes/cdn.js';
+import {
+  projectEditSessionRoutes,
+  publicEditSessionRoutes,
+} from './routes/editSessions.js';
 import { glossaryRoutes } from './routes/glossary.js';
 import { projectRoutes } from './routes/projects.js';
+import { qaRoutes } from './routes/qa.js';
 import { releaseRoutes } from './routes/releases.js';
 import { telemetryRoutes } from './routes/telemetry.js';
 import type { Env } from './types.js';
@@ -17,6 +22,7 @@ app.use('/cdn/*', cors());
 app.use('/api/v1/sdk/*', cors());
 app.use('/api/v1/projects/*', cors());
 app.use('/api/v1/admin/*', cors());
+app.use('/api/v1/edit-sessions/*', cors());
 
 app.get('/health', (c) =>
   c.json({
@@ -51,5 +57,8 @@ app.route('/api/v1/projects', projectRoutes);
 app.route('/api/v1/projects', releaseRoutes);
 app.route('/api/v1/projects', glossaryRoutes);
 app.route('/api/v1/projects', aiRoutes);
+app.route('/api/v1/projects', qaRoutes);
+app.route('/api/v1/projects', projectEditSessionRoutes);
+app.route('/api/v1/edit-sessions', publicEditSessionRoutes);
 
 export default app;

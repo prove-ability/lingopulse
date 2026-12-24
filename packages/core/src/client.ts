@@ -179,6 +179,28 @@ export class LingoPulseClient {
     return this.releaseVersion;
   }
 
+  getApiBaseUrl(): string {
+    return this.apiBaseUrl;
+  }
+
+  /**
+   * Returns the raw (uninterpolated) template for in-context editing.
+   */
+  getRawTemplate(key: string, namespace = this.namespaces[0] ?? 'common'): string {
+    return this.messages[this.locale]?.[namespace]?.[key] ?? key;
+  }
+
+  /**
+   * Applies an immediate in-memory copy update (used by Phase 3 In-Context Live Editor)
+   * and notifies React subscribers so the edited copy reflects on-screen immediately.
+   */
+  setLocalOverride(namespace: string, key: string, value: string, locale = this.locale): void {
+    if (!this.messages[locale]) this.messages[locale] = {};
+    if (!this.messages[locale]![namespace]) this.messages[locale]![namespace] = {};
+    this.messages[locale]![namespace]![key] = value;
+    this.notify();
+  }
+
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => {

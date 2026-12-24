@@ -279,4 +279,22 @@ describe('LingoPulseClient', () => {
 
     client.destroy();
   });
+
+  it('applies immediate local overrides and exposes raw templates for in-context editing', () => {
+    const onUpdate = vi.fn();
+    const client = new LingoPulseClient({
+      project: 'my-saas',
+      publishableKey: 'pk_live_test',
+      locale: 'ko',
+      seenSampleRate: 0,
+      fallback: { ko: { common: { 'checkout.cta': '{planName} 시작' } } },
+    });
+    client.subscribe(onUpdate);
+
+    expect(client.getRawTemplate('checkout.cta', 'common')).toBe('{planName} 시작');
+    client.setLocalOverride('common', 'checkout.cta', '{planName} {planName|으로/로} 바로 시작');
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(client.t('checkout.cta', { planName: '프로' })).toBe('프로 로 바로 시작');
+    client.destroy();
+  });
 });

@@ -10,6 +10,9 @@ import React, {
   type ReactNode,
 } from 'react';
 import { LingoPulseClient, type LingoPulseOptions } from '@lingopulse/core';
+import { InContextOverlay } from './InContextOverlay.js';
+
+const EDIT_TOKEN_STORAGE_KEY = 'lp_edit_session_token';
 
 interface CopyContextValue {
   client: LingoPulseClient;
@@ -21,6 +24,8 @@ const CopyContext = createContext<CopyContextValue | null>(null);
 
 export interface CopyProviderProps extends LingoPulseOptions {
   children: ReactNode;
+  /** Optional explicit short-lived edit token (otherwise auto-detected from `?lp_edit_token=`). */
+  editToken?: string;
 }
 
 export function CopyProvider({
@@ -39,8 +44,12 @@ export function CopyProvider({
   maxQueueSize,
   anonId,
   fetchImpl,
+  editToken: editTokenProp,
 }: CopyProviderProps) {
   const defaultNamespace = namespaces?.[0] ?? 'common';
+  const [activeEditToken, setActiveEditToken] = useState<string | null>(
+    editTokenProp ?? null
+  );
 
   const client = useMemo(
     () =>
@@ -85,13 +94,51 @@ export function CopyProvider({
     }
   }, [client, locale]);
 
+  useEffect(() => {
+    if (editTokenProp) {
+      setActiveEditToken(editTokenProp);
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      const fromQuery = url.searchParams.get('lp_edit_token');
+      if (fromQuery) {
+        window.sessionStorage.setItem(EDIT_TOKEN_STORAGE_KEY, fromQuery);
+        setActiveEditToken(fromQuery);
+        // Strip short-lived edit token from address bar to prevent accidental sharing
+        url.searchParams.delete('lp_edit_token');
+        window.history.replaceState({}, '', url.toString());
+        return;
+      }
+      const stored = window.sessionStorage.getItem(EDIT_TOKEN_STORAGE_KEY);
+      if (stored) setActiveEditToken(stored);
+    } catch {
+      // Ignore storage/URL errors in restricted browser modes
+    }
+  }, [editTokenProp]);
+
   const contextValue = useMemo<CopyContextValue>(
     () => ({ client, defaultNamespace, version }),
     [client, defaultNamespace, version]
   );
 
   return (
-    <CopyContext.Provider value={contextValue}>{children}</CopyContext.Provider>
+    <CopyContext.Provider value={contextValue}>
+      {children}
+      {activeEditToken && (
+        <InContextOverlay
+          client={client}
+          editToken={activeEditToken}
+          onExit={() => {
+            setActiveEditToken(null);
+            try {
+              window.sessionStorage.removeItem(EDIT_TOKEN_STORAGE_KEY);
+            } catch {}
+          }}
+        />
+      )}
+    </CopyContext.Provider>
   );
 }
 
