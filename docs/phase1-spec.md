@@ -1,0 +1,199 @@
+# LingoPulse — 허점 검수 & Phase 1 기술 설계서
+
+> 작업용 코드명 **`LingoPulse` (`@lingopulse/*`)** 기준으로 작성했습니다. 공개 런칭 전에는 npm scope와 도메인(`.com`, `.dev`, `.io`) 중복 여부를 반드시 확인하세요.
+
+---
+
+## 1. 기존 기획 허점 검수 (Red-Team Audit)
+
+| # | 발견한 허점 | 터졌을 때 벌어지는 일 | 설계 보완책 (이번 스펙에 반영) |
+|---|---|---|---|
+| **1** | **같은 JSON 덮어쓰기 캐시 문제** | 배포 직후 캐시 때문에 일부 유저만 구버전 노출, 롤백 시 반영 지연 | **Immutable 버전 번들**(`v{n}.{hash}.json`) + 짧은 TTL의 **포인터 `manifest.json`** (`max-age=15, stale-while-revalidate=60`) |
+| **2** | **SSR / Hydration Mismatch & 깜빡임** | Next.js에서 서버 HTML ≠ 클라이언트 OTA 문구로 에러 및 화면 깜빡임 | 기본 `applyMode: 'next-load'` (현재 렌더는 fallback/캐시 유지, 새 번들은 백그라운드 저장 후 다음 로드 적용). 즉시 교체는 클라이언트 마운트 이후에만 허용 |
+| **3** | **인컨텍스트 편집 보안 구멍** | `?edit=true`만으로 외부인이 미공개 드래프트 열람·변조 시도 가능 | 대시보드 발급 **단기 서명 토큰(TTL 15~30분)** + 프로젝트 `allowed_origins` 검증 필수 |
+| **4** | **API 키 미분리 (남용/과금 폭탄)** | 브라우저에 노출된 키로 임의 수정/삭제/대량 요청 | **`pk_...` (Publishable, 읽기/이벤트 전용 + Origin 제한)** vs **`sk_...` (Secret, 쓰기/임포트/배포 전용, SHA-256 해시 저장)** 분리 |
+| **5** | **복수형 · 중첩 키 · 변수 파괴** | `i18next` 중첩 JSON 임포트 실패, 비개발자 수정 중 `{price}` 삭제로 앱 오류 | 내부 표준 모델 `namespace` + `dot.key` + `placeholders` 메타 추출. **변수 불일치 시 배포 차단 경고/거부** |
+| **6** | **A/B 테스트 중복 집계 · 통계 오판 · PII** | 리렌더마다 노출수 뻥튀기, 소수 트래픽에서 성급한 승자 확정, 개인정보 이슈 | PII 없는 익명 `anon_id` 해시, `(session_id, experiment_id, variant)` 중복 제거, **최소 표본 미달 경고 + 자동 승격 금지** |
+| **7** | **Dead Key 오판 & 이벤트 폭탄** | 결제완료·드문 에러 문구를 안 쓰는 키로 착각해 삭제, 무료 고객 이벤트 폭주 | `last_seen_at`은 **90일 미관측 기준** + 샘플링(1~5%) 전송. 원시 이벤트 장기 보관 대신 **일별 집계 테이블** 사용 |
+| **8** | **다중 테넌트 / 결제 / 세금 사각지대** | 추후 팀/요금제 붙일 때 DB 전면 마이그레이션, 해외 VAT 처리 복잡 | 초기 스키마부터 모든 리소스에 `org_id`/`project_id` + 인덱스 적용. 글로벌 과금은 MoR(Polar/Paddle/LemonSqueezy), 국내는 토스페이먼츠 선택지 분리 |
+
+---
+
+## 2. 네이밍 & 기술 스택 확정
+
+### 네이밍 (작업용 확정 + 대안)
+- **확정 코드명:** **`LingoPulse`** (`@lingopulse/core`, `@lingopulse/react`, `@lingopulse/i18next-adapter`, `@lingopulse/db`)
+  - 이유: `Lingo`(다국어) + `Pulse`(실시간 OTA · 라이브 QA · 전환 맥락)가 제품 정체성 A→B→C를 그대로 표현
+- **대안 후보 (도메인 중복 시 교체):** `CopyDeck` (`@copydeck/*`), `VerbaKit` (`@verbakit/*`), `Glossa` (`@glossa/*`)
+
+### 1인 개발 저비용 · 최고 성능 확정 스택
+
+| 레이어 | 선택 기술 | 선택 이유 |
+|---|---|---|
+| **모노레포** | `pnpm` Workspaces + TypeScript 5 (strict) | SDK/DB/API/대시보드 타입 100% 공유, 빌드 속도 빠름 |
+| **Core SDK** | `@lingopulse/core` (Zero-dependency TS) | 초경량 번들, 웹·모바일 공통 사용 |
+| **Web SDK** | `@lingopulse/react` (React 18/19, Next.js 호환) | Hydration-safe, DOM 잘림 감지·인컨텍스트 훅 내장 |
+| **호환 어댑터** | `@lingopulse/i18next-adapter` | 기존 `i18next` 팀 5분 연동 (flatten/unflatten 지원) |
+| **API 서버 (`apps/api`)** | **Hono** on **Cloudflare Workers** (V8 Isolate) | 콜드 스타트 거의 없음, 전 세계 Edge 응답, R2 내장 바인딩으로 HTTP 오버헤드 제거 |
+| **대시보드 (`apps/dashboard`)** | **Vite + React + Tailwind CSS** (정적 SPA) | RSC 복잡도 없음, 정적 자산 무료 호스팅, 탭/검색/편집 즉시 반응 |
+| **DB / ORM** | **Neon PostgreSQL** (`@neondatabase/serverless`) + Drizzle ORM | 무료 티어 + 사용량 종량제(최소료 0원), TCP 풀 걱정 없이 Workers와 즉시 연동 |
+| **정적 번들 CDN** | **Cloudflare R2** + Custom Domain CDN | 10 GB 무료 + Egress 과금 0원으로 무료 플랜 트래픽 방어 |
+| **AI (Phase 2+)** | Provider 추상화 인터페이스 + BYOK 옵션 | 경량 모델(Flash/Mini급) 교체 및 고객 자체 키 허용 |
+
+> **성능 팁:** Neon DB 프로젝트는 주 사용자와 가까운 리전(한국/아시아는 싱가포르·도쿄 등)에 생성하고, Workers의 **Smart Placement**를 켜서 DB 쿼리 왕복 지연(RTT)을 최소화합니다. 텔레메트리는 `c.executionCtx.waitUntil(...)`로 비동기 처리합니다.
+
+---
+
+## 3. DB 스키마 설계 (Phase 1 핵심 + Phase 2~4 확장 대비)
+
+전체 실행 가능한 SQL은 [schema.sql](file:///C:/Users/a0103/.gemini/antigravity/scratch/lingopulse/packages/db/schema.sql), Drizzle 스키마는 [schema.ts](file:///C:/Users/a0103/.gemini/antigravity/scratch/lingopulse/packages/db/src/schema.ts)에 작성합니다.
+
+```mermaid
+erDiagram
+    organizations ||--o{ org_members : has
+    organizations ||--o{ projects : owns
+    projects ||--o{ environments : has
+    projects ||--o{ api_keys : issues
+    projects ||--o{ namespaces : groups
+    namespaces ||--o{ string_keys : contains
+    string_keys ||--o{ translations : localized_as
+    environments ||--o{ releases : publishes
+    environments ||--o{ experiments : runs
+    experiments ||--o{ experiment_variants : splits
+    experiments ||--o{ experiment_daily_stats : aggregates
+    string_keys ||--o{ qa_issues : flagged_in
+    projects ||--o{ glossary_terms : defines
+```
+
+### 핵심 설계 포인트
+- **즉시 롤백 구조:** `environments.active_release_id`가 현재 활성 `releases.id`를 가리키고, 각 `releases`는 불변 `bundle_manifest`와 `release_snapshots`를 보존합니다. 롤백 = 포인터 변경 + `manifest.json` 재업로드(1초 내 완료).
+- **보안:** `api_keys`에는 평문 키를 저장하지 않고 `key_prefix`(화면 표시용)와 `key_hash`(SHA-256)만 저장합니다.
+- **원가 방어:** `experiment_daily_stats`는 `(experiment_id, variant_key, locale, stat_date)` 유니크 키로 일별 업서트(upsert)해 원시 이벤트 폭탄을 막습니다.
+- **한국어/ICU QA 대비:** `string_keys.placeholders`에 `{name}`, `{count}` 등 필수 토큰을 캐시하고, `max_length`·`context_note`를 함께 저장해 AI 번역 및 QA 정확도를 높입니다.
+
+---
+
+## 4. CDN 매니페스트 & SDK / API 스펙
+
+### 4-1. Edge CDN 정적 번들 규격 (읽기 경로 — 무장애)
+
+**포인터 매니페스트** (`GET https://cdn.lingopulse.app/v1/{projectSlug}/{env}/manifest.json`)
+- 헤더: `Cache-Control: public, max-age=15, stale-while-revalidate=60`
+```json
+{
+  "schemaVersion": 1,
+  "project": "my-saas",
+  "env": "prod",
+  "releaseVersion": 42,
+  "publishedAt": "2026-12-23T14:00:00Z",
+  "defaultLocale": "ko",
+  "locales": {
+    "ko": {
+      "common": {
+        "url": "https://cdn.lingopulse.app/v1/my-saas/prod/bundles/v42/ko.common.a1b2c3d4.json",
+        "hash": "a1b2c3d4",
+        "bytes": 1840
+      }
+    },
+    "en": {
+      "common": {
+        "url": "https://cdn.lingopulse.app/v1/my-saas/prod/bundles/v42/en.common.e5f6g7h8.json",
+        "hash": "e5f6g7h8",
+        "bytes": 2110
+      }
+    }
+  },
+  "activeExperiments": []
+}
+```
+
+**불변 번역 번들** (`GET .../bundles/v42/ko.common.a1b2c3d4.json`)
+- 헤더: `Cache-Control: public, max-age=31536000, immutable`
+```json
+{
+  "locale": "ko",
+  "namespace": "common",
+  "version": 42,
+  "messages": {
+    "checkout.cta": "{planName} {planName|으로/로} 시작하기",
+    "nav.pricing": "요금제",
+    "greeting": "안녕하세요, {name}님!"
+  }
+}
+```
+> Core SDK는 `|{var}|조사1/조사2` 같은 **한국어 조사 자동 선택 문법**을 내장 지원해 LLM 없이 0원으로 자연스러운 문장을 렌더링합니다(추후 `{count}` 복수형과 ICU 확장).
+
+### 4-2. 수집 · 관리 API 엔드포인트 (쓰기 경로)
+
+| 메서드 & 경로 | 인증 | 용도 | Phase |
+|---|---|---|---|
+| `POST /api/v1/sdk/telemetry` | `pk_*` + Origin 체크 | QA 메타(`lastSeen`, 오버플로우 샘플) · 활성 실험 노출/전환 배치 수신 | 1~4 |
+| `POST /api/v1/cli/import` | `sk_*` | JSON/`i18next` 네임스페이스 일괄 임포트 | 1 |
+| `GET /api/v1/cli/export` | `sk_*` | 현재 환경 번들 JSON 익스포트 (CI/빌드타임 fallback용) | 1 |
+| `POST /api/v1/projects/:id/releases` | 세션 / `sk_*` | 변수 검증 후 Immutable 번들 업로드 + 매니페스트 갱신 | 1 |
+| `POST /api/v1/projects/:id/releases/:rid/rollback` | 세션 | `active_release_id` 포인터를 이전 릴리스로 즉시 복귀 | 1 |
+| `POST /api/v1/edit-sessions` | 세션 | 인컨텍스트 편집용 단기 서명 토큰(TTL 30m) 발급 | 3 |
+| `POST /api/v1/ai/translate` | 세션 | 변경분 배치 AI 맥락 번역 (용어집/말투 주입 + 캐싱) | 2 |
+
+---
+
+## 5. SDK 사용 경험 (DX) 예시
+
+### A. 신규 프로젝트 (`@lingopulse/react`)
+```tsx
+import { CopyProvider, T, useT } from '@lingopulse/react';
+import fallbackKo from './locales/ko.common.json';
+
+export function App() {
+  return (
+    <CopyProvider
+      project="my-saas"
+      env="prod"
+      publishableKey="pk_live_xxxx"
+      locale="ko"
+      namespaces={['common']}
+      applyMode="next-load" // SSR Hydration 안전 기본값
+      fallback={{ ko: { common: fallbackKo } }}
+    >
+      <CheckoutButton />
+    </CopyProvider>
+  );
+}
+
+function CheckoutButton() {
+  const { t } = useT('common');
+  return (
+    <button>
+      {t('checkout.cta', { planName: '프로' })}
+      {/* 또는 <T id="checkout.cta" values={{ planName: '프로' }} /> */}
+    </button>
+  );
+}
+```
+
+### B. 기존 `i18next` 프로젝트 (`@lingopulse/i18next-adapter`)
+```ts
+import i18next from 'i18next';
+import { createLingoPulseBackend } from '@lingopulse/i18next-adapter';
+
+i18next
+  .use(
+    createLingoPulseBackend({
+      project: 'my-saas',
+      env: 'prod',
+      publishableKey: 'pk_live_xxxx',
+      cdnBaseUrl: 'https://cdn.lingopulse.app',
+    })
+  )
+  .init({ lng: 'ko', fallbackLng: 'ko', ns: ['common'] });
+```
+
+---
+
+## 6. 다음 실행 체크리스트
+- [x] 기획 허점 8가지 검수 및 해결책 반영
+- [x] 작업명(`LingoPulse`) 및 저비용 모노레포 스택 확정
+- [x] DB 스키마 + CDN 매니페스트 + SDK API 스펙 작성
+- [x] `lingopulse` 모노레포 Phase 1 초기 구조 세팅
+- [ ] 로컬 PC에 Node.js 20+ / pnpm 설치 확인 후 `pnpm install && pnpm build` 검증
+- [ ] Supabase/Neon + Cloudflare R2 무료 프로젝트 생성 후 첫 Dogfooding 연동

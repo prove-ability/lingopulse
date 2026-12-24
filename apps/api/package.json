@@ -1,0 +1,26 @@
+{
+  "name": "@lingopulse/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hono API server on Cloudflare Workers with R2 native binding and Neon PostgreSQL",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf .wrangler dist"
+  },
+  "dependencies": {
+    "@lingopulse/core": "workspace:*",
+    "@lingopulse/db": "workspace:*",
+    "@neondatabase/serverless": "^0.10.4",
+    "drizzle-orm": "^0.38.0",
+    "hono": "^4.6.16"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241218.0",
+    "typescript": "^5.7.2",
+    "wrangler": "^3.99.0"
+  }
+}

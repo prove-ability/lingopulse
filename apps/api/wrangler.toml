@@ -1,0 +1,13 @@
+name = "lingopulse-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[placement]
+mode = "smart"
+
+[vars]
+CDN_BASE_URL = "https://cdn.lingopulse.app"
+
+[[r2_buckets]]
+binding = "BUNDLES"
+bucket_name = "lingopulse-bundles"

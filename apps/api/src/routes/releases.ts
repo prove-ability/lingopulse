@@ -1,0 +1,241 @@
+import { Hono } from 'hono';
+import { and, desc, eq } from 'drizzle-orm';
+import {
+  environments,
+  namespaces,
+  projects,
+  releaseSnapshots,
+  releases,
+  stringKeys,
+  translations,
+} from '@lingopulse/db';
+import {
+  extractPlaceholders,
+  type BundlePayload,
+  type EnvironmentName,
+  type Manifest,
+} from '@lingopulse/core';
+import { shortHash } from '../lib/crypto.js';
+import { createDb } from '../lib/db.js';
+import type { Env } from '../types.js';
+
+export const releaseRoutes = new Hono<{ Bindings: Env }>();
+
+interface PublishBody {
+  env: EnvironmentName;
+  notes?: string;
+}
+
+/**
+ * Publishes immutable versioned bundles to R2 via native binding,
+ * validates placeholders, then swaps the short-TTL manifest pointer.
+ *
+ * TODO(auth): Attach session JWT or `sk_*` Secret Key middleware before production deployment.
+ */
+releaseRoutes.post('/:projectId/releases', async (c) => {
+  const projectId = c.req.param('projectId');
+  const body = await c.req.json<PublishBody>().catch(() => null);
+  if (!body?.env) {
+    return c.json({ ok: false, error: 'env is required' }, 400);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const [project] = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+
+  const [envRow] = await db
+    .select()
+    .from(environments)
+    .where(and(eq(environments.projectId, projectId), eq(environments.name, body.env)))
+    .limit(1);
+  if (!envRow) return c.json({ ok: false, error: 'Environment not found' }, 404);
+
+  const [latestRelease] = await db
+    .select({ versionNumber: releases.versionNumber })
+    .from(releases)
+    .where(eq(releases.environmentId, envRow.id))
+    .orderBy(desc(releases.versionNumber))
+    .limit(1);
+
+  const nextVersion = (latestRelease?.versionNumber ?? 0) + 1;
+
+  const rows = await db
+    .select({
+      namespaceName: namespaces.name,
+      key: stringKeys.key,
+      placeholders: stringKeys.placeholders,
+      locale: translations.locale,
+      value: translations.value,
+    })
+    .from(translations)
+    .innerJoin(stringKeys, eq(translations.stringKeyId, stringKeys.id))
+    .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
+    .where(and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false)));
+
+  // Guard: reject release if any translation breaks expected placeholders
+  const placeholderErrors: Array<{ key: string; locale: string; missing: string[] }> = [];
+  const grouped = new Map<string, Record<string, string>>();
+
+  for (const row of rows) {
+    const expected = Array.isArray(row.placeholders) ? row.placeholders : [];
+    const actual = extractPlaceholders(row.value);
+    const missing = expected.filter((token) => !actual.includes(token));
+    if (missing.length > 0) {
+      placeholderErrors.push({ key: `${row.namespaceName}:${row.key}`, locale: row.locale, missing });
+    }
+
+    const groupKey = `${row.locale}::${row.namespaceName}`;
+    const map = grouped.get(groupKey) ?? {};
+    map[row.key] = row.value;
+    grouped.set(groupKey, map);
+  }
+
+  if (placeholderErrors.length > 0) {
+    return c.json(
+      { ok: false, error: 'Placeholder validation failed', details: placeholderErrors },
+      422
+    );
+  }
+
+  const cdnBase = c.env.CDN_BASE_URL.replace(/\/$/, '');
+  const manifestLocales: Manifest['locales'] = {};
+  const bundleHashes: Record<string, string> = {};
+  const snapshotsToInsert: Array<{
+    namespaceName: string;
+    locale: string;
+    messages: Record<string, string>;
+  }> = [];
+
+  for (const [groupKey, messages] of grouped.entries()) {
+    const [locale, namespaceName] = groupKey.split('::');
+    if (!locale || !namespaceName) continue;
+
+    const payload: BundlePayload = {
+      locale,
+      namespace: namespaceName,
+      version: nextVersion,
+      messages,
+    };
+    const serialized = JSON.stringify(payload);
+    const hash = await shortHash(serialized);
+    const objectKey = `v1/${project.slug}/${body.env}/bundles/v${nextVersion}/${locale}.${namespaceName}.${hash}.json`;
+
+    await c.env.BUNDLES.put(objectKey, serialized, {
+      httpMetadata: {
+        contentType: 'application/json; charset=utf-8',
+        cacheControl: 'public, max-age=31536000, immutable',
+      },
+    });
+
+    if (!manifestLocales[locale]) manifestLocales[locale] = {};
+    manifestLocales[locale]![namespaceName] = {
+      url: `${cdnBase}/${objectKey}`,
+      hash,
+      bytes: serialized.length,
+    };
+    bundleHashes[`${locale}:${namespaceName}`] = hash;
+    snapshotsToInsert.push({ namespaceName, locale, messages });
+  }
+
+  const manifest: Manifest = {
+    schemaVersion: 1,
+    project: project.slug,
+    env: body.env,
+    releaseVersion: nextVersion,
+    publishedAt: new Date().toISOString(),
+    defaultLocale: project.defaultLocale,
+    locales: manifestLocales,
+    activeExperiments: [],
+  };
+
+  const [createdRelease] = await db
+    .insert(releases)
+    .values({
+      environmentId: envRow.id,
+      versionNumber: nextVersion,
+      manifestJson: manifest,
+      bundleHashes,
+      notes: body.notes ?? null,
+    })
+    .returning();
+
+  if (createdRelease && snapshotsToInsert.length > 0) {
+    await db.insert(releaseSnapshots).values(
+      snapshotsToInsert.map((s) => ({
+        releaseId: createdRelease.id,
+        namespaceName: s.namespaceName,
+        locale: s.locale,
+        messages: s.messages,
+      }))
+    );
+  }
+
+  if (createdRelease) {
+    await db
+      .update(environments)
+      .set({ activeReleaseId: createdRelease.id })
+      .where(eq(environments.id, envRow.id));
+  }
+
+  // Flip short-TTL manifest pointer last so clients never see half-uploaded releases
+  const manifestKey = `v1/${project.slug}/${body.env}/manifest.json`;
+  await c.env.BUNDLES.put(manifestKey, JSON.stringify(manifest), {
+    httpMetadata: {
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+    },
+  });
+
+  return c.json({ ok: true, release: createdRelease, manifest }, 201);
+});
+
+/**
+ * Instant rollback: re-points active_release_id and manifest.json to an immutable prior release.
+ */
+releaseRoutes.post('/:projectId/releases/:releaseId/rollback', async (c) => {
+  const projectId = c.req.param('projectId');
+  const releaseId = c.req.param('releaseId');
+
+  const db = createDb(c.env.DATABASE_URL);
+  const [project] = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+
+  const [targetRelease] = await db
+    .select()
+    .from(releases)
+    .where(eq(releases.id, releaseId))
+    .limit(1);
+  if (!targetRelease) return c.json({ ok: false, error: 'Release not found' }, 404);
+
+  const [envRow] = await db
+    .select()
+    .from(environments)
+    .where(
+      and(eq(environments.id, targetRelease.environmentId), eq(environments.projectId, projectId))
+    )
+    .limit(1);
+  if (!envRow) return c.json({ ok: false, error: 'Environment mismatch' }, 404);
+
+  await db
+    .update(environments)
+    .set({ activeReleaseId: targetRelease.id })
+    .where(eq(environments.id, envRow.id));
+
+  const manifestKey = `v1/${project.slug}/${envRow.name}/manifest.json`;
+  await c.env.BUNDLES.put(manifestKey, JSON.stringify(targetRelease.manifestJson), {
+    httpMetadata: {
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+    },
+  });
+
+  return c.json({ ok: true, rolledBackTo: targetRelease.versionNumber });
+});

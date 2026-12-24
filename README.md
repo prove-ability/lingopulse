@@ -1,20 +1,30 @@
 # LingoPulse (Phase 1 Starter)
 
-동적 다국어(i18n) OTA 배포, 실제 화면 번역 QA, 카피 A/B 테스트를 하나로 묶은 SDK 모노레포 초기 구조입니다.
+동적 다국어(i18n) OTA 배포, 실제 화면 번역 QA, 카피 A/B 테스트를 하나로 묶은 SDK 모노레포입니다.
+
+## 확정 기술 스택
+- **SDK:** `@lingopulse/core` (Zero-dep TS), `@lingopulse/react`, `@lingopulse/i18next-adapter`
+- **API (`apps/api`):** **Hono** on **Cloudflare Workers** (V8 Isolate) + R2 내장 바인딩 + Smart Placement
+- **대시보드 (`apps/dashboard`):** **Vite + React + Tailwind CSS** (정적 SPA)
+- **DB:** **Neon PostgreSQL** (`@neondatabase/serverless`) + Drizzle ORM
+- **정적 번들 CDN:** **Cloudflare R2** (egress 0원, Immutable 버전 번들 + 짧은 TTL `manifest.json`)
 
 ## 디렉터리 구조
 
 ```text
 lingopulse/
+├── apps/
+│   ├── api/               # Hono API (Cloudflare Workers, R2 바인딩, Neon/Drizzle)
+│   └── dashboard/         # Vite + React + Tailwind 관리자 대시보드 (5개 메뉴 초안)
 ├── packages/
-│   ├── core/              # @lingopulse/core — Zero-dep 런타임 엔진 (캐시, 폴백, 보간, 한국어 조사, A/B 버킷팅, 배치 전송)
+│   ├── core/              # @lingopulse/core — 런타임 엔진 (캐시, 폴백, 보간, 한국어 조사, A/B 버킷팅)
 │   ├── react/             # @lingopulse/react — CopyProvider, useT, <T /> (Hydration-safe)
 │   ├── i18next-adapter/   # @lingopulse/i18next-adapter — 기존 i18next 백엔드 플러그인
 │   └── db/                # @lingopulse/db — PostgreSQL schema.sql & Drizzle ORM 스키마
-└── (추후) apps/web/       # Next.js App Router 관리자 대시보드 & 수집 API
+└── docs/                  # 제품 기획서 & Phase 1 설계 문서
 ```
 
-## 시작 방법 (Node.js 20+ & pnpm 필요)
+## 시작 방법 (Node.js 22+, 권장: 26 LTS & pnpm 필요)
 
 ```bash
 pnpm install
@@ -22,9 +32,10 @@ pnpm typecheck
 pnpm build
 ```
 
-1. `.env.example`을 복사해 `.env`를 작성합니다.
-2. PostgreSQL(Supabase 또는 Neon)에 `packages/db/schema.sql`을 적용합니다.
-3. 추후 `apps/web`에 Next.js 대시보드와 `/api/v1/*` 라우트를 추가해 연결합니다.
+1. Neon PostgreSQL 프로젝트 생성 후 `packages/db/schema.sql`을 적용합니다.
+2. Cloudflare R2 버킷(`lingopulse-bundles`)을 생성하고 `apps/api/wrangler.toml`을 확인합니다.
+3. `wrangler secret put DATABASE_URL`로 Neon 연결 문자열을 등록합니다.
+4. 로컬 개발: `pnpm --filter @lingopulse/api dev` / `pnpm --filter @lingopulse/dashboard dev`
 
 ## 주요 설계 원칙
 - **읽기/쓰기 분리:** 고객 앱은 Immutable 버전 번들 + 짧은 TTL `manifest.json`만 CDN에서 조회합니다.
