@@ -3,6 +3,7 @@ import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import {
   apiKeys,
   environments,
+  glossaryTerms,
   namespaces,
   projects,
   releases,
@@ -12,7 +13,9 @@ import {
 import {
   extractPlaceholders,
   flattenMessages,
+  runTranslationQa,
   unflattenMessages,
+  type QaFinding,
 } from '@lingopulse/core';
 import { generateApiKey, requireProjectSecret } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
@@ -101,42 +104,51 @@ projectRoutes.get('/:projectId/strings', async (c) => {
   const namespaceFilter = c.req.query('namespace');
   const db = createDb(c.env.DATABASE_URL);
 
-  const keyRows = await db
-    .select({
-      id: stringKeys.id,
-      namespace: namespaces.name,
-      key: stringKeys.key,
-      contextNote: stringKeys.contextNote,
-      maxLength: stringKeys.maxLength,
-      placeholders: stringKeys.placeholders,
-      lastSeenAt: stringKeys.lastSeenAt,
-      updatedAt: stringKeys.updatedAt,
-    })
-    .from(stringKeys)
-    .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
-    .where(
-      namespaceFilter
-        ? and(
-            eq(stringKeys.projectId, projectId),
-            eq(stringKeys.isArchived, false),
-            eq(namespaces.name, namespaceFilter)
-          )
-        : and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false))
-    )
-    .orderBy(asc(namespaces.name), asc(stringKeys.key));
+  const [projectRow] = await db
+    .select({ defaultLocale: projects.defaultLocale })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  const defaultLocale = projectRow?.defaultLocale ?? 'ko';
 
-  const transRows = await db
-    .select({
-      stringKeyId: translations.stringKeyId,
-      locale: translations.locale,
-      value: translations.value,
-      status: translations.status,
-      version: translations.version,
-      updatedAt: translations.updatedAt,
-    })
-    .from(translations)
-    .innerJoin(stringKeys, eq(translations.stringKeyId, stringKeys.id))
-    .where(and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false)));
+  const [keyRows, transRows, glossary] = await Promise.all([
+    db
+      .select({
+        id: stringKeys.id,
+        namespace: namespaces.name,
+        key: stringKeys.key,
+        contextNote: stringKeys.contextNote,
+        maxLength: stringKeys.maxLength,
+        placeholders: stringKeys.placeholders,
+        lastSeenAt: stringKeys.lastSeenAt,
+        updatedAt: stringKeys.updatedAt,
+      })
+      .from(stringKeys)
+      .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
+      .where(
+        namespaceFilter
+          ? and(
+              eq(stringKeys.projectId, projectId),
+              eq(stringKeys.isArchived, false),
+              eq(namespaces.name, namespaceFilter)
+            )
+          : and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false))
+      )
+      .orderBy(asc(namespaces.name), asc(stringKeys.key)),
+    db
+      .select({
+        stringKeyId: translations.stringKeyId,
+        locale: translations.locale,
+        value: translations.value,
+        status: translations.status,
+        version: translations.version,
+        updatedAt: translations.updatedAt,
+      })
+      .from(translations)
+      .innerJoin(stringKeys, eq(translations.stringKeyId, stringKeys.id))
+      .where(and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false))),
+    db.select().from(glossaryTerms).where(eq(glossaryTerms.projectId, projectId)),
+  ]);
 
   const transByKey = new Map<string, Record<string, { value: string; status: string; version: number }>>();
   for (const row of transRows) {
@@ -148,13 +160,27 @@ projectRoutes.get('/:projectId/strings', async (c) => {
   const items = keyRows.map((k) => {
     const expected = Array.isArray(k.placeholders) ? k.placeholders : [];
     const locMap = transByKey.get(k.id) ?? {};
+    const sourceText = locMap[defaultLocale]?.value ?? '';
     const missingPlaceholders: Record<string, string[]> = {};
+    const findings: Record<string, QaFinding[]> = {};
 
     for (const [locale, entry] of Object.entries(locMap)) {
       const actual = extractPlaceholders(entry.value);
       const missing = expected.filter((token) => !actual.includes(token));
       if (missing.length > 0) {
         missingPlaceholders[locale] = missing;
+      }
+
+      const localeFindings = runTranslationQa({
+        sourceText: sourceText || entry.value,
+        targetText: entry.value,
+        targetLocale: locale,
+        expectedPlaceholders: expected,
+        maxLength: k.maxLength,
+        glossary,
+      });
+      if (localeFindings.length > 0) {
+        findings[locale] = localeFindings;
       }
     }
 
@@ -163,6 +189,7 @@ projectRoutes.get('/:projectId/strings', async (c) => {
       translations: locMap,
       qa: {
         missingPlaceholders,
+        findings,
       },
     };
   });

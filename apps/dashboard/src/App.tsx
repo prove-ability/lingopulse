@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { EnvironmentName } from '@lingopulse/core';
 import { ConnectPanel } from './components/ConnectPanel';
+import { GlossaryTab } from './components/GlossaryTab';
 import { QaTab } from './components/QaTab';
 import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
@@ -8,6 +9,7 @@ import {
   LingoPulseApiClient,
   LingoPulseApiError,
   type ApiKeyRecord,
+  type GlossaryTermRecord,
   type ProjectSummary,
   type ReleaseRecord,
   type StringItem,
@@ -42,6 +44,7 @@ export function App() {
   const [strings, setStrings] = useState<StringItem[]>([]);
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
   const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
+  const [glossary, setGlossary] = useState<GlossaryTermRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
@@ -63,7 +66,9 @@ export function App() {
   const qaErrorCount = useMemo(
     () =>
       strings.reduce(
-        (sum, item) => sum + Object.keys(item.qa.missingPlaceholders).length,
+        (sum, item) =>
+          sum +
+          Object.values(item.qa.findings ?? {}).reduce((inner, list) => inner + list.length, 0),
         0
       ),
     [strings]
@@ -73,14 +78,16 @@ export function App() {
     async (projectId: string, targetEnv: EnvironmentName) => {
       setBusy(true);
       try {
-        const [s, r, k] = await Promise.all([
+        const [s, r, k, g] = await Promise.all([
           client.getStrings(projectId),
           client.getReleases(projectId, targetEnv),
           client.listKeys(projectId),
+          client.listGlossary(projectId),
         ]);
         setStrings(s);
         setReleases(r);
         setKeys(k);
+        setGlossary(g);
       } catch (err) {
         setBanner({
           kind: 'err',
@@ -344,10 +351,44 @@ export function App() {
         )}
 
         {activeTab === 'glossary' && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-300">
-            Phase 2에서 브랜드 용어집, 금지어, 말투(해요체/하십시오체) 규칙 및 AI 맥락 번역 연동이
-            추가됩니다.
-          </section>
+          <GlossaryTab
+            locales={selectedProject.supportedLocales}
+            defaultLocale={selectedProject.defaultLocale}
+            terms={glossary}
+            busy={busy}
+            onCreateTerm={async (input) => {
+              setBusy(true);
+              try {
+                await client.createGlossaryTerm(selectedProject.id, input);
+                setBanner({ kind: 'ok', text: `용어집 규칙 '${input.sourceTerm}' 추가됨` });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onDeleteTerm={async (termId) => {
+              setBusy(true);
+              try {
+                await client.deleteGlossaryTerm(selectedProject.id, termId);
+                setBanner({ kind: 'ok', text: '용어집 규칙이 삭제되었습니다.' });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onAiTranslate={async (input) => {
+              setBusy(true);
+              try {
+                const res = await client.aiTranslate(selectedProject.id, input);
+                if (!input.dryRun && res.translatedCount > 0) {
+                  await refreshProjectData(selectedProject.id, env);
+                }
+                return res;
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         )}
 
         {activeTab === 'settings' && (

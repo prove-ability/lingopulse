@@ -1,0 +1,150 @@
+import { extractPlaceholders } from './interpolate.js';
+
+export type QaIssueType =
+  | 'placeholder_mismatch'
+  | 'glossary_violation'
+  | 'length_overflow'
+  | 'korean_josa';
+
+export type QaSeverity = 'error' | 'warning';
+
+export interface GlossaryRule {
+  sourceTerm: string;
+  targetLocale?: string | null;
+  targetTerm?: string | null;
+  doNotTranslate: boolean;
+  toneRule?: string | null;
+}
+
+export interface QaFinding {
+  type: QaIssueType;
+  severity: QaSeverity;
+  message: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface TranslationQaInput {
+  sourceText: string;
+  targetText: string;
+  targetLocale: string;
+  expectedPlaceholders: string[];
+  maxLength?: number | null;
+  glossary?: GlossaryRule[];
+}
+
+/**
+ * Matches a plain placeholder immediately followed by a hardcoded Korean particle
+ * (e.g. `{name}이 `, `{planName}으로 `, `{item}을.`), suggesting `{var|이/가}` instead.
+ */
+const HARDCODED_KO_JOSA_PATTERN =
+  /\{([a-zA-Z0-9_]+)\}(으로|로|이|가|을|를|은|는|과|와)(?=\s|[.,!?)\]}"']|$)/g;
+
+/**
+ * Zero-cost deterministic translation QA engine shared by both the API and Dashboard.
+ *
+ * Checks:
+ * 1. Missing placeholders (`error`, blocks production release)
+ * 2. Glossary enforcement (`warning`: doNotTranslate terms & fixed target terms)
+ * 3. Length overflow (`warning`: explicit `maxLength` or heuristic UI expansion > 2.2x)
+ * 4. Hardcoded Korean josa after dynamic variables (`warning`: recommends `{var|이/가}` syntax)
+ */
+export function runTranslationQa(input: TranslationQaInput): QaFinding[] {
+  const findings: QaFinding[] = [];
+  const {
+    sourceText,
+    targetText,
+    targetLocale,
+    expectedPlaceholders,
+    maxLength,
+    glossary = [],
+  } = input;
+
+  // 1. Placeholder validation (release-blocking error)
+  if (expectedPlaceholders.length > 0) {
+    const actual = extractPlaceholders(targetText);
+    const missing = expectedPlaceholders.filter((token) => !actual.includes(token));
+    if (missing.length > 0) {
+      findings.push({
+        type: 'placeholder_mismatch',
+        severity: 'error',
+        message: `필수 변수 누락: ${missing.join(', ')}`,
+        metadata: { missing },
+      });
+    }
+  }
+
+  // 2. Glossary rules (case-insensitive substring match against sourceText)
+  const sourceLower = sourceText.toLowerCase();
+  const targetLower = targetText.toLowerCase();
+
+  for (const rule of glossary) {
+    const term = rule.sourceTerm.trim();
+    if (!term) continue;
+    if (rule.targetLocale && rule.targetLocale !== targetLocale) continue;
+    if (!sourceLower.includes(term.toLowerCase())) continue;
+
+    if (rule.doNotTranslate) {
+      if (!targetLower.includes(term.toLowerCase())) {
+        findings.push({
+          type: 'glossary_violation',
+          severity: 'warning',
+          message: `번역 금지 용어 '${term}'가 유지되지 않았습니다.`,
+          metadata: { sourceTerm: term, doNotTranslate: true },
+        });
+      }
+    } else if (rule.targetTerm && rule.targetTerm.trim()) {
+      const expectedTarget = rule.targetTerm.trim();
+      if (!targetLower.includes(expectedTarget.toLowerCase())) {
+        findings.push({
+          type: 'glossary_violation',
+          severity: 'warning',
+          message: `용어집 불일치: '${term}' → '${expectedTarget}' 권장`,
+          metadata: { sourceTerm: term, expectedTarget },
+        });
+      }
+    }
+  }
+
+  // 3. Length overflow (explicit maxLength or heuristic UI expansion)
+  const targetLen = targetText.trim().length;
+  const sourceLen = sourceText.trim().length;
+
+  if (typeof maxLength === 'number' && maxLength > 0 && targetLen > maxLength) {
+    findings.push({
+      type: 'length_overflow',
+      severity: 'warning',
+      message: `최대 글자 수 초과 (${targetLen}자 / 제한 ${maxLength}자)`,
+      metadata: { targetLen, maxLength },
+    });
+  } else if (
+    sourceLen >= 4 &&
+    targetLen > Math.max(Math.ceil(sourceLen * 2.2), sourceLen + 14)
+  ) {
+    findings.push({
+      type: 'length_overflow',
+      severity: 'warning',
+      message: `원문 대비 길이 급증 (${sourceLen}자 → ${targetLen}자, UI 잘림 주의)`,
+      metadata: { sourceLen, targetLen },
+    });
+  }
+
+  // 4. Korean hardcoded josa hint after `{var}`
+  if (targetLocale === 'ko') {
+    HARDCODED_KO_JOSA_PATTERN.lastIndex = 0;
+    const hardcodedMatches: string[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = HARDCODED_KO_JOSA_PATTERN.exec(targetText)) !== null) {
+      hardcodedMatches.push(`${match[0]}`);
+    }
+    if (hardcodedMatches.length > 0) {
+      findings.push({
+        type: 'korean_josa',
+        severity: 'warning',
+        message: `변수 뒤 고정 조사 감지 (${hardcodedMatches.join(', ')}) → {변수|이/가} 문법 권장`,
+        metadata: { matches: hardcodedMatches },
+      });
+    }
+  }
+
+  return findings;
+}

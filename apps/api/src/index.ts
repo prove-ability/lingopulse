@@ -3,7 +3,9 @@ import { cors } from 'hono/cors';
 import { sql } from 'drizzle-orm';
 import { createDb } from './lib/db.js';
 import { adminRoutes } from './routes/admin.js';
+import { aiRoutes } from './routes/ai.js';
 import { cdnRoutes } from './routes/cdn.js';
+import { glossaryRoutes } from './routes/glossary.js';
 import { projectRoutes } from './routes/projects.js';
 import { releaseRoutes } from './routes/releases.js';
 import { telemetryRoutes } from './routes/telemetry.js';
@@ -47,5 +49,7 @@ app.route('/api/v1/admin', adminRoutes);
 app.route('/api/v1/sdk', telemetryRoutes);
 app.route('/api/v1/projects', projectRoutes);
 app.route('/api/v1/projects', releaseRoutes);
+app.route('/api/v1/projects', glossaryRoutes);
+app.route('/api/v1/projects', aiRoutes);
 
 export default app;

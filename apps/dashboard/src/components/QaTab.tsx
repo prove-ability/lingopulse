@@ -1,3 +1,4 @@
+import type { QaFinding } from '@lingopulse/core';
 import type { StringItem } from '../lib/api';
 
 interface QaTabProps {
@@ -5,21 +6,33 @@ interface QaTabProps {
   locales: string[];
 }
 
+interface FlattenedFinding {
+  id: string;
+  key: string;
+  locale: string;
+  finding: QaFinding;
+}
+
 /**
- * Automated QA overview driven by real Neon DB string metadata:
- * 1) Placeholder mismatches (release-blocking)
- * 2) Missing translations per supported locale
- * 3) Keys never observed by SDK telemetry (`lastSeenAt === null`)
+ * Automated zero-cost QA Center driven by `@lingopulse/core`'s `runTranslationQa`:
+ * - Placeholder mismatches (release-blocking errors)
+ * - Glossary violations, length overflow risks, and hardcoded Korean josa warnings
+ * - Missing translations per locale & unseen keys (`lastSeenAt === null`)
  */
 export function QaTab({ items, locales }: QaTabProps) {
-  const placeholderIssues = items.flatMap((item) =>
-    Object.entries(item.qa.missingPlaceholders).map(([locale, missing]) => ({
-      id: `${item.id}:${locale}`,
-      key: `${item.namespace}:${item.key}`,
-      locale,
-      missing,
-    }))
+  const allFindings: FlattenedFinding[] = items.flatMap((item) =>
+    Object.entries(item.qa.findings ?? {}).flatMap(([locale, list]) =>
+      list.map((finding, idx) => ({
+        id: `${item.id}:${locale}:${finding.type}:${idx}`,
+        key: `${item.namespace}:${item.key}`,
+        locale,
+        finding,
+      }))
+    )
   );
+
+  const blockingErrors = allFindings.filter((f) => f.finding.severity === 'error');
+  const warnings = allFindings.filter((f) => f.finding.severity === 'warning');
 
   const missingTranslations = items.flatMap((item) =>
     locales
@@ -37,17 +50,17 @@ export function QaTab({ items, locales }: QaTabProps) {
     <div className="space-y-6">
       <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
         <h2 className="text-base font-medium">
-          1. 배포 차단 이슈 — 변수(Placeholder) 누락 ({placeholderIssues.length}건)
+          1. 배포 차단 이슈 — 변수(Placeholder) 누락 ({blockingErrors.length}건)
         </h2>
-        {placeholderIssues.length === 0 ? (
+        {blockingErrors.length === 0 ? (
           <p className="mt-2 text-sm text-emerald-400">
             모든 번역의 필수 변수가 정상 유지되고 있습니다.
           </p>
         ) : (
-          <ul className="mt-3 space-y-2 text-sm text-rose-300">
-            {placeholderIssues.map((issue) => (
-              <li key={issue.id} className="rounded bg-rose-500/10 px-3 py-2 font-mono text-xs">
-                {issue.key} ({issue.locale}) — 누락: {issue.missing.join(', ')}
+          <ul className="mt-3 space-y-2 text-xs text-rose-300">
+            {blockingErrors.map((entry) => (
+              <li key={entry.id} className="rounded bg-rose-500/10 px-3 py-2 font-mono">
+                {entry.key} ({entry.locale}) — {entry.finding.message}
               </li>
             ))}
           </ul>
@@ -56,7 +69,37 @@ export function QaTab({ items, locales }: QaTabProps) {
 
       <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
         <h2 className="text-base font-medium">
-          2. 미번역 로케일 ({missingTranslations.length}건)
+          2. 품질 경고 — 용어집 · 길이 초과 · 한국어 조사 ({warnings.length}건)
+        </h2>
+        {warnings.length === 0 ? (
+          <p className="mt-2 text-sm text-emerald-400">
+            용어집 위반, 길이 초과, 한국어 조사 경고가 없습니다.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2 text-xs text-amber-200">
+            {warnings.map((entry) => (
+              <li
+                key={entry.id}
+                className="flex items-center justify-between rounded bg-amber-500/10 px-3 py-2"
+              >
+                <div>
+                  <span className="font-mono text-amber-300">
+                    {entry.key} ({entry.locale})
+                  </span>
+                  <span className="ml-2">{entry.finding.message}</span>
+                </div>
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px]">
+                  {entry.finding.type}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
+        <h2 className="text-base font-medium">
+          3. 미번역 로케일 ({missingTranslations.length}건)
         </h2>
         {missingTranslations.length === 0 ? (
           <p className="mt-2 text-sm text-emerald-400">모든 지원 언어에 번역이 채워져 있습니다.</p>
@@ -73,7 +116,7 @@ export function QaTab({ items, locales }: QaTabProps) {
 
       <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
         <h2 className="text-base font-medium">
-          3. SDK 미관측 키 (Dead Key 후보 · {unseenKeys.length}건)
+          4. SDK 미관측 키 (Dead Key 후보 · {unseenKeys.length}건)
         </h2>
         <p className="mt-1 text-xs text-slate-400">
           실제 서비스에서 아직 `key_seen` 텔레메트리가 수집되지 않은 키 목록입니다. (90일 이상

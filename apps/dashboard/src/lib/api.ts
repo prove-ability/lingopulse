@@ -1,4 +1,4 @@
-import type { EnvironmentName, Manifest } from '@lingopulse/core';
+import type { EnvironmentName, Manifest, QaFinding } from '@lingopulse/core';
 
 /**
  * Typed error raised when the LingoPulse API returns a non-2xx response.
@@ -44,7 +44,35 @@ export interface StringItem {
   translations: Record<string, TranslationEntry>;
   qa: {
     missingPlaceholders: Record<string, string[]>;
+    findings?: Record<string, QaFinding[]>;
   };
+}
+
+export interface GlossaryTermRecord {
+  id: string;
+  projectId: string;
+  sourceTerm: string;
+  targetLocale: string | null;
+  targetTerm: string | null;
+  doNotTranslate: boolean;
+  toneRule: string | null;
+  createdAt: string;
+}
+
+export interface AiTranslateResponse {
+  ok: true;
+  provider?: 'gemini' | 'openai';
+  model?: string;
+  usedByok?: boolean;
+  dryRun?: boolean;
+  translatedCount: number;
+  message?: string;
+  results: Array<{
+    keyId: string;
+    key: string;
+    translated: string;
+    qaFindings: QaFinding[];
+  }>;
 }
 
 export interface ReleaseRecord {
@@ -114,9 +142,15 @@ export class LingoPulseApiClient {
     this.fetchImpl = config.fetchImpl ?? fetch;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>
+  ): Promise<T> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      ...extraHeaders,
     };
     if (this.token) {
       headers.Authorization = `Bearer ${this.token}`;
@@ -265,6 +299,66 @@ export class LingoPulseApiClient {
     await this.request(
       'DELETE',
       `/api/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}`
+    );
+  }
+
+  async listGlossary(projectId: string): Promise<GlossaryTermRecord[]> {
+    const res = await this.request<{ ok: true; terms: GlossaryTermRecord[] }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/glossary`
+    );
+    return res.terms;
+  }
+
+  async createGlossaryTerm(
+    projectId: string,
+    input: {
+      sourceTerm: string;
+      targetLocale?: string | null;
+      targetTerm?: string | null;
+      doNotTranslate?: boolean;
+      toneRule?: string | null;
+    }
+  ): Promise<GlossaryTermRecord> {
+    const res = await this.request<{ ok: true; term: GlossaryTermRecord }>(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/glossary`,
+      input
+    );
+    return res.term;
+  }
+
+  async deleteGlossaryTerm(projectId: string, termId: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/glossary/${encodeURIComponent(termId)}`
+    );
+  }
+
+  async aiTranslate(
+    projectId: string,
+    input: {
+      targetLocale: string;
+      provider: 'gemini' | 'openai';
+      toneRule?: string;
+      dryRun?: boolean;
+      byokKey?: string;
+    }
+  ): Promise<AiTranslateResponse> {
+    const extraHeaders: Record<string, string> = {};
+    if (input.byokKey?.trim()) {
+      extraHeaders['x-lp-ai-key'] = input.byokKey.trim();
+    }
+    return this.request<AiTranslateResponse>(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/ai/translate`,
+      {
+        targetLocale: input.targetLocale,
+        provider: input.provider,
+        toneRule: input.toneRule,
+        dryRun: input.dryRun,
+      },
+      extraHeaders
     );
   }
 }
