@@ -11,8 +11,8 @@ enabled = true
 [observability.traces]
 enabled = true
 
-[vars]
-CDN_BASE_URL = "https://cdn.lingopulse.app"
+# Leave CDN_BASE_URL unset until a custom R2 domain (e.g. https://cdn.lingopulse.app) is attached;
+# releases.ts automatically falls back to `${workerOrigin}/cdn`.
 
 [[r2_buckets]]
 binding = "BUNDLES"

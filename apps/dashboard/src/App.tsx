@@ -22,6 +22,8 @@ type Tab = 'strings' | 'qa' | 'experiments' | 'glossary' | 'settings';
 
 const SESSION_TOKEN_KEY = 'lp_dashboard_token';
 const SESSION_BASE_KEY = 'lp_dashboard_base_url';
+const DEFAULT_API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
 
 const NAV_ITEMS: Array<{ id: Tab; label: string }> = [
   { id: 'strings', label: '문구 & 번역 (A)' },
@@ -36,7 +38,7 @@ export function App() {
     () => sessionStorage.getItem(SESSION_TOKEN_KEY) ?? ''
   );
   const [apiBaseUrl, setApiBaseUrl] = useState<string>(
-    () => sessionStorage.getItem(SESSION_BASE_KEY) ?? ''
+    () => sessionStorage.getItem(SESSION_BASE_KEY) ?? DEFAULT_API_BASE
   );
   const [connected, setConnected] = useState(false);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
