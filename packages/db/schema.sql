@@ -3,6 +3,15 @@
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+-- 0. Users (Email + PBKDF2-SHA256 password hash)
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- 1. Organizations & Members (Unlimited seats per pricing strategy)
 CREATE TABLE organizations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

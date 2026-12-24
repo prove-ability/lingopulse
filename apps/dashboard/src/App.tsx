@@ -10,6 +10,7 @@ import {
   LingoPulseApiClient,
   LingoPulseApiError,
   type ApiKeyRecord,
+  type AuthUser,
   type ExperimentRecord,
   type GlossaryTermRecord,
   type ProjectSummary,
@@ -41,6 +42,7 @@ export function App() {
     () => sessionStorage.getItem(SESSION_BASE_KEY) ?? DEFAULT_API_BASE
   );
   const [connected, setConnected] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [env, setEnv] = useState<EnvironmentName>('prod');
@@ -118,21 +120,93 @@ export function App() {
     }
   }, [selectedProjectId, env, connected, refreshProjectData]);
 
-  async function handleConnect(nextToken: string, nextBaseUrl: string) {
+  // Auto-restore existing session from sessionStorage on page reload
+  useEffect(() => {
+    if (!token || connected) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const nextClient = new LingoPulseApiClient({ token, baseUrl: apiBaseUrl });
+        const list = await nextClient.listProjects();
+        let user: AuthUser | null = null;
+        if (token.startsWith('lp_sess_')) {
+          user = await nextClient.me().catch(() => null);
+        }
+        if (!cancelled) {
+          setCurrentUser(user);
+          setProjects(list);
+          setConnected(true);
+        }
+      } catch {
+        if (!cancelled) {
+          sessionStorage.removeItem(SESSION_TOKEN_KEY);
+          setToken('');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function finalizeSession(nextToken: string, nextBaseUrl: string, user: AuthUser | null) {
+    const nextClient = new LingoPulseApiClient({ token: nextToken, baseUrl: nextBaseUrl });
+    const list = await nextClient.listProjects();
+    sessionStorage.setItem(SESSION_TOKEN_KEY, nextToken);
+    sessionStorage.setItem(SESSION_BASE_KEY, nextBaseUrl);
+    setToken(nextToken);
+    setApiBaseUrl(nextBaseUrl);
+    setCurrentUser(user);
+    setProjects(list);
+    setConnected(true);
+  }
+
+  async function handleLogin(email: string, password: string, nextBaseUrl: string) {
     setBusy(true);
     setBanner(null);
     try {
-      const nextClient = new LingoPulseApiClient({ token: nextToken, baseUrl: nextBaseUrl });
-      const list = await nextClient.listProjects();
-      sessionStorage.setItem(SESSION_TOKEN_KEY, nextToken);
-      sessionStorage.setItem(SESSION_BASE_KEY, nextBaseUrl);
-      setToken(nextToken);
-      setApiBaseUrl(nextBaseUrl);
-      setProjects(list);
-      setConnected(true);
+      const anonClient = new LingoPulseApiClient({ token: '', baseUrl: nextBaseUrl });
+      const res = await anonClient.login({ email, password });
+      await finalizeSession(res.token, nextBaseUrl, res.user);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleSignup(
+    email: string,
+    password: string,
+    name: string,
+    nextBaseUrl: string
+  ) {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const anonClient = new LingoPulseApiClient({ token: '', baseUrl: nextBaseUrl });
+      const res = await anonClient.signup({ email, password, name: name || undefined });
+      await finalizeSession(res.token, nextBaseUrl, res.user);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConnectAdminToken(nextToken: string, nextBaseUrl: string) {
+    setBusy(true);
+    setBanner(null);
+    try {
+      await finalizeSession(nextToken, nextBaseUrl, null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleLogout() {
+    sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    setToken('');
+    setCurrentUser(null);
+    setConnected(false);
+    setSelectedProjectId(null);
+    setProjects([]);
   }
 
   async function handleBootstrap(input: {
@@ -188,9 +262,13 @@ export function App() {
           apiBaseUrl={apiBaseUrl}
           connected={connected}
           loading={busy}
+          currentUser={currentUser}
           projects={projects}
           selectedProjectId={selectedProjectId}
-          onConnect={handleConnect}
+          onLogin={handleLogin}
+          onSignup={handleSignup}
+          onConnectAdminToken={handleConnectAdminToken}
+          onLogout={handleLogout}
           onSelectProject={(id) => {
             setSelectedProjectId(id);
             setBanner(null);
@@ -254,13 +332,27 @@ export function App() {
           </nav>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSelectedProjectId(null)}
-          className="rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-        >
-          ← 프로젝트 전환 / 연결 설정
-        </button>
+        <div className="space-y-2">
+          {currentUser && (
+            <div className="truncate px-1 text-[11px] text-slate-400">
+              {currentUser.name} ({currentUser.email})
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSelectedProjectId(null)}
+            className="w-full rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          >
+            ← 프로젝트 전환
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full rounded-lg border border-slate-800/70 px-3 py-1.5 text-xs text-slate-500 hover:border-rose-500/40 hover:text-rose-300"
+          >
+            로그아웃
+          </button>
+        </div>
       </aside>
 
       <main className="flex-1 p-8">

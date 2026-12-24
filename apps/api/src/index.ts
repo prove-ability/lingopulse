@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { createDb } from './lib/db.js';
 import { adminRoutes } from './routes/admin.js';
 import { aiRoutes } from './routes/ai.js';
+import { authRoutes } from './routes/auth.js';
 import { cdnRoutes } from './routes/cdn.js';
 import {
   projectEditSessionRoutes,
@@ -23,6 +24,7 @@ app.use('/cdn/*', cors());
 app.use('/api/v1/sdk/*', cors());
 app.use('/api/v1/projects/*', cors());
 app.use('/api/v1/admin/*', cors());
+app.use('/api/v1/auth/*', cors());
 app.use('/api/v1/edit-sessions/*', cors());
 
 app.get('/health', (c) =>
@@ -52,6 +54,7 @@ app.get('/health/db', async (c) => {
 });
 
 app.route('/cdn', cdnRoutes);
+app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1/admin', adminRoutes);
 app.route('/api/v1/sdk', telemetryRoutes);
 app.route('/api/v1/projects', projectRoutes);

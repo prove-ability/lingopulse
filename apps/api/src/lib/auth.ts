@@ -1,14 +1,24 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { and, eq, isNull } from 'drizzle-orm';
-import { apiKeys } from '@lingopulse/db';
+import { apiKeys, orgMembers, projects } from '@lingopulse/db';
 import { sha256Hex } from './crypto.js';
 import { createDb } from './db.js';
+import { verifyUserSession, type UserSessionPayload } from './session.js';
 import type { Env } from '../types.js';
+
+export interface AuthVariables {
+  authUser?: UserSessionPayload;
+  isBootstrapAdmin?: boolean;
+}
 
 export interface GeneratedApiKey {
   rawKey: string;
   keyPrefix: string;
   keyHash: string;
+}
+
+export function getSessionSecret(env: Env): string | undefined {
+  return env.AUTH_SESSION_SECRET || env.EDIT_SESSION_SECRET;
 }
 
 function randomBase62(length: number): string {
@@ -42,7 +52,7 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function extractToken(c: Context<{ Bindings: Env }>): string | null {
+function extractToken(c: Context<{ Bindings: Env; Variables: AuthVariables }>): string | null {
   const auth = c.req.header('authorization');
   if (auth && auth.toLowerCase().startsWith('bearer ')) {
     return auth.slice(7).trim();
@@ -60,40 +70,56 @@ export function isBootstrapAdmin(
 }
 
 /**
- * Guards org/project bootstrap routes with ADMIN_BOOTSTRAP_TOKEN.
+ * Guards org/project listing & bootstrap routes.
+ * Accepts either a signed dashboard user session (`lp_sess_*`) or `ADMIN_BOOTSTRAP_TOKEN`.
  */
-export const requireAdminBootstrap: MiddlewareHandler<{ Bindings: Env }> = async (
-  c,
-  next
-) => {
+export const requireAdminOrUser: MiddlewareHandler<{
+  Bindings: Env;
+  Variables: AuthVariables;
+}> = async (c, next) => {
   const token = extractToken(c);
-  if (!isBootstrapAdmin(token, c.env.ADMIN_BOOTSTRAP_TOKEN)) {
-    return c.json({ ok: false, error: 'Admin bootstrap token required' }, 401);
+  if (!token) {
+    return c.json({ ok: false, error: 'Authentication required' }, 401);
   }
-  await next();
+
+  if (isBootstrapAdmin(token, c.env.ADMIN_BOOTSTRAP_TOKEN)) {
+    c.set('isBootstrapAdmin', true);
+    await next();
+    return;
+  }
+
+  const secret = getSessionSecret(c.env);
+  if (secret && token.startsWith('lp_sess_')) {
+    const user = await verifyUserSession(token, secret);
+    if (user) {
+      c.set('authUser', user);
+      await next();
+      return;
+    }
+  }
+
+  return c.json({ ok: false, error: 'Invalid or expired authentication token' }, 401);
 };
 
 /**
- * Guards project management routes with either:
- * 1) Project-scoped Secret Key (`sk_*`) stored as SHA-256 hash in `api_keys`
- * 2) `ADMIN_BOOTSTRAP_TOKEN` (for solo-dev dashboard/bootstrap before OAuth login)
+ * Guards project management routes with one of:
+ * 1) Signed dashboard user session (`lp_sess_*`) whose user belongs to the project's org (`org_members`)
+ * 2) Project-scoped Secret Key (`sk_*`) stored as SHA-256 hash in `api_keys`
+ * 3) `ADMIN_BOOTSTRAP_TOKEN` (admin/bootstrap ops)
  */
-export const requireProjectSecret: MiddlewareHandler<{ Bindings: Env }> = async (
-  c,
-  next
-) => {
+export const requireProjectSecret: MiddlewareHandler<{
+  Bindings: Env;
+  Variables: AuthVariables;
+}> = async (c, next) => {
   const token = extractToken(c);
   if (!token) {
     return c.json({ ok: false, error: 'Authorization token required' }, 401);
   }
 
   if (isBootstrapAdmin(token, c.env.ADMIN_BOOTSTRAP_TOKEN)) {
+    c.set('isBootstrapAdmin', true);
     await next();
     return;
-  }
-
-  if (!token.startsWith('sk_')) {
-    return c.json({ ok: false, error: 'Secret key (sk_*) required' }, 401);
   }
 
   const projectId = c.req.param('projectId');
@@ -102,8 +128,36 @@ export const requireProjectSecret: MiddlewareHandler<{ Bindings: Env }> = async 
   }
 
   const db = createDb(c.env.DATABASE_URL);
-  const keyHash = await sha256Hex(token);
 
+  // 1) Multi-tenant dashboard user session check via org_members
+  const secret = getSessionSecret(c.env);
+  if (secret && token.startsWith('lp_sess_')) {
+    const user = await verifyUserSession(token, secret);
+    if (!user) {
+      return c.json({ ok: false, error: 'Invalid or expired session' }, 401);
+    }
+    const [membership] = await db
+      .select({ memberId: orgMembers.id })
+      .from(projects)
+      .innerJoin(orgMembers, eq(projects.orgId, orgMembers.orgId))
+      .where(and(eq(projects.id, projectId), eq(orgMembers.userId, user.userId)))
+      .limit(1);
+
+    if (!membership) {
+      return c.json({ ok: false, error: 'Forbidden: not a member of this project' }, 403);
+    }
+
+    c.set('authUser', user);
+    await next();
+    return;
+  }
+
+  // 2) Project-scoped Secret Key (`sk_*`)
+  if (!token.startsWith('sk_')) {
+    return c.json({ ok: false, error: 'Secret key (sk_*) or user session required' }, 401);
+  }
+
+  const keyHash = await sha256Hex(token);
   const [keyRow] = await db
     .select({ id: apiKeys.id, projectId: apiKeys.projectId })
     .from(apiKeys)

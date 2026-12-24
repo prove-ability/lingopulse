@@ -4,16 +4,21 @@ import {
   apiKeys,
   environments,
   namespaces,
+  orgMembers,
   organizations,
   projects,
 } from '@lingopulse/db';
-import { generateApiKey, requireAdminBootstrap } from '../lib/auth.js';
+import {
+  generateApiKey,
+  requireAdminOrUser,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
-export const adminRoutes = new Hono<{ Bindings: Env }>();
+export const adminRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
-adminRoutes.use('/*', requireAdminBootstrap);
+adminRoutes.use('/*', requireAdminOrUser);
 
 interface BootstrapBody {
   orgName?: string;
@@ -28,7 +33,7 @@ interface BootstrapBody {
 /**
  * Bootstraps an Organization + Project + dev/staging/prod Environments + default namespace
  * + initial Publishable (`pk_live_*`) and Secret (`sk_live_*`) API keys.
- * Raw keys are returned ONCE in the response and stored only as SHA-256 hashes.
+ * When called by a logged-in dashboard user, registers the user as `owner` in `org_members`.
  */
 adminRoutes.post('/bootstrap', async (c) => {
   const body = await c.req.json<BootstrapBody>().catch(() => null);
@@ -37,6 +42,7 @@ adminRoutes.post('/bootstrap', async (c) => {
   }
 
   const db = createDb(c.env.DATABASE_URL);
+  const authUser = c.get('authUser');
 
   let [org] = await db
     .select()
@@ -54,6 +60,18 @@ adminRoutes.post('/bootstrap', async (c) => {
       .returning();
   }
   if (!org) return c.json({ ok: false, error: 'Failed to create organization' }, 500);
+
+  if (authUser) {
+    await db
+      .insert(orgMembers)
+      .values({
+        orgId: org.id,
+        userId: authUser.userId,
+        email: authUser.email,
+        role: 'owner',
+      })
+      .onConflictDoNothing();
+  }
 
   const defaultLocale = body.defaultLocale ?? 'ko';
   const supportedLocales = body.supportedLocales ?? ['ko', 'en'];
@@ -128,8 +146,33 @@ adminRoutes.post('/bootstrap', async (c) => {
   );
 });
 
+/**
+ * Lists projects scoped to the authenticated user's organizations
+ * (or all projects when called with ADMIN_BOOTSTRAP_TOKEN).
+ */
 adminRoutes.get('/projects', async (c) => {
   const db = createDb(c.env.DATABASE_URL);
+  const authUser = c.get('authUser');
+
+  if (authUser) {
+    const rows = await db
+      .select({
+        id: projects.id,
+        orgId: projects.orgId,
+        name: projects.name,
+        slug: projects.slug,
+        defaultLocale: projects.defaultLocale,
+        supportedLocales: projects.supportedLocales,
+        createdAt: projects.createdAt,
+      })
+      .from(projects)
+      .innerJoin(orgMembers, eq(projects.orgId, orgMembers.orgId))
+      .where(eq(orgMembers.userId, authUser.userId))
+      .orderBy(desc(projects.createdAt));
+
+    return c.json({ ok: true, projects: rows });
+  }
+
   const rows = await db
     .select({
       id: projects.id,

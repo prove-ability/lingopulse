@@ -21,6 +21,19 @@ export class LingoPulseApiError extends Error {
   }
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AuthResponse {
+  ok: true;
+  user: AuthUser;
+  token: string;
+  expiresAt: string;
+}
+
 export interface ProjectSummary {
   id: string;
   orgId: string;
@@ -232,6 +245,23 @@ export class LingoPulseApiClient {
     }
 
     return parsed as T;
+  }
+
+  async signup(input: {
+    email: string;
+    password: string;
+    name?: string;
+  }): Promise<AuthResponse> {
+    return this.request<AuthResponse>('POST', '/api/v1/auth/signup', input);
+  }
+
+  async login(input: { email: string; password: string }): Promise<AuthResponse> {
+    return this.request<AuthResponse>('POST', '/api/v1/auth/login', input);
+  }
+
+  async me(): Promise<AuthUser> {
+    const res = await this.request<{ ok: true; user: AuthUser }>('GET', '/api/v1/auth/me');
+    return res.user;
   }
 
   async listProjects(): Promise<ProjectSummary[]> {
