@@ -6,6 +6,7 @@ interface ConnectPanelProps {
   apiBaseUrl: string;
   connected: boolean;
   loading: boolean;
+  googleEnabled: boolean;
   currentUser: AuthUser | null;
   projects: ProjectSummary[];
   selectedProjectId: string | null;
@@ -16,6 +17,7 @@ interface ConnectPanelProps {
     name: string,
     apiBaseUrl: string
   ) => Promise<void>;
+  onGoogleLogin: (apiBaseUrl: string) => void;
   onConnectAdminToken: (token: string, apiBaseUrl: string) => Promise<void>;
   onLogout: () => void;
   onSelectProject: (projectId: string) => void;
@@ -34,11 +36,13 @@ export function ConnectPanel({
   apiBaseUrl,
   connected,
   loading,
+  googleEnabled,
   currentUser,
   projects,
   selectedProjectId,
   onLogin,
   onSignup,
+  onGoogleLogin,
   onConnectAdminToken,
   onLogout,
   onSelectProject,
@@ -112,6 +116,52 @@ export function ConnectPanel({
 
       {!connected ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-6 space-y-4">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              if (!googleEnabled) {
+                setLocalError(
+                  '서버에 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET 시크릿을 등록하면 바로 활성화됩니다.'
+                );
+                return;
+              }
+              onGoogleLogin(baseUrlInput.trim());
+            }}
+            className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-700 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 transition hover:bg-slate-100 disabled:opacity-50"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.09A12 12 0 0 0 12 24z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.28 14.29A7.18 7.18 0 0 1 4.9 12c0-.79.14-1.57.38-2.29V6.62H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.38l4-3.09z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.62l4 3.09C6.23 6.87 8.88 4.76 12 4.76z"
+              />
+            </svg>
+            <span>Google로 계속하기</span>
+            {!googleEnabled && (
+              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600">
+                키 미설정
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-3 text-[11px] text-slate-500">
+            <div className="h-px flex-1 bg-slate-800" />
+            <span>또는 이메일로 계속하기</span>
+            <div className="h-px flex-1 bg-slate-800" />
+          </div>
+
           <div className="flex gap-2 rounded-lg bg-slate-950 p-1 text-xs">
             <button
               type="button"

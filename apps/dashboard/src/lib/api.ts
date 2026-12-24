@@ -247,6 +247,13 @@ export class LingoPulseApiClient {
     return parsed as T;
   }
 
+  async getAuthProviders(): Promise<{ email: boolean; google: boolean }> {
+    return this.request<{ ok: true; email: boolean; google: boolean }>(
+      'GET',
+      '/api/v1/auth/providers'
+    );
+  }
+
   async signup(input: {
     email: string;
     password: string;

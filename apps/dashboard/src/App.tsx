@@ -42,6 +42,7 @@ export function App() {
     () => sessionStorage.getItem(SESSION_BASE_KEY) ?? DEFAULT_API_BASE
   );
   const [connected, setConnected] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -120,16 +121,37 @@ export function App() {
     }
   }, [selectedProjectId, env, connected, refreshProjectData]);
 
-  // Auto-restore existing session from sessionStorage on page reload
+  // Detect Google OAuth availability and capture `#lp_token=...` callback fragment on mount
   useEffect(() => {
-    if (!token || connected) return;
     let cancelled = false;
     void (async () => {
+      const probeClient = new LingoPulseApiClient({ token: '', baseUrl: apiBaseUrl });
+      const providers = await probeClient.getAuthProviders().catch(() => null);
+      if (!cancelled && providers) {
+        setGoogleEnabled(providers.google);
+      }
+
+      let initialToken = token;
+      const hash = window.location.hash;
+      if (hash.startsWith('#lp_token=')) {
+        const fromHash = decodeURIComponent(hash.slice('#lp_token='.length));
+        window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+        if (fromHash) {
+          initialToken = fromHash;
+          sessionStorage.setItem(SESSION_TOKEN_KEY, fromHash);
+          if (!cancelled) setToken(fromHash);
+        }
+      }
+
+      if (!initialToken || connected) return;
       try {
-        const nextClient = new LingoPulseApiClient({ token, baseUrl: apiBaseUrl });
+        const nextClient = new LingoPulseApiClient({
+          token: initialToken,
+          baseUrl: apiBaseUrl,
+        });
         const list = await nextClient.listProjects();
         let user: AuthUser | null = null;
-        if (token.startsWith('lp_sess_')) {
+        if (initialToken.startsWith('lp_sess_')) {
           user = await nextClient.me().catch(() => null);
         }
         if (!cancelled) {
@@ -148,6 +170,12 @@ export function App() {
       cancelled = true;
     };
   }, []);
+
+  function handleGoogleLogin(nextBaseUrl: string) {
+    const base = nextBaseUrl.replace(/\/$/, '');
+    const returnTo = `${window.location.origin}${window.location.pathname}`;
+    window.location.href = `${base}/api/v1/auth/google?returnTo=${encodeURIComponent(returnTo)}`;
+  }
 
   async function finalizeSession(nextToken: string, nextBaseUrl: string, user: AuthUser | null) {
     const nextClient = new LingoPulseApiClient({ token: nextToken, baseUrl: nextBaseUrl });
@@ -262,11 +290,13 @@ export function App() {
           apiBaseUrl={apiBaseUrl}
           connected={connected}
           loading={busy}
+          googleEnabled={googleEnabled}
           currentUser={currentUser}
           projects={projects}
           selectedProjectId={selectedProjectId}
           onLogin={handleLogin}
           onSignup={handleSignup}
+          onGoogleLogin={handleGoogleLogin}
           onConnectAdminToken={handleConnectAdminToken}
           onLogout={handleLogout}
           onSelectProject={(id) => {

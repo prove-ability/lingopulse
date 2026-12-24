@@ -3,11 +3,114 @@ import { eq } from 'drizzle-orm';
 import { users } from '@lingopulse/db';
 import { getSessionSecret } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import {
+  buildGoogleAuthUrl,
+  exchangeGoogleCodeForProfile,
+  resolveSafeReturnUrl,
+  signOAuthState,
+  verifyOAuthState,
+} from '../lib/googleOAuth.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { signUserSession, verifyUserSession } from '../lib/session.js';
 import type { Env } from '../types.js';
 
 export const authRoutes = new Hono<{ Bindings: Env }>();
+
+/**
+ * Lets the dashboard know which OAuth providers are currently configured on the server.
+ */
+authRoutes.get('/providers', (c) =>
+  c.json({
+    ok: true,
+    email: true,
+    google: Boolean(c.env.GOOGLE_CLIENT_ID && c.env.GOOGLE_CLIENT_SECRET),
+  })
+);
+
+/**
+ * Starts the Google OAuth 2.0 flow with an HMAC-signed CSRF state parameter.
+ */
+authRoutes.get('/google', async (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
+  const secret = getSessionSecret(c.env);
+
+  if (!clientId || !clientSecret || !secret) {
+    return c.json(
+      {
+        ok: false,
+        error:
+          'Google 로그인이 아직 서버에 설정되지 않았습니다. GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET 시크릿을 등록해 주세요.',
+      },
+      501
+    );
+  }
+
+  const returnUrl = resolveSafeReturnUrl(c.req.query('returnTo'), c.env.DASHBOARD_URL);
+  const state = await signOAuthState(returnUrl, secret);
+  const redirectUri = `${new URL(c.req.url).origin}/api/v1/auth/google/callback`;
+
+  return c.redirect(buildGoogleAuthUrl({ clientId, redirectUri, state }), 302);
+});
+
+/**
+ * Handles Google OAuth callback, upserts user by verified email, issues `lp_sess_*`,
+ * and redirects back to the dashboard using a URL fragment (`#lp_token=...`).
+ */
+authRoutes.get('/google/callback', async (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
+  const secret = getSessionSecret(c.env);
+  const code = c.req.query('code');
+  const state = c.req.query('state');
+
+  if (!clientId || !clientSecret || !secret || !code || !state) {
+    return c.json({ ok: false, error: 'Invalid Google OAuth callback parameters' }, 400);
+  }
+
+  const statePayload = await verifyOAuthState(state, secret);
+  if (!statePayload) {
+    return c.json({ ok: false, error: 'Invalid or expired OAuth state' }, 400);
+  }
+
+  const redirectUri = `${new URL(c.req.url).origin}/api/v1/auth/google/callback`;
+  const profile = await exchangeGoogleCodeForProfile({
+    code,
+    clientId,
+    clientSecret,
+    redirectUri,
+  });
+
+  const db = createDb(c.env.DATABASE_URL);
+  let [user] = await db
+    .select({ id: users.id, email: users.email, name: users.name })
+    .from(users)
+    .where(eq(users.email, profile.email))
+    .limit(1);
+
+  if (!user) {
+    [user] = await db
+      .insert(users)
+      .values({
+        email: profile.email,
+        name: profile.name,
+        // Sentinel non-PBKDF2 string ensures password login is safely disabled for OAuth-only accounts
+        passwordHash: 'oauth_google_only',
+      })
+      .returning({ id: users.id, email: users.email, name: users.name });
+  }
+  if (!user) {
+    return c.json({ ok: false, error: 'Failed to provision Google user' }, 500);
+  }
+
+  const { token } = await signUserSession(
+    { userId: user.id, email: user.email, name: user.name },
+    secret
+  );
+
+  // Pass token in URL fragment (#) so it is never sent in Referer headers or server logs
+  return c.redirect(`${statePayload.returnUrl}#lp_token=${encodeURIComponent(token)}`, 302);
+});
 
 interface SignupBody {
   email: string;
