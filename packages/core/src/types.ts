@@ -106,6 +106,13 @@ export interface LingoPulseOptions {
   anonId?: string;
   /** Optional custom fetch implementation (useful for SSR or tests). */
   fetchImpl?: typeof fetch;
+  /**
+   * When true, skips synchronous localStorage hydration during construction so
+   * SSR HTML and the initial client render always match `fallback`.
+   * Call `client.hydrateCache()` inside a client mount effect (automatic in `<CopyProvider>`).
+   * Default: false
+   */
+  ssrSafe?: boolean;
 }
 
 export interface ResolvedTranslation {

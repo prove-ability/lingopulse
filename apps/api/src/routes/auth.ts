@@ -178,11 +178,9 @@ authRoutes.post('/signup', async (c) => {
     return c.json({ ok: false, error: '회원가입 처리에 실패했습니다.' }, 500);
   }
 
-  // Reconcile any pre-invited pending memberships matching this email
-  await db
-    .update(orgMembers)
-    .set({ userId: created.id })
-    .where(eq(orgMembers.email, created.email));
+  // Security note: Do NOT auto-link pending org_members invitations on unverified
+  // email/password signup (prevents pre-hijacking invited emails). Pending invites
+  // are safely reconciled only on cryptographically verified Google OAuth sign-ins.
 
   const { token, expiresAt } = await signUserSession(
     { userId: created.id, email: created.email, name: created.name },

@@ -13,11 +13,15 @@ import {
   evaluateExperimentStats,
   type EnvironmentName,
 } from '@lingopulse/core';
-import { requireProjectSecret } from '../lib/auth.js';
+import {
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
-export const experimentRoutes = new Hono<{ Bindings: Env }>();
+export const experimentRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 experimentRoutes.use('/:projectId/*', requireProjectSecret);
 
@@ -118,7 +122,10 @@ interface CreateExperimentBody {
   }>;
 }
 
-experimentRoutes.post('/:projectId/experiments', async (c) => {
+experimentRoutes.post(
+  '/:projectId/experiments',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<CreateExperimentBody>().catch(() => null);
   if (
@@ -172,7 +179,11 @@ interface UpdateStatusBody {
   status: 'draft' | 'running' | 'paused' | 'completed';
 }
 
-experimentRoutes.patch('/:projectId/experiments/:expId/status', async (c) => {
+experimentRoutes.patch(
+  '/:projectId/experiments/:expId/status',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
+  const projectId = c.req.param('projectId');
   const expId = c.req.param('expId');
   const body = await c.req.json<UpdateStatusBody>().catch(() => null);
   if (
@@ -183,6 +194,15 @@ experimentRoutes.patch('/:projectId/experiments/:expId/status', async (c) => {
   }
 
   const db = createDb(c.env.DATABASE_URL);
+  // Scope verification: ensure experiment belongs to this project (prevents cross-project IDOR)
+  const [owned] = await db
+    .select({ id: experiments.id })
+    .from(experiments)
+    .innerJoin(environments, eq(experiments.environmentId, environments.id))
+    .where(and(eq(experiments.id, expId), eq(environments.projectId, projectId)))
+    .limit(1);
+  if (!owned) return c.json({ ok: false, error: 'Experiment not found' }, 404);
+
   const patch: Record<string, unknown> = { status: body.status };
   if (body.status === 'running') patch.startedAt = new Date();
   if (body.status === 'completed') patch.endedAt = new Date();
@@ -205,7 +225,11 @@ interface PromoteBody {
  * Promotes a chosen winning variant into `translations` as draft copy and marks
  * the experiment completed. Publish a release afterward to ship the winner via CDN.
  */
-experimentRoutes.post('/:projectId/experiments/:expId/promote', async (c) => {
+experimentRoutes.post(
+  '/:projectId/experiments/:expId/promote',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
+  const projectId = c.req.param('projectId');
   const expId = c.req.param('expId');
   const body = await c.req.json<PromoteBody>().catch(() => null);
   if (!body?.variantKey) {
@@ -213,10 +237,15 @@ experimentRoutes.post('/:projectId/experiments/:expId/promote', async (c) => {
   }
 
   const db = createDb(c.env.DATABASE_URL);
+  // Scope verification: ensure experiment belongs to this project (prevents cross-project IDOR)
   const [exp] = await db
-    .select()
+    .select({
+      id: experiments.id,
+      stringKeyId: experiments.stringKeyId,
+    })
     .from(experiments)
-    .where(eq(experiments.id, expId))
+    .innerJoin(environments, eq(experiments.environmentId, environments.id))
+    .where(and(eq(experiments.id, expId), eq(environments.projectId, projectId)))
     .limit(1);
   if (!exp) return c.json({ ok: false, error: 'Experiment not found' }, 404);
 

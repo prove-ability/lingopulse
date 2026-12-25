@@ -17,11 +17,16 @@ import {
   unflattenMessages,
   type QaFinding,
 } from '@lingopulse/core';
-import { generateApiKey, requireProjectSecret } from '../lib/auth.js';
+import {
+  generateApiKey,
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
-export const projectRoutes = new Hono<{ Bindings: Env }>();
+export const projectRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 projectRoutes.use('/:projectId/*', requireProjectSecret);
 
@@ -209,7 +214,10 @@ interface UpsertStringBody {
 /**
  * Creates or updates a string key and its localized values.
  */
-projectRoutes.put('/:projectId/strings', async (c) => {
+projectRoutes.put(
+  '/:projectId/strings',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<UpsertStringBody>().catch(() => null);
   if (!body?.key || !body.translations || Object.keys(body.translations).length === 0) {
@@ -294,7 +302,10 @@ projectRoutes.put('/:projectId/strings', async (c) => {
   return c.json({ ok: true, id: keyRecord.id, namespace: ns.name, key: keyRecord.key });
 });
 
-projectRoutes.delete('/:projectId/strings/:keyId', async (c) => {
+projectRoutes.delete(
+  '/:projectId/strings/:keyId',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const keyId = c.req.param('keyId');
   const db = createDb(c.env.DATABASE_URL);
@@ -318,7 +329,10 @@ interface ImportBody {
 /**
  * Bulk imports nested (i18next) or flat JSON messages for a (locale, namespace).
  */
-projectRoutes.post('/:projectId/import', async (c) => {
+projectRoutes.post(
+  '/:projectId/import',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<ImportBody>().catch(() => null);
   if (!body?.locale || !body.messages || typeof body.messages !== 'object') {
@@ -458,7 +472,10 @@ interface CreateKeyBody {
   environmentId?: string;
 }
 
-projectRoutes.post('/:projectId/keys', async (c) => {
+projectRoutes.post(
+  '/:projectId/keys',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<CreateKeyBody>().catch(() => null);
   if (!body?.name || (body.keyType !== 'publishable' && body.keyType !== 'secret')) {
@@ -489,7 +506,10 @@ projectRoutes.post('/:projectId/keys', async (c) => {
   return c.json({ ok: true, key: created, rawKey: generated.rawKey }, 201);
 });
 
-projectRoutes.delete('/:projectId/keys/:keyId', async (c) => {
+projectRoutes.delete(
+  '/:projectId/keys/:keyId',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const keyId = c.req.param('keyId');
   const db = createDb(c.env.DATABASE_URL);

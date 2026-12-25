@@ -36,8 +36,8 @@
   --ink-muted-light: #52525b;
   --ink-muted-dark: #a1a1aa;
 
-  --ink-faint-light: #71717a;
-  --ink-faint-dark: #71717a;
+  --ink-faint-light: #63636e;
+  --ink-faint-dark: #8b8b96;
 
   --brand-light: #4f46e5;
   --brand-dark: #6366f1;
@@ -173,11 +173,20 @@
   }
 }
 
-/* Subtle architectural hero glow */
+/* Subtle architectural hero glow balanced for both Light and Dark themes */
 .lp-hero-glow {
   background: radial-gradient(
     ellipse 60% 45% at 50% -10%,
-    rgba(99, 102, 241, 0.22),
+    light-dark(rgba(79, 70, 229, 0.12), rgba(99, 102, 241, 0.22)),
     transparent 70%
   );
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+:focus-visible {
+  outline: 2px solid var(--lp-brand);
+  outline-offset: 2px;
 }

@@ -44,6 +44,7 @@ export function CopyProvider({
   maxQueueSize,
   anonId,
   fetchImpl,
+  ssrSafe = true,
   editToken: editTokenProp,
 }: CopyProviderProps) {
   const defaultNamespace = namespaces?.[0] ?? 'common';
@@ -68,6 +69,7 @@ export function CopyProvider({
         maxQueueSize,
         anonId,
         fetchImpl,
+        ssrSafe,
       }),
     [project, env, publishableKey]
   );
@@ -79,6 +81,8 @@ export function CopyProvider({
     const unsubscribe = client.subscribe(() => {
       setVersion((v) => v + 1);
     });
+    // Hydrate cached OTA copy after React hydration completes (zero SSR mismatch)
+    client.hydrateCache();
     void client.load(locale);
 
     return () => {

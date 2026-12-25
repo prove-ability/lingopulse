@@ -1,11 +1,15 @@
 import { Hono } from 'hono';
 import { and, desc, eq } from 'drizzle-orm';
 import { namespaces, qaIssues, stringKeys } from '@lingopulse/db';
-import { requireProjectSecret } from '../lib/auth.js';
+import {
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
-export const qaRoutes = new Hono<{ Bindings: Env }>();
+export const qaRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 qaRoutes.use('/:projectId/*', requireProjectSecret);
 
@@ -49,7 +53,10 @@ interface UpdateIssueBody {
   status: 'open' | 'resolved' | 'ignored';
 }
 
-qaRoutes.patch('/:projectId/qa/issues/:issueId', async (c) => {
+qaRoutes.patch(
+  '/:projectId/qa/issues/:issueId',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const issueId = c.req.param('issueId');
   const body = await c.req.json<UpdateIssueBody>().catch(() => null);

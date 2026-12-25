@@ -92,67 +92,200 @@ async function processEvents(
       .set({ lastUsedAt: new Date() })
       .where(eq(apiKeys.id, keyId));
 
+    // 1) Aggregate experiment counters in memory so duplicate events become 1 UPSERT
+    const expBuckets = new Map<
+      string,
+      {
+        experimentId: string;
+        variantKey: string;
+        locale: string;
+        exposures: number;
+        conversions: number;
+      }
+    >();
+    const seenMap = new Map<string, { namespace: string; key: string; ts: number }>();
+    const overflowMap = new Map<
+      string,
+      {
+        namespace: string;
+        key: string;
+        locale: string;
+        scrollWidth: number;
+        clientWidth: number;
+        path: string | null;
+        count: number;
+      }
+    >();
+
     for (const event of events) {
       if (event.type === 'experiment_exposure' || event.type === 'experiment_conversion') {
-        const isExposure = event.type === 'experiment_exposure';
-        await db
-          .insert(experimentDailyStats)
-          .values({
-            experimentId: event.experimentId,
-            variantKey: event.variantKey,
-            locale: event.locale,
-            statDate: today,
-            exposures: isExposure ? 1 : 0,
-            conversions: isExposure ? 0 : 1,
-          })
-          .onConflictDoUpdate({
-            target: [
-              experimentDailyStats.experimentId,
-              experimentDailyStats.variantKey,
-              experimentDailyStats.locale,
-              experimentDailyStats.statDate,
-            ],
-            set: isExposure
-              ? { exposures: sql`${experimentDailyStats.exposures} + 1` }
-              : { conversions: sql`${experimentDailyStats.conversions} + 1` },
-          });
+        const bucketKey = `${event.experimentId}::${event.variantKey}::${event.locale}`;
+        const existing = expBuckets.get(bucketKey) ?? {
+          experimentId: event.experimentId,
+          variantKey: event.variantKey,
+          locale: event.locale,
+          exposures: 0,
+          conversions: 0,
+        };
+        if (event.type === 'experiment_exposure') {
+          existing.exposures += 1;
+        } else {
+          existing.conversions += 1;
+        }
+        expBuckets.set(bucketKey, existing);
         continue;
       }
 
-      if (event.type === 'key_seen' || event.type === 'overflow') {
+      if (event.type === 'key_seen') {
+        const k = `${event.namespace}::${event.key}`;
+        const prev = seenMap.get(k);
+        if (!prev || event.ts > prev.ts) {
+          seenMap.set(k, { namespace: event.namespace, key: event.key, ts: event.ts });
+        }
+        continue;
+      }
+
+      if (event.type === 'overflow') {
+        const k = `${event.namespace}::${event.key}::${event.locale}`;
+        const prev = overflowMap.get(k);
+        if (prev) {
+          prev.count += 1;
+          prev.scrollWidth = Math.max(prev.scrollWidth, event.scrollWidth);
+          prev.clientWidth = event.clientWidth;
+          if (event.path) prev.path = event.path;
+        } else {
+          overflowMap.set(k, {
+            namespace: event.namespace,
+            key: event.key,
+            locale: event.locale,
+            scrollWidth: event.scrollWidth,
+            clientWidth: event.clientWidth,
+            path: event.path ?? null,
+            count: 1,
+          });
+        }
+      }
+    }
+
+    for (const bucket of expBuckets.values()) {
+      await db
+        .insert(experimentDailyStats)
+        .values({
+          experimentId: bucket.experimentId,
+          variantKey: bucket.variantKey,
+          locale: bucket.locale,
+          statDate: today,
+          exposures: bucket.exposures,
+          conversions: bucket.conversions,
+        })
+        .onConflictDoUpdate({
+          target: [
+            experimentDailyStats.experimentId,
+            experimentDailyStats.variantKey,
+            experimentDailyStats.locale,
+            experimentDailyStats.statDate,
+          ],
+          set: {
+            exposures: sql`${experimentDailyStats.exposures} + ${bucket.exposures}`,
+            conversions: sql`${experimentDailyStats.conversions} + ${bucket.conversions}`,
+          },
+        });
+    }
+
+    // Cache namespace & string key lookups within this batch to avoid N+1 queries
+    const nsIdCache = new Map<string, string | null>();
+    const keyIdCache = new Map<string, string | null>();
+
+    async function resolveStringKeyId(nsName: string, keyName: string): Promise<string | null> {
+      const cacheKey = `${nsName}::${keyName}`;
+      if (keyIdCache.has(cacheKey)) return keyIdCache.get(cacheKey) ?? null;
+
+      let nsId = nsIdCache.get(nsName);
+      if (nsId === undefined) {
         const [nsRow] = await db
           .select({ id: namespaces.id })
           .from(namespaces)
-          .where(and(eq(namespaces.projectId, projectId), eq(namespaces.name, event.namespace)))
+          .where(and(eq(namespaces.projectId, projectId), eq(namespaces.name, nsName)))
           .limit(1);
-        if (!nsRow) continue;
+        nsId = nsRow?.id ?? null;
+        nsIdCache.set(nsName, nsId);
+      }
+      if (!nsId) {
+        keyIdCache.set(cacheKey, null);
+        return null;
+      }
 
-        const [keyRecord] = await db
-          .select({ id: stringKeys.id })
-          .from(stringKeys)
-          .where(and(eq(stringKeys.namespaceId, nsRow.id), eq(stringKeys.key, event.key)))
-          .limit(1);
-        if (!keyRecord) continue;
+      const [keyRecord] = await db
+        .select({ id: stringKeys.id })
+        .from(stringKeys)
+        .where(and(eq(stringKeys.namespaceId, nsId), eq(stringKeys.key, keyName)))
+        .limit(1);
+      const id = keyRecord?.id ?? null;
+      keyIdCache.set(cacheKey, id);
+      return id;
+    }
 
-        if (event.type === 'key_seen') {
-          await db
-            .update(stringKeys)
-            .set({ lastSeenAt: new Date(event.ts) })
-            .where(eq(stringKeys.id, keyRecord.id));
-        } else {
-          await db.insert(qaIssues).values({
-            projectId,
-            stringKeyId: keyRecord.id,
-            locale: event.locale,
-            issueType: 'dom_overflow',
-            severity: 'warning',
+    for (const item of seenMap.values()) {
+      const stringKeyId = await resolveStringKeyId(item.namespace, item.key);
+      if (!stringKeyId) continue;
+      await db
+        .update(stringKeys)
+        .set({ lastSeenAt: new Date(item.ts) })
+        .where(eq(stringKeys.id, stringKeyId));
+    }
+
+    // 2) Deduplicate open `dom_overflow` QA issues so high-traffic pages never flood `qa_issues`
+    for (const ov of overflowMap.values()) {
+      const stringKeyId = await resolveStringKeyId(ov.namespace, ov.key);
+      if (!stringKeyId) continue;
+
+      const [existingIssue] = await db
+        .select({ id: qaIssues.id, metadata: qaIssues.metadata })
+        .from(qaIssues)
+        .where(
+          and(
+            eq(qaIssues.projectId, projectId),
+            eq(qaIssues.stringKeyId, stringKeyId),
+            eq(qaIssues.locale, ov.locale),
+            eq(qaIssues.issueType, 'dom_overflow'),
+            eq(qaIssues.status, 'open')
+          )
+        )
+        .limit(1);
+
+      const nowIso = new Date().toISOString();
+      if (existingIssue) {
+        const prevMeta = (existingIssue.metadata ?? {}) as Record<string, unknown>;
+        const prevCount = typeof prevMeta.occurrences === 'number' ? prevMeta.occurrences : 1;
+        await db
+          .update(qaIssues)
+          .set({
+            detectedAt: new Date(),
             metadata: {
-              scrollWidth: event.scrollWidth,
-              clientWidth: event.clientWidth,
-              path: event.path ?? null,
+              ...prevMeta,
+              scrollWidth: ov.scrollWidth,
+              clientWidth: ov.clientWidth,
+              path: ov.path ?? prevMeta.path ?? null,
+              occurrences: prevCount + ov.count,
+              lastOccurredAt: nowIso,
             },
-          });
-        }
+          })
+          .where(eq(qaIssues.id, existingIssue.id));
+      } else {
+        await db.insert(qaIssues).values({
+          projectId,
+          stringKeyId,
+          locale: ov.locale,
+          issueType: 'dom_overflow',
+          severity: 'warning',
+          metadata: {
+            scrollWidth: ov.scrollWidth,
+            clientWidth: ov.clientWidth,
+            path: ov.path,
+            occurrences: ov.count,
+            lastOccurredAt: nowIso,
+          },
+        });
       }
     }
   } catch (err) {

@@ -18,12 +18,16 @@ import {
   type EnvironmentName,
   type Manifest,
 } from '@lingopulse/core';
-import { requireProjectSecret } from '../lib/auth.js';
+import {
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { shortHash } from '../lib/crypto.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
-export const releaseRoutes = new Hono<{ Bindings: Env }>();
+export const releaseRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 releaseRoutes.use('/:projectId/*', requireProjectSecret);
 
@@ -85,7 +89,10 @@ releaseRoutes.get('/:projectId/releases', async (c) => {
  * Publishes immutable versioned bundles to R2 via native binding,
  * validates placeholders, then swaps the short-TTL manifest pointer.
  */
-releaseRoutes.post('/:projectId/releases', async (c) => {
+releaseRoutes.post(
+  '/:projectId/releases',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<PublishBody>().catch(() => null);
   if (!body?.env) {
@@ -167,6 +174,15 @@ releaseRoutes.post('/:projectId/releases', async (c) => {
     messages: Record<string, string>;
   }> = [];
 
+  const bundleUploadTasks: Array<{
+    locale: string;
+    namespaceName: string;
+    objectKey: string;
+    serialized: string;
+    hash: string;
+    messages: Record<string, string>;
+  }> = [];
+
   for (const [groupKey, messages] of grouped.entries()) {
     const [locale, namespaceName] = groupKey.split('::');
     if (!locale || !namespaceName) continue;
@@ -181,21 +197,45 @@ releaseRoutes.post('/:projectId/releases', async (c) => {
     const hash = await shortHash(serialized);
     const objectKey = `v1/${project.slug}/${body.env}/bundles/v${nextVersion}/${locale}.${namespaceName}.${hash}.json`;
 
-    await c.env.BUNDLES.put(objectKey, serialized, {
-      httpMetadata: {
-        contentType: 'application/json; charset=utf-8',
-        cacheControl: 'public, max-age=31536000, immutable',
-      },
-    });
-
-    if (!manifestLocales[locale]) manifestLocales[locale] = {};
-    manifestLocales[locale]![namespaceName] = {
-      url: `${cdnBase}/${objectKey}`,
+    bundleUploadTasks.push({
+      locale,
+      namespaceName,
+      objectKey,
+      serialized,
       hash,
-      bytes: serialized.length,
+      messages,
+    });
+  }
+
+  // Upload immutable bundles to R2 in parallel chunks (concurrency 8)
+  const UPLOAD_CONCURRENCY = 8;
+  for (let i = 0; i < bundleUploadTasks.length; i += UPLOAD_CONCURRENCY) {
+    const chunk = bundleUploadTasks.slice(i, i + UPLOAD_CONCURRENCY);
+    await Promise.all(
+      chunk.map((task) =>
+        c.env.BUNDLES.put(task.objectKey, task.serialized, {
+          httpMetadata: {
+            contentType: 'application/json; charset=utf-8',
+            cacheControl: 'public, max-age=31536000, immutable',
+          },
+        })
+      )
+    );
+  }
+
+  for (const task of bundleUploadTasks) {
+    if (!manifestLocales[task.locale]) manifestLocales[task.locale] = {};
+    manifestLocales[task.locale]![task.namespaceName] = {
+      url: `${cdnBase}/${task.objectKey}`,
+      hash: task.hash,
+      bytes: task.serialized.length,
     };
-    bundleHashes[`${locale}:${namespaceName}`] = hash;
-    snapshotsToInsert.push({ namespaceName, locale, messages });
+    bundleHashes[`${task.locale}:${task.namespaceName}`] = task.hash;
+    snapshotsToInsert.push({
+      namespaceName: task.namespaceName,
+      locale: task.locale,
+      messages: task.messages,
+    });
   }
 
   // Collect running A/B experiments for this environment so SDKs bucket traffic immediately
@@ -288,7 +328,10 @@ releaseRoutes.post('/:projectId/releases', async (c) => {
 /**
  * Instant rollback: re-points active_release_id and manifest.json to an immutable prior release.
  */
-releaseRoutes.post('/:projectId/releases/:releaseId/rollback', async (c) => {
+releaseRoutes.post(
+  '/:projectId/releases/:releaseId/rollback',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const releaseId = c.req.param('releaseId');
 

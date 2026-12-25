@@ -121,7 +121,7 @@ export function SettingsTab({
           title={
             <>
               팀원 초대 &amp; 권한 관리 (인원 무제한)
-              <InfoTooltip text="아직 가입하지 않은 팀원 이메일을 미리 초대해도 됩니다. 해당 이메일로 가입 또는 Google 로그인 시 조직에 자동 연결됩니다." />
+              <InfoTooltip text="아직 가입하지 않은 팀원 이메일을 미리 초대해도 됩니다. 보안상 초대된 이메일로 Google 로그인(이메일 인증 완료) 시 조직에 자동 연결됩니다." />
             </>
           }
         />

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import {
   apiKeys,
   environments,
@@ -43,6 +43,7 @@ adminRoutes.post('/bootstrap', async (c) => {
 
   const db = createDb(c.env.DATABASE_URL);
   const authUser = c.get('authUser');
+  const isBootstrap = Boolean(c.get('isBootstrapAdmin'));
 
   let [org] = await db
     .select()
@@ -50,7 +51,31 @@ adminRoutes.post('/bootstrap', async (c) => {
     .where(eq(organizations.slug, body.orgSlug))
     .limit(1);
 
-  if (!org) {
+  if (org) {
+    // Prevent tenant takeover: an authenticated user may only bootstrap into an
+    // existing organization if they are already an owner or admin of that org.
+    if (authUser && !isBootstrap) {
+      const [existingMembership] = await db
+        .select({ role: orgMembers.role })
+        .from(orgMembers)
+        .where(and(eq(orgMembers.orgId, org.id), eq(orgMembers.userId, authUser.userId)))
+        .limit(1);
+
+      if (
+        !existingMembership ||
+        (existingMembership.role !== 'owner' && existingMembership.role !== 'admin')
+      ) {
+        return c.json(
+          {
+            ok: false,
+            error:
+              '이미 사용 중인 조직 슬러그입니다. 다른 조직 슬러그를 입력하거나 해당 조직의 관리자 권한이 필요합니다.',
+          },
+          409
+        );
+      }
+    }
+  } else {
     [org] = await db
       .insert(organizations)
       .values({
@@ -58,19 +83,32 @@ adminRoutes.post('/bootstrap', async (c) => {
         slug: body.orgSlug,
       })
       .returning();
-  }
-  if (!org) return c.json({ ok: false, error: 'Failed to create organization' }, 500);
 
-  if (authUser) {
-    await db
-      .insert(orgMembers)
-      .values({
-        orgId: org.id,
-        userId: authUser.userId,
-        email: authUser.email,
-        role: 'owner',
-      })
-      .onConflictDoNothing();
+    if (!org) return c.json({ ok: false, error: 'Failed to create organization' }, 500);
+
+    if (authUser) {
+      await db
+        .insert(orgMembers)
+        .values({
+          orgId: org.id,
+          userId: authUser.userId,
+          email: authUser.email,
+          role: 'owner',
+        })
+        .onConflictDoNothing();
+    }
+  }
+
+  const [existingProject] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.orgId, org.id), eq(projects.slug, body.projectSlug)))
+    .limit(1);
+  if (existingProject) {
+    return c.json(
+      { ok: false, error: '해당 조직에 이미 동일한 프로젝트 슬러그가 존재합니다.' },
+      409
+    );
   }
 
   const defaultLocale = body.defaultLocale ?? 'ko';

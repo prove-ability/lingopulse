@@ -1,11 +1,15 @@
 import { Hono } from 'hono';
 import { and, desc, eq } from 'drizzle-orm';
 import { glossaryTerms } from '@lingopulse/db';
-import { requireProjectSecret } from '../lib/auth.js';
+import {
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
-export const glossaryRoutes = new Hono<{ Bindings: Env }>();
+export const glossaryRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 glossaryRoutes.use('/:projectId/*', requireProjectSecret);
 
@@ -30,7 +34,10 @@ interface CreateGlossaryBody {
   toneRule?: string | null;
 }
 
-glossaryRoutes.post('/:projectId/glossary', async (c) => {
+glossaryRoutes.post(
+  '/:projectId/glossary',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<CreateGlossaryBody>().catch(() => null);
   if (!body?.sourceTerm?.trim()) {
@@ -53,7 +60,10 @@ glossaryRoutes.post('/:projectId/glossary', async (c) => {
   return c.json({ ok: true, term: created }, 201);
 });
 
-glossaryRoutes.delete('/:projectId/glossary/:termId', async (c) => {
+glossaryRoutes.delete(
+  '/:projectId/glossary/:termId',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const termId = c.req.param('termId');
   const db = createDb(c.env.DATABASE_URL);

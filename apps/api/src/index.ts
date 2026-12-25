@@ -21,12 +21,56 @@ import type { Env } from './types.js';
 
 const app = new Hono<{ Bindings: Env }>();
 
+/**
+ * Resolves allowed CORS origin for privileged dashboard/auth/admin routes.
+ * Permits the configured `DASHBOARD_URL` and localhost/127.0.0.1 for local dev.
+ */
+export function resolveDashboardCorsOrigin(
+  origin: string,
+  dashboardUrl?: string
+): string | null {
+  if (!origin) return null;
+  try {
+    const parsed = new URL(origin);
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return origin;
+    }
+    if (dashboardUrl) {
+      const allowed = new URL(dashboardUrl);
+      if (parsed.origin === allowed.origin) {
+        return origin;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+// Baseline security headers on all API responses
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('X-Frame-Options', 'DENY');
+});
+
+// Public SDK / CDN / In-Context Edit endpoints legitimately accept cross-origin customer apps
 app.use('/cdn/*', cors());
 app.use('/api/v1/sdk/*', cors());
-app.use('/api/v1/projects/*', cors());
-app.use('/api/v1/admin/*', cors());
-app.use('/api/v1/auth/*', cors());
 app.use('/api/v1/edit-sessions/*', cors());
+
+// Privileged dashboard/auth/admin endpoints restrict CORS to the dashboard origin (+ localhost)
+const dashboardCors = cors({
+  origin: (origin, c) =>
+    resolveDashboardCorsOrigin(origin, (c.env as Env | undefined)?.DASHBOARD_URL) ?? '',
+});
+app.use('/api/v1/projects/*', dashboardCors);
+app.use('/api/v1/admin/*', dashboardCors);
+app.use('/api/v1/auth/*', dashboardCors);
 
 app.get('/health', (c) =>
   c.json({

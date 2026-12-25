@@ -1,7 +1,11 @@
 import { Hono } from 'hono';
 import { and, asc, eq } from 'drizzle-orm';
 import { orgMembers, projects, users } from '@lingopulse/db';
-import { requireProjectSecret, type AuthVariables } from '../lib/auth.js';
+import {
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
@@ -51,7 +55,10 @@ interface InviteMemberBody {
  * - If not signed up yet, creates a pending membership with a placeholder UUID that
  *   `auth.ts` automatically reconciles to their real `userId` upon first signup/Google login.
  */
-memberRoutes.post('/:projectId/members', async (c) => {
+memberRoutes.post(
+  '/:projectId/members',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<InviteMemberBody>().catch(() => null);
   const email = body?.email?.trim().toLowerCase();
@@ -117,7 +124,10 @@ interface UpdateRoleBody {
   role: 'admin' | 'editor' | 'viewer';
 }
 
-memberRoutes.patch('/:projectId/members/:memberId', async (c) => {
+memberRoutes.patch(
+  '/:projectId/members/:memberId',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const memberId = c.req.param('memberId');
   const body = await c.req.json<UpdateRoleBody>().catch(() => null);
@@ -152,7 +162,10 @@ memberRoutes.patch('/:projectId/members/:memberId', async (c) => {
   return c.json({ ok: true, member: updated });
 });
 
-memberRoutes.delete('/:projectId/members/:memberId', async (c) => {
+memberRoutes.delete(
+  '/:projectId/members/:memberId',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const memberId = c.req.param('memberId');
   const db = createDb(c.env.DATABASE_URL);

@@ -61,6 +61,7 @@ export class LingoPulseClient {
   private listeners = new Set<Listener>();
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private releaseVersion = 0;
+  private cacheHydrated = false;
 
   constructor(options: LingoPulseOptions) {
     this.project = options.project;
@@ -82,9 +83,25 @@ export class LingoPulseClient {
 
     this.messages = this.cloneFallback(options.fallback);
 
-    // Apply previously cached OTA snapshot immediately on client startup (next-load strategy)
-    this.hydrateFromStorage();
+    // Apply previously cached OTA snapshot immediately unless `ssrSafe` defers it to mount
+    if (!options.ssrSafe) {
+      this.hydrateFromStorage();
+    }
     this.start();
+  }
+
+  /**
+   * Hydrates the last persisted OTA snapshot from localStorage (idempotent).
+   * Used by SSR-safe wrappers like `<CopyProvider>` inside a mount `useEffect`
+   * so server HTML and first client render never diverge.
+   */
+  hydrateCache(): boolean {
+    if (this.cacheHydrated) return false;
+    const loaded = this.hydrateFromStorage();
+    if (loaded) {
+      this.notify();
+    }
+    return loaded;
   }
 
   /**
@@ -128,11 +145,12 @@ export class LingoPulseClient {
     }
   }
 
-  private hydrateFromStorage(): void {
-    if (!hasBrowserStorage()) return;
+  private hydrateFromStorage(): boolean {
+    if (!hasBrowserStorage()) return false;
+    this.cacheHydrated = true;
     try {
       const raw = window.localStorage.getItem(this.cacheKey);
-      if (!raw) return;
+      if (!raw) return false;
       const snapshot = JSON.parse(raw) as CachedSnapshot;
       this.releaseVersion = snapshot.releaseVersion ?? 0;
       this.hashes = snapshot.hashes ?? {};
@@ -147,8 +165,10 @@ export class LingoPulseClient {
           };
         }
       }
+      return true;
     } catch {
       // Never break customer app on corrupt cache
+      return false;
     }
   }
 

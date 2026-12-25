@@ -4,6 +4,7 @@ import { ConnectPanel } from './components/ConnectPanel';
 import { ExperimentsTab } from './components/ExperimentsTab';
 import { GlossaryTab } from './components/GlossaryTab';
 import { LandingView } from './components/LandingView';
+import { LegalView, type LegalDocKind } from './components/LegalView';
 import { OnboardingCoachmark } from './components/OnboardingCoachmark';
 import { QaTab } from './components/QaTab';
 import { SettingsTab } from './components/SettingsTab';
@@ -47,6 +48,12 @@ export function App() {
   );
   const [connected, setConnected] = useState(false);
   const [showAuthScreen, setShowAuthScreen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDocKind | null>(() => {
+    const path = window.location.pathname;
+    if (path === '/privacy') return 'privacy';
+    if (path === '/terms') return 'terms';
+    return null;
+  });
   const [showGuide, setShowGuide] = useState(
     () => localStorage.getItem('lp_hide_onboarding') !== '1'
   );
@@ -293,8 +300,43 @@ export function App() {
     }
   }
 
+  useEffect(() => {
+    const onPopState = () => {
+      const path = window.location.pathname;
+      if (path === '/privacy') setLegalDoc('privacy');
+      else if (path === '/terms') setLegalDoc('terms');
+      else setLegalDoc(null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  function navigateLegal(kind: LegalDocKind | null) {
+    setLegalDoc(kind);
+    const targetPath = kind ? `/${kind}` : '/';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }
+
+  if (legalDoc) {
+    return (
+      <LegalView
+        kind={legalDoc}
+        onBack={() => navigateLegal(null)}
+        onSwitch={(next) => navigateLegal(next)}
+      />
+    );
+  }
+
   if (!connected && !showAuthScreen) {
-    return <LandingView onStartAuth={() => setShowAuthScreen(true)} />;
+    return (
+      <LandingView
+        onStartAuth={() => setShowAuthScreen(true)}
+        onOpenLegal={(kind) => navigateLegal(kind)}
+      />
+    );
   }
 
   if (!connected || !selectedProject) {

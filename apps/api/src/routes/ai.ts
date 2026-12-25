@@ -10,11 +10,15 @@ import {
 } from '@lingopulse/db';
 import { runTranslationQa } from '@lingopulse/core';
 import { translateBatchWithAi, type AiProviderName } from '../lib/ai.js';
-import { requireProjectSecret } from '../lib/auth.js';
+import {
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import type { Env } from '../types.js';
 
-export const aiRoutes = new Hono<{ Bindings: Env }>();
+export const aiRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 aiRoutes.use('/:projectId/*', requireProjectSecret);
 
@@ -33,7 +37,10 @@ interface AiTranslateBody {
  * Batch context-aware AI translation with glossary/tone injection, BYOK support (`x-lp-ai-key`),
  * and organization monthly credit limit protection.
  */
-aiRoutes.post('/:projectId/ai/translate', async (c) => {
+aiRoutes.post(
+  '/:projectId/ai/translate',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<AiTranslateBody>().catch(() => null);
   if (!body?.targetLocale?.trim()) {

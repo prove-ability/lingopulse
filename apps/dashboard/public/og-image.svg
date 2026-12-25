@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="0%" r="80%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#09090b" />
+  <rect width="1200" height="630" fill="url(#glow)" />
+  <rect x="72" y="64" width="52" height="52" rx="14" fill="#6366f1" />
+  <text x="98" y="99" text-anchor="middle" fill="#ffffff" font-family="Inter, sans-serif" font-size="22" font-weight="700">LP</text>
+  <text x="142" y="99" fill="#f4f4f5" font-family="Inter, sans-serif" font-size="28" font-weight="700">LingoPulse</text>
+  <rect x="310" y="74" width="110" height="32" rx="16" fill="#6366f1" fill-opacity="0.18" stroke="#6366f1" stroke-opacity="0.4" />
+  <text x="365" y="95" text-anchor="middle" fill="#818cf8" font-family="Inter, sans-serif" font-size="14" font-weight="600">Edge i18n SDK</text>
+  <text x="72" y="235" fill="#f4f4f5" font-family="Inter, sans-serif" font-size="56" font-weight="700">Ship copy changes in 1s</text>
+  <text x="72" y="308" fill="#818cf8" font-family="Inter, sans-serif" font-size="56" font-weight="700">without redeploying.</text>
+  <text x="72" y="376" fill="#a1a1aa" font-family="Inter, sans-serif" font-size="24">Dynamic i18n OTA · Automated QA &amp; Korean Josa · Copy A/B Testing · Unlimited Seats</text>
+  <rect x="72" y="446" width="320" height="96" rx="16" fill="#111114" stroke="#ffffff" stroke-opacity="0.1" />
+  <text x="100" y="486" fill="#34d399" font-family="JetBrains Mono, monospace" font-size="24" font-weight="700">1s Rollback</text>
+  <text x="100" y="518" fill="#a1a1aa" font-family="Inter, sans-serif" font-size="16">Immutable R2 CDN bundles</text>
+  <rect x="424" y="446" width="320" height="96" rx="16" fill="#111114" stroke="#ffffff" stroke-opacity="0.1" />
+  <text x="452" y="486" fill="#818cf8" font-family="JetBrains Mono, monospace" font-size="24" font-weight="700">$0 Seat Tax</text>
+  <text x="452" y="518" fill="#a1a1aa" font-family="Inter, sans-serif" font-size="16">Unlimited teammates included</text>
+  <rect x="776" y="446" width="352" height="96" rx="16" fill="#111114" stroke="#ffffff" stroke-opacity="0.1" />
+  <text x="804" y="486" fill="#fbbf24" font-family="JetBrains Mono, monospace" font-size="24" font-weight="700">Zero-dep SDK</text>
+  <text x="804" y="518" fill="#a1a1aa" font-family="Inter, sans-serif" font-size="16">React · Next.js · Vite · i18next</text>
+</svg>

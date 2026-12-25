@@ -6,8 +6,11 @@ import { createDb } from './db.js';
 import { verifyUserSession, type UserSessionPayload } from './session.js';
 import type { Env } from '../types.js';
 
+export type OrgRole = 'owner' | 'admin' | 'editor' | 'viewer';
+
 export interface AuthVariables {
   authUser?: UserSessionPayload;
+  memberRole?: OrgRole;
   isBootstrapAdmin?: boolean;
 }
 
@@ -137,7 +140,7 @@ export const requireProjectSecret: MiddlewareHandler<{
       return c.json({ ok: false, error: 'Invalid or expired session' }, 401);
     }
     const [membership] = await db
-      .select({ memberId: orgMembers.id })
+      .select({ memberId: orgMembers.id, role: orgMembers.role })
       .from(projects)
       .innerJoin(orgMembers, eq(projects.orgId, orgMembers.orgId))
       .where(and(eq(projects.id, projectId), eq(orgMembers.userId, user.userId)))
@@ -148,6 +151,7 @@ export const requireProjectSecret: MiddlewareHandler<{
     }
 
     c.set('authUser', user);
+    c.set('memberRole', membership.role as OrgRole);
     await next();
     return;
   }
@@ -185,3 +189,33 @@ export const requireProjectSecret: MiddlewareHandler<{
 
   await next();
 };
+
+/**
+ * Enforces organization RBAC role for user-session requests on project routes.
+ * Bootstrap admin tokens and project-scoped `sk_*` secret keys bypass role checks
+ * because they represent server-side automation with explicit full project scope.
+ */
+export function requireProjectRole(
+  ...allowedRoles: OrgRole[]
+): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> {
+  const allowed = new Set<OrgRole>(allowedRoles);
+  return async (c, next) => {
+    if (c.get('isBootstrapAdmin') || !c.get('authUser')) {
+      await next();
+      return;
+    }
+
+    const role = c.get('memberRole');
+    if (!role || !allowed.has(role)) {
+      return c.json(
+        {
+          ok: false,
+          error: `권한이 부족합니다 (${allowedRoles.join('/')} 권한 필요, 현재: ${role ?? 'none'})`,
+        },
+        403
+      );
+    }
+
+    await next();
+  };
+}

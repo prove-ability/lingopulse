@@ -2,7 +2,11 @@ import { Hono } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { namespaces, projects, stringKeys, translations } from '@lingopulse/db';
 import { extractPlaceholders } from '@lingopulse/core';
-import { requireProjectSecret } from '../lib/auth.js';
+import {
+  requireProjectRole,
+  requireProjectSecret,
+  type AuthVariables,
+} from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import {
   signEditSessionToken,
@@ -10,7 +14,7 @@ import {
 } from '../lib/editSession.js';
 import type { Env } from '../types.js';
 
-export const projectEditSessionRoutes = new Hono<{ Bindings: Env }>();
+export const projectEditSessionRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 projectEditSessionRoutes.use('/:projectId/*', requireProjectSecret);
 
 interface CreateSessionBody {
@@ -21,7 +25,10 @@ interface CreateSessionBody {
 /**
  * Dashboard calls this to mint a short-lived (default 30m) in-context edit token.
  */
-projectEditSessionRoutes.post('/:projectId/edit-sessions', async (c) => {
+projectEditSessionRoutes.post(
+  '/:projectId/edit-sessions',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
   const projectId = c.req.param('projectId');
   const secret = c.env.EDIT_SESSION_SECRET;
   if (!secret || secret.length < 16) {
