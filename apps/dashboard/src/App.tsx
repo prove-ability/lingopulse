@@ -3,6 +3,8 @@ import type { EnvironmentName } from '@lingopulse/core';
 import { ConnectPanel } from './components/ConnectPanel';
 import { ExperimentsTab } from './components/ExperimentsTab';
 import { GlossaryTab } from './components/GlossaryTab';
+import { LandingView } from './components/LandingView';
+import { OnboardingCoachmark } from './components/OnboardingCoachmark';
 import { QaTab } from './components/QaTab';
 import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
@@ -13,6 +15,7 @@ import {
   type AuthUser,
   type ExperimentRecord,
   type GlossaryTermRecord,
+  type OrgMemberRecord,
   type ProjectSummary,
   type QaIssueRecord,
   type ReleaseRecord,
@@ -42,6 +45,10 @@ export function App() {
     () => sessionStorage.getItem(SESSION_BASE_KEY) ?? DEFAULT_API_BASE
   );
   const [connected, setConnected] = useState(false);
+  const [showAuthScreen, setShowAuthScreen] = useState(false);
+  const [showGuide, setShowGuide] = useState(
+    () => localStorage.getItem('lp_hide_onboarding') !== '1'
+  );
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -55,6 +62,7 @@ export function App() {
   const [glossary, setGlossary] = useState<GlossaryTermRecord[]>([]);
   const [qaIssues, setQaIssues] = useState<QaIssueRecord[]>([]);
   const [experiments, setExperiments] = useState<ExperimentRecord[]>([]);
+  const [members, setMembers] = useState<OrgMemberRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
@@ -89,13 +97,14 @@ export function App() {
     async (projectId: string, targetEnv: EnvironmentName) => {
       setBusy(true);
       try {
-        const [s, r, k, g, q, exps] = await Promise.all([
+        const [s, r, k, g, q, exps, mems] = await Promise.all([
           client.getStrings(projectId),
           client.getReleases(projectId, targetEnv),
           client.listKeys(projectId),
           client.listGlossary(projectId),
           client.listQaIssues(projectId, 'open'),
           client.listExperiments(projectId, targetEnv),
+          client.listMembers(projectId),
         ]);
         setStrings(s);
         setReleases(r);
@@ -103,6 +112,7 @@ export function App() {
         setGlossary(g);
         setQaIssues(q);
         setExperiments(exps);
+        setMembers(mems);
       } catch (err) {
         setBanner({
           kind: 'err',
@@ -282,9 +292,24 @@ export function App() {
     }
   }
 
+  if (!connected && !showAuthScreen) {
+    return <LandingView onStartAuth={() => setShowAuthScreen(true)} />;
+  }
+
   if (!connected || !selectedProject) {
     return (
       <div className="min-h-screen bg-slate-950 px-4 text-slate-100">
+        {!connected && (
+          <div className="mx-auto max-w-xl pt-6">
+            <button
+              type="button"
+              onClick={() => setShowAuthScreen(false)}
+              className="text-xs text-slate-400 hover:text-slate-200"
+            >
+              ← 소개 페이지로 돌아가기
+            </button>
+          </div>
+        )}
         <ConnectPanel
           token={token}
           apiBaseUrl={apiBaseUrl}
@@ -370,6 +395,16 @@ export function App() {
           )}
           <button
             type="button"
+            onClick={() => {
+              localStorage.removeItem('lp_hide_onboarding');
+              setShowGuide(true);
+            }}
+            className="w-full rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-500/20"
+          >
+            ? 시작 가이드 보기
+          </button>
+          <button
+            type="button"
             onClick={() => setSelectedProjectId(null)}
             className="w-full rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
@@ -414,6 +449,20 @@ export function App() {
             </button>
           </div>
         </header>
+
+        {showGuide && (
+          <OnboardingCoachmark
+            hasStrings={strings.length > 0}
+            hasReleases={releases.length > 0}
+            hasGlossary={glossary.length > 0}
+            hasExperiments={experiments.length > 0}
+            onNavigate={(tab) => setActiveTab(tab)}
+            onDismiss={() => {
+              localStorage.setItem('lp_hide_onboarding', '1');
+              setShowGuide(false);
+            }}
+          />
+        )}
 
         {banner && (
           <div
@@ -610,6 +659,7 @@ export function App() {
             env={env}
             releases={releases}
             keys={keys}
+            members={members}
             busy={busy}
             onRollback={async (releaseId) => {
               setBusy(true);
@@ -637,6 +687,42 @@ export function App() {
               try {
                 await client.revokeKey(selectedProject.id, keyId);
                 setBanner({ kind: 'ok', text: 'API 키가 폐기되었습니다.' });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onInviteMember={async (input) => {
+              setBusy(true);
+              try {
+                const res = await client.inviteMember(selectedProject.id, input);
+                setBanner({
+                  kind: 'ok',
+                  text: res.pendingSignup
+                    ? `${input.email} 초대 완료! (가입/구글 로그인 시 자동 합류)`
+                    : `${input.email} 팀원이 조직에 추가되었습니다.`,
+                });
+                await refreshProjectData(selectedProject.id, env);
+                return { pendingSignup: res.pendingSignup };
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onUpdateMemberRole={async (memberId, role) => {
+              setBusy(true);
+              try {
+                await client.updateMemberRole(selectedProject.id, memberId, role);
+                setBanner({ kind: 'ok', text: `권한이 ${role}로 변경되었습니다.` });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onRemoveMember={async (memberId) => {
+              setBusy(true);
+              try {
+                await client.removeMember(selectedProject.id, memberId);
+                setBanner({ kind: 'ok', text: '팀원이 조직에서 제거되었습니다.' });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);

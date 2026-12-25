@@ -158,6 +158,14 @@ export interface ApiKeyRecord {
   createdAt: string;
 }
 
+export interface OrgMemberRecord {
+  id: string;
+  userId: string;
+  email: string;
+  role: 'owner' | 'admin' | 'editor' | 'viewer';
+  createdAt: string;
+}
+
 export interface BootstrapResponse {
   ok: true;
   project: ProjectSummary;
@@ -541,6 +549,44 @@ export class LingoPulseApiClient {
       'POST',
       `/api/v1/projects/${encodeURIComponent(projectId)}/experiments/${encodeURIComponent(expId)}/promote`,
       { variantKey }
+    );
+  }
+
+  async listMembers(projectId: string): Promise<OrgMemberRecord[]> {
+    const res = await this.request<{ ok: true; members: OrgMemberRecord[] }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/members`
+    );
+    return res.members;
+  }
+
+  async inviteMember(
+    projectId: string,
+    input: { email: string; role: 'admin' | 'editor' | 'viewer' }
+  ): Promise<{ ok: true; member: OrgMemberRecord; pendingSignup: boolean }> {
+    return this.request(
+      'POST',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/members`,
+      input
+    );
+  }
+
+  async updateMemberRole(
+    projectId: string,
+    memberId: string,
+    role: 'admin' | 'editor' | 'viewer'
+  ): Promise<void> {
+    await this.request(
+      'PATCH',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`,
+      { role }
+    );
+  }
+
+  async removeMember(projectId: string, memberId: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`
     );
   }
 }

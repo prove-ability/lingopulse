@@ -12,6 +12,7 @@ import {
 } from './routes/editSessions.js';
 import { experimentRoutes } from './routes/experiments.js';
 import { glossaryRoutes } from './routes/glossary.js';
+import { memberRoutes } from './routes/members.js';
 import { projectRoutes } from './routes/projects.js';
 import { qaRoutes } from './routes/qa.js';
 import { releaseRoutes } from './routes/releases.js';
@@ -63,6 +64,7 @@ app.route('/api/v1/projects', glossaryRoutes);
 app.route('/api/v1/projects', aiRoutes);
 app.route('/api/v1/projects', qaRoutes);
 app.route('/api/v1/projects', experimentRoutes);
+app.route('/api/v1/projects', memberRoutes);
 app.route('/api/v1/projects', projectEditSessionRoutes);
 app.route('/api/v1/edit-sessions', publicEditSessionRoutes);
 

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
-import { users } from '@lingopulse/db';
+import { orgMembers, users } from '@lingopulse/db';
 import { getSessionSecret } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
 import {
@@ -103,6 +103,12 @@ authRoutes.get('/google/callback', async (c) => {
     return c.json({ ok: false, error: 'Failed to provision Google user' }, 500);
   }
 
+  // Reconcile any pre-invited pending memberships matching this verified email
+  await db
+    .update(orgMembers)
+    .set({ userId: user.id })
+    .where(eq(orgMembers.email, user.email));
+
   const { token } = await signUserSession(
     { userId: user.id, email: user.email, name: user.name },
     secret
@@ -171,6 +177,12 @@ authRoutes.post('/signup', async (c) => {
   if (!created) {
     return c.json({ ok: false, error: '회원가입 처리에 실패했습니다.' }, 500);
   }
+
+  // Reconcile any pre-invited pending memberships matching this email
+  await db
+    .update(orgMembers)
+    .set({ userId: created.id })
+    .where(eq(orgMembers.email, created.email));
 
   const { token, expiresAt } = await signUserSession(
     { userId: created.id, email: created.email, name: created.name },
