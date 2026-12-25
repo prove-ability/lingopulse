@@ -23,6 +23,7 @@ export interface GoogleUserProfile {
 const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:5173',
   'http://localhost:5173',
+  'https://lingopulse.proveailab.dev',
   'https://lingopulse-dashboard.sudoku.workers.dev',
 ];
 

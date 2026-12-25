@@ -14,7 +14,7 @@ i18next
       project: 'my-saas',
       env: 'prod',
       publishableKey: 'pk_live_xxxx',
-      cdnBaseUrl: 'https://lingopulse-api.sudoku.workers.dev/cdn',
+      cdnBaseUrl: 'https://lingopulse-cdn.proveailab.dev',
     })
   )
   .init({ lng: 'ko', fallbackLng: 'ko', ns: ['common'] });

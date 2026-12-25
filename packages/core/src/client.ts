@@ -13,8 +13,8 @@ import type {
   TelemetryEvent,
 } from './types.js';
 
-const DEFAULT_CDN_BASE = 'https://cdn.lingopulse.app';
-const DEFAULT_API_BASE = 'https://api.lingopulse.app';
+const DEFAULT_CDN_BASE = 'https://lingopulse-cdn.proveailab.dev';
+const DEFAULT_API_BASE = 'https://lingopulse-api.proveailab.dev';
 const CACHE_PREFIX = 'lp_cache_v1';
 
 interface CachedSnapshot {

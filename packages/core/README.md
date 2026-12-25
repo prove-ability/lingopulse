@@ -15,8 +15,8 @@ const client = new LingoPulseClient({
   env: 'prod',
   publishableKey: 'pk_live_xxxx',
   locale: 'ko',
-  cdnBaseUrl: 'https://lingopulse-api.sudoku.workers.dev/cdn',
-  apiBaseUrl: 'https://lingopulse-api.sudoku.workers.dev',
+  cdnBaseUrl: 'https://lingopulse-cdn.proveailab.dev',
+  apiBaseUrl: 'https://lingopulse-api.proveailab.dev',
   fallback: {
     ko: { common: { 'checkout.cta': '{planName} {planName|으로/로} 시작하기' } },
   },

@@ -28,7 +28,7 @@ export interface I18nextBackendModule {
   read(language: string, namespace: string, callback: ReadCallback): void;
 }
 
-const DEFAULT_CDN_BASE = 'https://cdn.lingopulse.app';
+const DEFAULT_CDN_BASE = 'https://lingopulse-cdn.proveailab.dev';
 
 /**
  * Drop-in i18next backend plugin.

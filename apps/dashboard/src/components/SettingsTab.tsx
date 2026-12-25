@@ -265,8 +265,8 @@ export function SettingsTab({
   env="${env}"
   publishableKey="pk_live_YOUR_KEY"
   locale="${project.defaultLocale}"
-  cdnBaseUrl="https://lingopulse-api.sudoku.workers.dev/cdn"
-  apiBaseUrl="https://lingopulse-api.sudoku.workers.dev"
+  cdnBaseUrl="https://lingopulse-cdn.proveailab.dev"
+  apiBaseUrl="https://lingopulse-api.proveailab.dev"
 >
   <T id="checkout.cta" values={{ planName: '프로' }} trackClick checkOverflow />
 </CopyProvider>`}
