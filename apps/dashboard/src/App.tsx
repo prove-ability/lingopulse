@@ -8,6 +8,7 @@ import { OnboardingCoachmark } from './components/OnboardingCoachmark';
 import { QaTab } from './components/QaTab';
 import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
+import { Badge, Banner, Button, ThemeToggle } from './components/ui';
 import {
   LingoPulseApiClient,
   LingoPulseApiError,
@@ -298,13 +299,13 @@ export function App() {
 
   if (!connected || !selectedProject) {
     return (
-      <div className="min-h-screen bg-slate-950 px-4 text-slate-100">
+      <div className="min-h-screen bg-canvas px-4 text-ink">
         {!connected && (
-          <div className="mx-auto max-w-xl pt-6">
+          <div className="mx-auto max-w-lg pt-6">
             <button
               type="button"
               onClick={() => setShowAuthScreen(false)}
-              className="text-xs text-slate-400 hover:text-slate-200"
+              className="text-xs text-ink-muted hover:text-ink cursor-pointer"
             >
               ← 소개 페이지로 돌아가기
             </button>
@@ -335,28 +336,35 @@ export function App() {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-950 text-slate-100">
-      <aside className="flex w-64 shrink-0 flex-col justify-between border-r border-slate-800 bg-slate-900/60 p-4">
+    <div className="flex min-h-screen bg-canvas text-ink">
+      <aside className="flex w-64 shrink-0 flex-col justify-between border-r border-line bg-surface p-4">
         <div>
-          <div className="mb-5">
-            <div className="text-lg font-bold tracking-tight text-indigo-400">LingoPulse</div>
-            <div className="mt-0.5 text-xs text-slate-300">{selectedProject.name}</div>
-            <div className="font-mono text-[11px] text-slate-500">
-              {selectedProject.slug} · {env} ·{' '}
-              {activeRelease ? `v${activeRelease.versionNumber}` : '미배포'}
+          <div className="mb-5 flex items-start justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <div className="flex h-6 w-6 items-center justify-center rounded-md bg-brand text-[10px] font-bold text-white">
+                  LP
+                </div>
+                <span className="text-base font-bold tracking-tight text-ink">LingoPulse</span>
+              </div>
+              <div className="mt-2 text-xs font-medium text-ink">{selectedProject.name}</div>
+              <div className="font-mono text-[11px] text-ink-faint">
+                {selectedProject.slug} · {env} ·{' '}
+                {activeRelease ? `v${activeRelease.versionNumber}` : '미배포'}
+              </div>
             </div>
           </div>
 
-          <div className="mb-4 flex gap-1 rounded-lg bg-slate-950 p-1 text-xs">
+          <div className="mb-4 flex gap-1 rounded-lg border border-line bg-elevated p-1 text-xs">
             {(['dev', 'staging', 'prod'] as const).map((eName) => (
               <button
                 key={eName}
                 type="button"
                 onClick={() => setEnv(eName)}
-                className={`flex-1 rounded py-1 font-medium transition ${
+                className={`flex-1 rounded-md py-1 font-medium transition cursor-pointer ${
                   env === eName
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-surface text-ink shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 {eName}
@@ -370,83 +378,78 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition cursor-pointer ${
                   activeTab === item.id
-                    ? 'bg-indigo-600/20 font-medium text-indigo-300'
-                    : 'text-slate-300 hover:bg-slate-800'
+                    ? 'bg-brand-soft font-medium text-brand'
+                    : 'text-ink-muted hover:bg-elevated hover:text-ink'
                 }`}
               >
                 <span>{item.label}</span>
                 {item.id === 'qa' && qaErrorCount > 0 && (
-                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
-                    {qaErrorCount}
-                  </span>
+                  <Badge tone="danger">{qaErrorCount}</Badge>
                 )}
               </button>
             ))}
           </nav>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2.5 border-t border-line pt-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-ink-faint">테마</span>
+            <ThemeToggle compact />
+          </div>
           {currentUser && (
-            <div className="truncate px-1 text-[11px] text-slate-400">
+            <div className="truncate px-1 text-[11px] text-ink-muted">
               {currentUser.name} ({currentUser.email})
             </div>
           )}
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="xs"
+            className="w-full"
             onClick={() => {
               localStorage.removeItem('lp_hide_onboarding');
               setShowGuide(true);
             }}
-            className="w-full rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-500/20"
           >
             ? 시작 가이드 보기
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="w-full"
             onClick={() => setSelectedProjectId(null)}
-            className="w-full rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
             ← 프로젝트 전환
-          </button>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full rounded-lg border border-slate-800/70 px-3 py-1.5 text-xs text-slate-500 hover:border-rose-500/40 hover:text-rose-300"
-          >
+          </Button>
+          <Button variant="danger" size="xs" className="w-full" onClick={handleLogout}>
             로그아웃
-          </button>
+          </Button>
         </div>
       </aside>
 
-      <main className="flex-1 p-8">
-        <header className="mb-6 flex items-center justify-between">
+      <main className="flex-1 overflow-x-hidden p-8">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
           <div>
-            <h1 className="text-2xl font-semibold">
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">
               {NAV_ITEMS.find((i) => i.id === activeTab)?.label}
             </h1>
-            <p className="mt-1 text-xs text-slate-400">
-              실시간 Neon PostgreSQL · Cloudflare R2 CDN · Hono Workers API 연결됨
+            <p className="mt-1 text-xs text-ink-muted">
+              Neon PostgreSQL · Cloudflare R2 Edge CDN · Hono Workers API
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
+          <div className="flex items-center gap-2.5">
+            <Button
+              variant="secondary"
+              size="sm"
               disabled={busy}
               onClick={() => void refreshProjectData(selectedProject.id, env)}
-              className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-40"
             >
               새로고침
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handlePublish()}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => void handlePublish()}>
               {env} 배포 ({activeRelease ? `v${activeRelease.versionNumber + 1}` : 'v1'})
-            </button>
+            </Button>
           </div>
         </header>
 
@@ -465,14 +468,8 @@ export function App() {
         )}
 
         {banner && (
-          <div
-            className={`mb-5 rounded-lg border px-4 py-2.5 text-sm ${
-              banner.kind === 'err'
-                ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-            }`}
-          >
-            {banner.text}
+          <div className="mb-5">
+            <Banner kind={banner.kind}>{banner.text}</Banner>
           </div>
         )}
 

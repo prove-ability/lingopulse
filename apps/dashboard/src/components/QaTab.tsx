@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { QaFinding } from '@lingopulse/core';
 import type { QaIssueRecord, StringItem } from '../lib/api';
+import { Badge, Button, Card, CardHeader, Input } from './ui';
 
 interface QaTabProps {
   items: StringItem[];
@@ -62,160 +63,160 @@ export function QaTab({
 
   return (
     <div className="space-y-6">
-      <section className="rounded-xl border border-indigo-500/30 bg-slate-900/60 p-6">
-        <h2 className="text-base font-medium text-indigo-300">
-          웹 인컨텍스트 라이브 편집 세션 열기
-        </h2>
-        <p className="mt-1 text-xs text-slate-400">
-          30분 만료 HMAC 서명 토큰을 발급해 대상 웹 화면 위에서 `&lt;T /&gt;` 문구를 클릭해 바로
-          수정합니다.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <input
+      <Card tone="brand">
+        <CardHeader
+          title="웹 인컨텍스트 라이브 편집 세션 열기"
+          description="30분 만료 HMAC 서명 토큰을 발급해 대상 웹 화면 위에서 <T /> 문구를 클릭해 바로 수정합니다."
+        />
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Input
             value={targetUrl}
             onChange={(e) => setTargetUrl(e.target.value)}
-            placeholder="http://127.0.0.1:5174/"
-            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-200"
+            placeholder="https://your-app.com/ 또는 http://127.0.0.1:5174/"
+            className="flex-1 font-mono text-xs"
           />
-          <button
-            type="button"
+          <Button
+            size="sm"
             disabled={busy || !targetUrl.trim()}
             onClick={() => void onLaunchInContext(targetUrl.trim())}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
           >
             라이브 편집 열기 ↗
-          </button>
+          </Button>
         </div>
-      </section>
+      </Card>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
-        <h2 className="text-base font-medium">
-          1. 실제 화면 DOM 잘림(`dom_overflow`) 리포트 ({persistedIssues.length}건)
-        </h2>
+      <Card>
+        <CardHeader
+          title={`1. 실제 화면 DOM 잘림 (dom_overflow) 리포트 (${persistedIssues.length}건)`}
+          description="SDK checkOverflow가 수집한 실제 브라우저 텍스트 넘침 이슈입니다."
+        />
         {persistedIssues.length === 0 ? (
-          <p className="mt-2 text-sm text-emerald-400">
-            SDK에서 보고된 미해결 DOM 잘림 이슈가 없습니다.
+          <p className="mt-3 text-sm text-success">
+            ✓ SDK에서 보고된 미해결 DOM 잘림 이슈가 없습니다.
           </p>
         ) : (
-          <div className="mt-3 space-y-2">
+          <div className="mt-4 space-y-2">
             {persistedIssues.map((issue) => (
               <div
                 key={issue.id}
-                className="flex items-center justify-between rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-amber-500/10 px-4 py-2.5 text-xs"
               >
                 <div>
-                  <span className="font-mono font-semibold text-amber-300">
+                  <span className="font-mono font-semibold text-warning">
                     {issue.namespace}:{issue.key} ({issue.locale})
                   </span>
-                  <span className="ml-2 text-slate-300">
+                  <span className="ml-2 text-ink">
                     scrollWidth {String(issue.metadata?.scrollWidth ?? '?')}px &gt; clientWidth{' '}
                     {String(issue.metadata?.clientWidth ?? '?')}px
                   </span>
                   {Boolean(issue.metadata?.path) && (
-                    <span className="ml-2 font-mono text-slate-400">
+                    <span className="ml-2 font-mono text-ink-muted">
                       @ {String(issue.metadata.path)}
                     </span>
                   )}
                 </div>
                 <div className="flex gap-2">
-                  <button
-                    type="button"
+                  <Button
+                    size="xs"
+                    variant="success"
                     disabled={busy}
                     onClick={() => void onUpdateIssueStatus(issue.id, 'resolved')}
-                    className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500"
                   >
                     해결
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="secondary"
                     disabled={busy}
                     onClick={() => void onUpdateIssueStatus(issue.id, 'ignored')}
-                    className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
                   >
                     무시
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}
           </div>
         )}
-      </section>
+      </Card>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
-        <h2 className="text-base font-medium">
-          2. 배포 차단 이슈 — 변수(Placeholder) 누락 ({blockingErrors.length}건)
-        </h2>
+      <Card>
+        <CardHeader
+          title={`2. 배포 차단 이슈 — 변수(Placeholder) 누락 (${blockingErrors.length}건)`}
+        />
         {blockingErrors.length === 0 ? (
-          <p className="mt-2 text-sm text-emerald-400">
-            모든 번역의 필수 변수가 정상 유지되고 있습니다.
+          <p className="mt-3 text-sm text-success">
+            ✓ 모든 번역의 필수 변수가 정상 유지되고 있습니다.
           </p>
         ) : (
-          <ul className="mt-3 space-y-2 text-xs text-rose-300">
+          <ul className="mt-4 space-y-2 text-xs text-danger">
             {blockingErrors.map((entry) => (
-              <li key={entry.id} className="rounded bg-rose-500/10 px-3 py-2 font-mono">
+              <li
+                key={entry.id}
+                className="rounded-lg border border-danger/30 bg-rose-500/10 px-3 py-2 font-mono"
+              >
                 {entry.key} ({entry.locale}) — {entry.finding.message}
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Card>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
-        <h2 className="text-base font-medium">
-          3. 품질 경고 — 용어집 · 길이 초과 · 한국어 조사 ({warnings.length}건)
-        </h2>
+      <Card>
+        <CardHeader
+          title={`3. 품질 경고 — 용어집 · 길이 초과 · 한국어 조사 (${warnings.length}건)`}
+        />
         {warnings.length === 0 ? (
-          <p className="mt-2 text-sm text-emerald-400">
-            용어집 위반, 길이 초과, 한국어 조사 경고가 없습니다.
+          <p className="mt-3 text-sm text-success">
+            ✓ 용어집 위반, 길이 초과, 한국어 조사 경고가 없습니다.
           </p>
         ) : (
-          <ul className="mt-3 space-y-2 text-xs text-amber-200">
+          <ul className="mt-4 space-y-2 text-xs">
             {warnings.map((entry) => (
               <li
                 key={entry.id}
-                className="flex items-center justify-between rounded bg-amber-500/10 px-3 py-2"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/30 bg-amber-500/10 px-3 py-2"
               >
                 <div>
-                  <span className="font-mono text-amber-300">
+                  <span className="font-mono font-semibold text-warning">
                     {entry.key} ({entry.locale})
                   </span>
-                  <span className="ml-2">{entry.finding.message}</span>
+                  <span className="ml-2 text-ink">{entry.finding.message}</span>
                 </div>
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px]">
+                <Badge tone="warning" className="font-mono text-[10px]">
                   {entry.finding.type}
-                </span>
+                </Badge>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Card>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
-        <h2 className="text-base font-medium">
-          4. 미번역 로케일 ({missingTranslations.length}건) & SDK 미관측 키 ({unseenKeys.length}건)
-        </h2>
+      <Card>
+        <CardHeader
+          title={`4. 미번역 로케일 (${missingTranslations.length}건) & SDK 미관측 키 (${unseenKeys.length}건)`}
+        />
         {missingTranslations.length > 0 && (
-          <ul className="mt-3 space-y-1.5 text-xs text-amber-300">
+          <ul className="mt-4 space-y-1.5 text-xs text-warning">
             {missingTranslations.map((m) => (
-              <li key={m.id} className="rounded bg-amber-500/10 px-3 py-1.5 font-mono">
+              <li
+                key={m.id}
+                className="rounded-lg border border-warning/25 bg-amber-500/10 px-3 py-1.5 font-mono"
+              >
                 {m.key} → `{m.locale}` 번역 비어 있음
               </li>
             ))}
           </ul>
         )}
         {unseenKeys.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-4 flex flex-wrap gap-1.5">
             {unseenKeys.map((k) => (
-              <span
-                key={k.id}
-                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-300"
-              >
+              <Badge key={k.id} tone="neutral" className="font-mono text-[11px]">
                 {k.namespace}:{k.key}
-              </span>
+              </Badge>
             ))}
           </div>
         )}
-      </section>
+      </Card>
     </div>
   );
 }

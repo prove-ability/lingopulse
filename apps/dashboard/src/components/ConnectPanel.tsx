@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { AuthUser, BootstrapResponse, ProjectSummary } from '../lib/api';
+import { Badge, Banner, Button, Card, Input, ThemeToggle } from './ui';
 
 interface ConnectPanelProps {
   token: string;
@@ -29,7 +30,7 @@ interface ConnectPanelProps {
 }
 
 /**
- * Email + Password Sign In / Sign Up screen with an optional collapsible Admin Token fallback.
+ * Email + Password Sign In / Sign Up screen with Google OAuth and collapsible Admin Token fallback.
  */
 export function ConnectPanel({
   token,
@@ -106,16 +107,22 @@ export function ConnectPanel({
   }
 
   return (
-    <div className="mx-auto max-w-xl space-y-6 py-10">
-      <div className="text-center">
-        <div className="text-2xl font-bold tracking-tight text-indigo-400">LingoPulse</div>
-        <p className="mt-1 text-xs text-slate-400">
-          동적 다국어 OTA 배포 · 번역 QA · 카피 A/B 테스트 대시보드
-        </p>
+    <div className="mx-auto max-w-lg space-y-6 py-10">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-xs font-bold text-white">
+            LP
+          </div>
+          <div>
+            <div className="text-lg font-bold tracking-tight text-ink">LingoPulse</div>
+            <div className="text-xs text-ink-muted">OTA i18n · Translation QA · Copy A/B</div>
+          </div>
+        </div>
+        <ThemeToggle compact />
       </div>
 
       {!connected ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-6 space-y-4">
+        <Card className="space-y-4">
           <button
             type="button"
             disabled={loading}
@@ -128,7 +135,7 @@ export function ConnectPanel({
               }
               onGoogleLogin(baseUrlInput.trim());
             }}
-            className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-700 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 transition hover:bg-slate-100 disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-line-strong bg-elevated px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-subtle disabled:opacity-50 cursor-pointer"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -149,30 +156,26 @@ export function ConnectPanel({
               />
             </svg>
             <span>Google로 계속하기</span>
-            {!googleEnabled && (
-              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600">
-                키 미설정
-              </span>
-            )}
+            {!googleEnabled && <Badge tone="neutral">키 미설정</Badge>}
           </button>
 
-          <div className="flex items-center gap-3 text-[11px] text-slate-500">
-            <div className="h-px flex-1 bg-slate-800" />
+          <div className="flex items-center gap-3 text-[11px] text-ink-faint">
+            <div className="h-px flex-1 bg-line" />
             <span>또는 이메일로 계속하기</span>
-            <div className="h-px flex-1 bg-slate-800" />
+            <div className="h-px flex-1 bg-line" />
           </div>
 
-          <div className="flex gap-2 rounded-lg bg-slate-950 p-1 text-xs">
+          <div className="flex gap-1 rounded-lg border border-line bg-elevated p-1 text-xs">
             <button
               type="button"
               onClick={() => {
                 setAuthMode('login');
                 setLocalError(null);
               }}
-              className={`flex-1 rounded py-2 font-medium transition ${
+              className={`flex-1 rounded-md py-1.5 font-medium transition cursor-pointer ${
                 authMode === 'login'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-surface text-ink shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
               로그인
@@ -183,10 +186,10 @@ export function ConnectPanel({
                 setAuthMode('signup');
                 setLocalError(null);
               }}
-              className={`flex-1 rounded py-2 font-medium transition ${
+              className={`flex-1 rounded-md py-1.5 font-medium transition cursor-pointer ${
                 authMode === 'signup'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-surface text-ink shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
               회원가입
@@ -196,178 +199,162 @@ export function ConnectPanel({
           <form onSubmit={handleAuthSubmit} className="space-y-3">
             {authMode === 'signup' && (
               <div>
-                <label className="mb-1 block text-xs text-slate-400">이름</label>
-                <input
+                <label className="mb-1 block text-xs font-medium text-ink-muted">이름</label>
+                <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="홍길동"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
                 />
               </div>
             )}
             <div>
-              <label className="mb-1 block text-xs text-slate-400">이메일</label>
-              <input
+              <label className="mb-1 block text-xs font-medium text-ink-muted">이메일</label>
+              <Input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
                 required
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-400">비밀번호 (8자 이상)</label>
-              <input
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                비밀번호 (8자 이상)
+              </label>
+              <Input
                 type="password"
                 minLength={8}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
                 required
               />
             </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
+            <Button type="submit" disabled={loading} className="w-full py-2.5">
               {loading ? '처리 중...' : authMode === 'login' ? '로그인' : '무료 계정 만들기'}
-            </button>
+            </Button>
           </form>
 
-          <div className="border-t border-slate-800 pt-3">
+          <div className="border-t border-line pt-3">
             <button
               type="button"
               onClick={() => setShowAdminFallback((v) => !v)}
-              className="text-xs text-slate-500 hover:text-slate-300"
+              className="text-xs text-ink-faint hover:text-ink-muted cursor-pointer"
             >
               {showAdminFallback ? '▲ 개발자 옵션 숨기기' : '▼ 개발자용 Admin Token / API URL 설정'}
             </button>
             {showAdminFallback && (
               <form onSubmit={handleAdminSubmit} className="mt-3 space-y-2.5">
-                <input
+                <Input
                   value={baseUrlInput}
                   onChange={(e) => setBaseUrlInput(e.target.value)}
                   placeholder="API Base URL (비워두면 기본값 사용)"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs"
+                  className="text-xs"
                 />
-                <input
+                <Input
                   type="password"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
                   placeholder="ADMIN_BOOTSTRAP_TOKEN (lp_admin_...)"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs"
+                  className="font-mono text-xs"
                 />
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                >
+                <Button type="submit" variant="secondary" size="sm" disabled={loading}>
                   Admin Token으로 연결
-                </button>
+                </Button>
               </form>
             )}
           </div>
-        </div>
+        </Card>
       ) : (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4 text-xs">
-            <div>
-              <span className="font-semibold text-indigo-300">
-                {currentUser ? `${currentUser.name} (${currentUser.email})` : 'Admin Token 연결됨'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="rounded border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800"
-            >
+        <Card className="space-y-5">
+          <div className="flex items-center justify-between border-b border-line pb-4 text-xs">
+            <span className="font-semibold text-ink">
+              {currentUser ? `${currentUser.name} (${currentUser.email})` : 'Admin Token 연결됨'}
+            </span>
+            <Button variant="secondary" size="xs" onClick={onLogout}>
               로그아웃
-            </button>
+            </Button>
           </div>
 
           {projects.length > 0 && (
             <div>
-              <h3 className="text-sm font-semibold text-slate-200">내 프로젝트</h3>
-              <div className="mt-2 grid gap-2">
+              <h3 className="text-sm font-semibold text-ink">내 프로젝트</h3>
+              <div className="mt-2.5 grid gap-2">
                 {projects.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => onSelectProject(p.id)}
-                    className={`flex items-center justify-between rounded-lg border px-4 py-3 text-left text-sm transition ${
+                    className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left text-sm transition cursor-pointer ${
                       selectedProjectId === p.id
-                        ? 'border-indigo-500 bg-indigo-500/10'
-                        : 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                        ? 'border-brand bg-brand-soft'
+                        : 'border-line bg-canvas hover:border-line-strong'
                     }`}
                   >
                     <div>
-                      <div className="font-medium text-slate-100">{p.name}</div>
-                      <div className="font-mono text-xs text-slate-400">
+                      <div className="font-semibold text-ink">{p.name}</div>
+                      <div className="font-mono text-xs text-ink-muted">
                         {p.slug} · {p.supportedLocales.join(', ')}
                       </div>
                     </div>
-                    <span className="text-xs text-indigo-400">열기 →</span>
+                    <span className="text-xs font-medium text-brand">열기 →</span>
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="border-t border-slate-800 pt-5">
-            <h3 className="text-sm font-semibold text-slate-200">
+          <div className="border-t border-line pt-5">
+            <h3 className="text-sm font-semibold text-ink">
               새 프로젝트 만들기 (조직 + 환경 + API 키 자동 생성)
             </h3>
-            <form onSubmit={handleBootstrapSubmit} className="mt-3 grid grid-cols-3 gap-3">
-              <input
+            <form onSubmit={handleBootstrapSubmit} className="mt-3 grid grid-cols-3 gap-2.5">
+              <Input
                 value={orgSlug}
                 onChange={(e) => setOrgSlug(e.target.value)}
                 placeholder="org-slug"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+                className="text-xs"
                 required
               />
-              <input
+              <Input
                 value={projectSlug}
                 onChange={(e) => setProjectSlug(e.target.value)}
                 placeholder="project-slug"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+                className="text-xs"
                 required
               />
-              <input
+              <Input
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
-                placeholder="프로젝트 표시 이름"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+                placeholder="표시 이름"
+                className="text-xs"
               />
-              <button
+              <Button
                 type="submit"
+                variant="success"
                 disabled={loading}
-                className="col-span-3 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                className="col-span-3"
               >
                 프로젝트 생성하기
-              </button>
+              </Button>
             </form>
           </div>
 
           {issuedKeys && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200 space-y-2">
+            <div className="space-y-1.5 rounded-xl border border-warning/40 bg-amber-500/10 p-4 text-xs text-warning">
               <div className="font-semibold">
                 최초 1회만 표시되는 키입니다. 안전한 곳에 복사해 두세요!
               </div>
-              <div className="font-mono break-all">Publishable: {issuedKeys.publishableKey}</div>
-              <div className="font-mono break-all">Secret: {issuedKeys.secretKey}</div>
+              <div className="font-mono break-all text-ink">
+                Publishable: {issuedKeys.publishableKey}
+              </div>
+              <div className="font-mono break-all text-ink">Secret: {issuedKeys.secretKey}</div>
             </div>
           )}
-        </div>
+        </Card>
       )}
 
-      {localError && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
-          {localError}
-        </div>
-      )}
+      {localError && <Banner kind="err">{localError}</Banner>}
     </div>
   );
 }

@@ -1,1 +1,183 @@
 @import "tailwindcss";
+
+/*
+ * LingoPulse Semantic Design Tokens (Linear / Resend / Stripe Developer-Grade Aesthetic)
+ *
+ * Theme architecture follows Modern Web Guidance:
+ * - `:root` defaults to `color-scheme: light dark` (respects OS preference without JS).
+ * - `<meta name="color-scheme">` overrides (`light` | `dark`) are reflected back to `:root`
+ *   via `:has()`, so every `light-dark()` token adapts automatically with zero FOUC.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Raw light & dark palette pairs */
+  --canvas-light: #fafafb;
+  --canvas-dark: #09090b;
+
+  --surface-light: #ffffff;
+  --surface-dark: #111114;
+
+  --elevated-light: #f4f4f6;
+  --elevated-dark: #18181b;
+
+  --subtle-light: #efeff2;
+  --subtle-dark: #202026;
+
+  --border-light: rgba(9, 9, 11, 0.1);
+  --border-dark: rgba(255, 255, 255, 0.09);
+
+  --border-strong-light: rgba(9, 9, 11, 0.18);
+  --border-strong-dark: rgba(255, 255, 255, 0.16);
+
+  --ink-light: #09090b;
+  --ink-dark: #f4f4f5;
+
+  --ink-muted-light: #52525b;
+  --ink-muted-dark: #a1a1aa;
+
+  --ink-faint-light: #71717a;
+  --ink-faint-dark: #71717a;
+
+  --brand-light: #4f46e5;
+  --brand-dark: #6366f1;
+
+  --brand-hover-light: #4338ca;
+  --brand-hover-dark: #818cf8;
+
+  --brand-soft-light: rgba(79, 70, 229, 0.1);
+  --brand-soft-dark: rgba(99, 102, 241, 0.16);
+
+  --success-light: #059669;
+  --success-dark: #34d399;
+
+  --warning-light: #d97706;
+  --warning-dark: #fbbf24;
+
+  --danger-light: #e11d48;
+  --danger-dark: #fb7185;
+
+  /* Fallback defaults (for browsers without light-dark()) */
+  --lp-canvas: var(--canvas-light);
+  --lp-surface: var(--surface-light);
+  --lp-elevated: var(--elevated-light);
+  --lp-subtle: var(--subtle-light);
+  --lp-border: var(--border-light);
+  --lp-border-strong: var(--border-strong-light);
+  --lp-ink: var(--ink-light);
+  --lp-ink-muted: var(--ink-muted-light);
+  --lp-ink-faint: var(--ink-faint-light);
+  --lp-brand: var(--brand-light);
+  --lp-brand-hover: var(--brand-hover-light);
+  --lp-brand-soft: var(--brand-soft-light);
+  --lp-success: var(--success-light);
+  --lp-warning: var(--warning-light);
+  --lp-danger: var(--danger-light);
+
+  @media (prefers-color-scheme: dark) {
+    --lp-canvas: var(--canvas-dark);
+    --lp-surface: var(--surface-dark);
+    --lp-elevated: var(--elevated-dark);
+    --lp-subtle: var(--subtle-dark);
+    --lp-border: var(--border-dark);
+    --lp-border-strong: var(--border-strong-dark);
+    --lp-ink: var(--ink-dark);
+    --lp-ink-muted: var(--ink-muted-dark);
+    --lp-ink-faint: var(--ink-faint-dark);
+    --lp-brand: var(--brand-dark);
+    --lp-brand-hover: var(--brand-hover-dark);
+    --lp-brand-soft: var(--brand-soft-dark);
+    --lp-success: var(--success-dark);
+    --lp-warning: var(--warning-dark);
+    --lp-danger: var(--danger-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --lp-canvas: light-dark(var(--canvas-light), var(--canvas-dark));
+    --lp-surface: light-dark(var(--surface-light), var(--surface-dark));
+    --lp-elevated: light-dark(var(--elevated-light), var(--elevated-dark));
+    --lp-subtle: light-dark(var(--subtle-light), var(--subtle-dark));
+    --lp-border: light-dark(var(--border-light), var(--border-dark));
+    --lp-border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
+    --lp-ink: light-dark(var(--ink-light), var(--ink-dark));
+    --lp-ink-muted: light-dark(var(--ink-muted-light), var(--ink-muted-dark));
+    --lp-ink-faint: light-dark(var(--ink-faint-light), var(--ink-faint-dark));
+    --lp-brand: light-dark(var(--brand-light), var(--brand-dark));
+    --lp-brand-hover: light-dark(var(--brand-hover-light), var(--brand-hover-dark));
+    --lp-brand-soft: light-dark(var(--brand-soft-light), var(--brand-soft-dark));
+    --lp-success: light-dark(var(--success-light), var(--success-dark));
+    --lp-warning: light-dark(var(--warning-light), var(--warning-dark));
+    --lp-danger: light-dark(var(--danger-light), var(--danger-dark));
+  }
+
+  accent-color: var(--lp-brand);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+@theme {
+  --font-sans: "Inter", "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--lp-canvas);
+  --color-surface: var(--lp-surface);
+  --color-elevated: var(--lp-elevated);
+  --color-subtle: var(--lp-subtle);
+  --color-line: var(--lp-border);
+  --color-line-strong: var(--lp-border-strong);
+  --color-ink: var(--lp-ink);
+  --color-ink-muted: var(--lp-ink-muted);
+  --color-ink-faint: var(--lp-ink-faint);
+  --color-brand: var(--lp-brand);
+  --color-brand-hover: var(--lp-brand-hover);
+  --color-brand-soft: var(--lp-brand-soft);
+  --color-success: var(--lp-success);
+  --color-warning: var(--lp-warning);
+  --color-danger: var(--lp-danger);
+}
+
+/* Always render technical code previews in crisp dark mode for legibility */
+.lp-code-surface {
+  color-scheme: dark;
+  background-color: #0c0c0f;
+  color: #e4e4e7;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+/* Accessible native popover tooltip styling with anchor positioning + safe fallback */
+.lp-tooltip-popover {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  max-width: 17rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--lp-border-strong);
+  background: var(--lp-elevated);
+  color: var(--lp-ink);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+}
+
+@supports (position-area: block-start) {
+  .lp-tooltip-popover {
+    inset: auto;
+    position-area: block-start;
+    position-try-fallbacks: flip-block;
+    margin-bottom: 0.4rem;
+  }
+}
+
+/* Subtle architectural hero glow */
+.lp-hero-glow {
+  background: radial-gradient(
+    ellipse 60% 45% at 50% -10%,
+    rgba(99, 102, 241, 0.22),
+    transparent 70%
+  );
+}

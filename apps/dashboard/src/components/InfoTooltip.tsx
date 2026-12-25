@@ -1,38 +1,67 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 interface InfoTooltipProps {
   text: string;
+  label?: string;
 }
 
 /**
- * Lightweight hover/click tooltip (`?`) to explain technical concepts to first-time users
- * without cluttering the main dashboard layout.
+ * Accessible toggletip (`?` button) using native Popover API (`popover="hint"` with `auto`
+ * fallback when `hint` is unsupported) + CSS Anchor Positioning.
+ * Satisfies WCAG 1.4.13 (Escape-dismissible, hoverable, persistent) and syncs `aria-expanded`
+ * from the popover's `toggle` event.
  */
-export function InfoTooltip({ text }: InfoTooltipProps) {
-  const [open, setOpen] = useState(false);
+export function InfoTooltip({ text, label = '자세한 설명 보기' }: InfoTooltipProps) {
+  const id = useId();
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    const el = popoverRef.current;
+    if (!el) return;
+
+    // Fallback: switch `popover="hint"` to `"auto"` on browsers where `hint` degrades to `manual`
+    const probe = document.createElement('div');
+    probe.setAttribute('popover', 'hint');
+    const supportsHint = (probe as HTMLElement & { popover?: string }).popover === 'hint';
+    if (!supportsHint) {
+      el.setAttribute('popover', 'auto');
+    }
+
+    const onToggle = (event: Event) => {
+      const toggleEvent = event as Event & { newState?: string };
+      setExpanded(toggleEvent.newState === 'open');
+    };
+
+    el.addEventListener('toggle', onToggle);
+    return () => el.removeEventListener('toggle', onToggle);
+  }, []);
 
   return (
-    <span
-      className="relative inline-flex items-center align-middle"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
+    <span className="relative inline-flex items-center align-middle">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-label="도움말"
-        className="ml-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-600 text-[10px] font-bold text-slate-400 hover:border-indigo-400 hover:text-indigo-300"
+        aria-label={label}
+        aria-expanded={expanded}
+        aria-controls={id}
+        {...({
+          popovertarget: id,
+          popovertargetaction: 'toggle',
+          interestfor: id,
+        } as Record<string, string>)}
+        className="ml-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-line-strong text-[10px] font-bold text-ink-muted transition-colors hover:border-brand hover:text-brand cursor-pointer"
       >
         ?
       </button>
-      {open && (
-        <span
-          role="tooltip"
-          className="absolute bottom-full left-1/2 z-50 mb-2 w-64 -translate-x-1/2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left text-[11px] font-normal leading-relaxed text-slate-200 shadow-xl"
-        >
-          {text}
-        </span>
-      )}
+      <div
+        ref={popoverRef}
+        id={id}
+        role="tooltip"
+        {...({ popover: 'hint' } as Record<string, string>)}
+        className="lp-tooltip-popover"
+      >
+        {text}
+      </div>
     </span>
   );
 }

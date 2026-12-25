@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Badge, Button, Card } from './ui';
 
 export type GuideTabTarget = 'strings' | 'qa' | 'experiments' | 'glossary' | 'settings';
 
@@ -21,8 +22,7 @@ interface GuideStep {
 }
 
 /**
- * Interactive 4-step onboarding checklist & coachmark spotlight for first-time users.
- * Automatically reflects live project state from Neon DB.
+ * Interactive 4-step onboarding checklist & coachmark banner built on semantic theme tokens.
  */
 export function OnboardingCoachmark({
   hasStrings,
@@ -37,7 +37,7 @@ export function OnboardingCoachmark({
       id: 'strings',
       title: '1. 첫 문구 추가 또는 JSON 임포트',
       description:
-        '기존 i18next JSON을 붙여넣거나 새 키(예: checkout.cta)를 추가하세요. 변수({planName})는 자동으로 추출됩니다.',
+        '기존 i18next JSON을 붙여넣거나 새 키(예: checkout.cta)를 추가하세요. 변수({planName})는 자동 추출됩니다.',
       actionLabel: '문구 탭으로 이동 →',
       targetTab: 'strings',
       done: hasStrings,
@@ -77,22 +77,22 @@ export function OnboardingCoachmark({
   const activeStep = steps[activeIdx] ?? steps[0]!;
 
   return (
-    <div className="mb-6 rounded-xl border border-indigo-500/40 bg-indigo-950/25 p-5">
+    <Card tone="brand" className="mb-6 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-xs font-semibold text-indigo-300">
-            시작 가이드 ({completedCount}/{steps.length})
-          </span>
-          <span className="text-sm font-medium text-slate-100">
-            처음 오셨나요? 4단계만 따라하면 바로 실서비스에 적용할 수 있어요.
+        <div className="flex items-center gap-2.5">
+          <Badge tone="brand">
+            시작 가이드 {completedCount}/{steps.length}
+          </Badge>
+          <span className="text-sm font-medium text-ink">
+            처음 오셨나요? 4단계만 따라하면 실서비스에 바로 적용할 수 있어요.
           </span>
         </div>
         <button
           type="button"
           onClick={onDismiss}
-          className="text-xs text-slate-400 hover:text-slate-200"
+          className="text-xs text-ink-muted hover:text-ink cursor-pointer"
         >
-          가이드 닫기 ✕
+          닫기 ✕
         </button>
       </div>
 
@@ -102,44 +102,42 @@ export function OnboardingCoachmark({
             key={step.id}
             type="button"
             onClick={() => setActiveIdx(idx)}
-            className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+            className={`rounded-lg border px-3 py-2 text-left text-xs transition cursor-pointer ${
               activeIdx === idx
-                ? 'border-indigo-400 bg-indigo-500/15 text-white'
-                : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+                ? 'border-brand bg-surface text-ink shadow-xs'
+                : 'border-line bg-canvas/70 text-ink-muted hover:border-line-strong hover:text-ink'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <span className="font-medium">{step.done ? '✓ 완료' : `Step ${idx + 1}`}</span>
+            <div className="flex items-center justify-between font-medium">
+              <span className={step.done ? 'text-success' : undefined}>
+                {step.done ? '✓ 완료' : `Step ${idx + 1}`}
+              </span>
             </div>
             <div className="mt-1 truncate text-[11px]">{step.title.replace(/^\d+\.\s*/, '')}</div>
           </button>
         ))}
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-950/70 px-4 py-3 text-xs">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3 text-xs">
         <div>
-          <div className="font-semibold text-indigo-300">{activeStep.title}</div>
-          <p className="mt-1 text-slate-300">{activeStep.description}</p>
+          <div className="font-semibold text-brand">{activeStep.title}</div>
+          <p className="mt-1 text-ink-muted">{activeStep.description}</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate(activeStep.targetTab)}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500"
-          >
+          <Button size="xs" onClick={() => onNavigate(activeStep.targetTab)}>
             {activeStep.actionLabel}
-          </button>
+          </Button>
           {activeIdx < steps.length - 1 && (
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant="secondary"
               onClick={() => setActiveIdx((i) => Math.min(steps.length - 1, i + 1))}
-              className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:bg-slate-800"
             >
               다음
-            </button>
+            </Button>
           )}
         </div>
       </div>
-    </div>
+    </Card>
   );
 }

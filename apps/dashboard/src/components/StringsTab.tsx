@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { interpolate } from '@lingopulse/core';
 import type { StringItem } from '../lib/api';
+import { Badge, Button, Card, Input, Select, TextArea } from './ui';
 
 interface StringsTabProps {
   locales: string[];
@@ -21,8 +22,7 @@ interface StringsTabProps {
 }
 
 /**
- * Live Neon DB string editor with inline save, archive, Korean josa preview,
- * and nested i18next JSON bulk import.
+ * Live Neon DB string editor built with semantic design tokens and UI primitives.
  */
 export function StringsTab({
   locales,
@@ -119,130 +119,124 @@ export function StringsTab({
     }
   }
 
-  const firstKo = items[0] ? getDraftValue(items[0], 'ko') : '{planName} {planName|으로/로} 시작하기';
+  const firstKo = items[0]
+    ? getDraftValue(items[0], 'ko')
+    : '{planName} {planName|으로/로} 시작하기';
 
   return (
     <section className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-sm">
-        <div className="flex items-center gap-3">
-          <span className="text-slate-400">한국어 조사 미리보기 (`planName`):</span>
-          <input
+      <Card className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs text-ink-muted">한국어 조사 미리보기 (`planName`):</span>
+          <Input
             value={samplePlan}
             onChange={(e) => setSamplePlan(e.target.value)}
-            className="w-28 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-100"
+            className="w-28 py-1 text-xs"
           />
-          <span className="font-medium text-indigo-300">
+          <span className="text-xs font-semibold text-brand">
             → {interpolate(firstKo, { planName: samplePlan })}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowImport((v) => !v)}
-          className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-        >
+        <Button variant="secondary" size="xs" onClick={() => setShowImport((v) => !v)}>
           {showImport ? 'JSON 임포트 닫기' : 'i18next JSON 일괄 임포트'}
-        </button>
-      </div>
+        </Button>
+      </Card>
 
       {showImport && (
-        <form
-          onSubmit={handleImportSubmit}
-          className="space-y-3 rounded-xl border border-indigo-500/30 bg-slate-900/80 p-5"
-        >
-          <div className="flex items-center gap-3">
-            <select
-              value={importLocale}
-              onChange={(e) => setImportLocale(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm"
-            >
-              {locales.map((loc) => (
-                <option key={loc} value={loc}>
-                  {loc}
-                </option>
-              ))}
-            </select>
-            <input
-              value={importNs}
-              onChange={(e) => setImportNs(e.target.value)}
-              placeholder="namespace (예: common)"
-              className="w-40 rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm"
+        <Card tone="brand">
+          <form onSubmit={handleImportSubmit} className="space-y-3">
+            <div className="flex items-center gap-3">
+              <Select
+                value={importLocale}
+                onChange={(e) => setImportLocale(e.target.value)}
+                className="w-28 py-1.5 text-xs"
+              >
+                {locales.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </Select>
+              <Input
+                value={importNs}
+                onChange={(e) => setImportNs(e.target.value)}
+                placeholder="namespace (예: common)"
+                className="w-40 py-1.5 text-xs"
+              />
+            </div>
+            <TextArea
+              rows={7}
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              className="font-mono text-xs"
             />
-          </div>
-          <textarea
-            rows={7}
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-200"
-          />
-          {importError && <p className="text-xs text-rose-400">{importError}</p>}
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            Neon DB에 일괄 임포트
-          </button>
-        </form>
+            {importError && <p className="text-xs text-danger">{importError}</p>}
+            <Button type="submit" size="sm" disabled={busy}>
+              Neon DB에 일괄 임포트
+            </Button>
+          </form>
+        </Card>
       )}
 
-      <form
-        onSubmit={handleAddSubmit}
-        className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-4 md:grid-cols-12"
-      >
-        <input
-          value={newNs}
-          onChange={(e) => setNewNs(e.target.value)}
-          placeholder="ns"
-          className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs md:col-span-2"
-        />
-        <input
-          value={newKey}
-          onChange={(e) => setNewKey(e.target.value)}
-          placeholder="새 키 (예: hero.title)"
-          className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs md:col-span-3"
-          required
-        />
-        {locales.slice(0, 2).map((loc) => (
-          <input
-            key={loc}
-            value={newValues[loc] ?? ''}
-            onChange={(e) => setNewValues((p) => ({ ...p, [loc]: e.target.value }))}
-            placeholder={`${loc} 문구`}
-            className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs md:col-span-3"
+      <Card className="p-4">
+        <form onSubmit={handleAddSubmit} className="grid gap-2 md:grid-cols-12">
+          <Input
+            value={newNs}
+            onChange={(e) => setNewNs(e.target.value)}
+            placeholder="ns"
+            className="py-1.5 text-xs md:col-span-2"
           />
-        ))}
-        <button
-          type="submit"
-          disabled={busy}
-          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 md:col-span-1"
-        >
-          추가
-        </button>
-        <input
-          value={newContext}
-          onChange={(e) => setNewContext(e.target.value)}
-          placeholder="선택: 맥락 메모 (예: 결제 메인 버튼, 최대 12자)"
-          className="rounded border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs text-slate-300 md:col-span-12"
-        />
-      </form>
+          <Input
+            value={newKey}
+            onChange={(e) => setNewKey(e.target.value)}
+            placeholder="새 키 (예: hero.title)"
+            className="py-1.5 font-mono text-xs md:col-span-3"
+            required
+          />
+          {locales.slice(0, 2).map((loc) => (
+            <Input
+              key={loc}
+              value={newValues[loc] ?? ''}
+              onChange={(e) => setNewValues((p) => ({ ...p, [loc]: e.target.value }))}
+              placeholder={`${loc} 문구`}
+              className="py-1.5 text-xs md:col-span-3"
+            />
+          ))}
+          <Button
+            type="submit"
+            variant="success"
+            size="xs"
+            disabled={busy}
+            className="md:col-span-1"
+          >
+            추가
+          </Button>
+          <Input
+            value={newContext}
+            onChange={(e) => setNewContext(e.target.value)}
+            placeholder="선택: 맥락 메모 (예: 결제 메인 버튼, 최대 12자)"
+            className="py-1 text-xs md:col-span-12"
+          />
+        </form>
+      </Card>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/50">
+      <Card padded={false} className="overflow-x-auto">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-800 bg-slate-900 text-xs uppercase text-slate-400">
+          <thead className="border-b border-line bg-elevated text-[11px] uppercase tracking-wider text-ink-muted">
             <tr>
-              <th className="px-4 py-3">Key / 맥락</th>
+              <th className="px-4 py-3 font-medium">Key / 맥락</th>
               {locales.map((loc) => (
-                <th key={loc} className="px-4 py-3">
+                <th key={loc} className="px-4 py-3 font-medium">
                   {loc}
                 </th>
               ))}
-              <th className="px-4 py-3 text-right">작업</th>
+              <th className="px-4 py-3 text-right font-medium">작업</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800">
+          <tbody className="divide-y divide-line">
             {items.length === 0 ? (
               <tr>
-                <td colSpan={locales.length + 2} className="px-4 py-8 text-center text-slate-500">
+                <td colSpan={locales.length + 2} className="px-4 py-10 text-center text-ink-faint">
                   등록된 문구가 없습니다. 위에서 키를 추가하거나 JSON을 임포트하세요.
                 </td>
               </tr>
@@ -251,23 +245,20 @@ export function StringsTab({
                 const isDirty = Boolean(drafts[item.id]);
                 const hasQaWarn = Object.keys(item.qa.missingPlaceholders).length > 0;
                 return (
-                  <tr key={item.id} className={hasQaWarn ? 'bg-rose-950/15' : undefined}>
+                  <tr key={item.id} className={hasQaWarn ? 'bg-rose-500/5' : undefined}>
                     <td className="px-4 py-3 align-top">
-                      <div className="font-mono text-xs text-indigo-300">
+                      <div className="font-mono text-xs font-medium text-brand">
                         {item.namespace}:{item.key}
                       </div>
                       {item.contextNote && (
-                        <div className="mt-1 text-xs text-slate-500">{item.contextNote}</div>
+                        <div className="mt-1 text-xs text-ink-faint">{item.contextNote}</div>
                       )}
                       {item.placeholders.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
+                        <div className="mt-1.5 flex flex-wrap gap-1">
                           {item.placeholders.map((p) => (
-                            <span
-                              key={p}
-                              className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
-                            >
+                            <Badge key={p} tone="neutral" className="font-mono text-[10px]">
                               {`{${p}}`}
-                            </span>
+                            </Badge>
                           ))}
                         </div>
                       )}
@@ -276,15 +267,13 @@ export function StringsTab({
                       const missing = item.qa.missingPlaceholders[loc];
                       return (
                         <td key={loc} className="px-4 py-3 align-top">
-                          <input
+                          <Input
                             value={getDraftValue(item, loc)}
                             onChange={(e) => setDraftValue(item.id, loc, e.target.value)}
-                            className={`w-full rounded border bg-slate-950 px-3 py-1.5 text-sm ${
-                              missing ? 'border-rose-500' : 'border-slate-700'
-                            }`}
+                            className={`py-1.5 text-sm ${missing ? 'border-danger' : ''}`}
                           />
                           {missing && (
-                            <div className="mt-1 text-[11px] text-rose-400">
+                            <div className="mt-1 text-[11px] font-medium text-danger">
                               누락 변수: {missing.join(', ')}
                             </div>
                           )}
@@ -292,23 +281,22 @@ export function StringsTab({
                       );
                     })}
                     <td className="px-4 py-3 text-right align-top">
-                      <div className="inline-flex gap-2">
-                        <button
-                          type="button"
+                      <div className="inline-flex gap-1.5">
+                        <Button
+                          size="xs"
                           disabled={busy || !isDirty}
                           onClick={() => void handleRowSave(item)}
-                          className="rounded bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
                         >
                           저장
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="danger"
                           disabled={busy}
                           onClick={() => void onArchiveString(item.id)}
-                          className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-400 hover:border-rose-500/50 hover:text-rose-300"
                         >
                           삭제
-                        </button>
+                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -317,7 +305,7 @@ export function StringsTab({
             )}
           </tbody>
         </table>
-      </div>
+      </Card>
     </section>
   );
 }
