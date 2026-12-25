@@ -13,6 +13,7 @@ import {
 import {
   extractPlaceholders,
   flattenMessages,
+  normalizeLocale,
   runTranslationQa,
   unflattenMessages,
   type QaFinding,
@@ -100,6 +101,252 @@ projectRoutes.get('/:projectId/overview', async (c) => {
     releases: recentReleases,
   });
 });
+
+interface UpdateProjectBody {
+  name?: string;
+  defaultLocale?: string;
+  supportedLocales?: string[];
+  allowedOrigins?: string[];
+}
+
+/**
+ * Updates project metadata, regional `supportedLocales`, `defaultLocale`, and `allowedOrigins`.
+ * Restricted to organization `owner` / `admin`.
+ */
+projectRoutes.patch(
+  '/:projectId',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
+    const projectId = c.req.param('projectId');
+    const body = await c.req.json<UpdateProjectBody>().catch(() => null);
+    if (!body) {
+      return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+    }
+
+    const db = createDb(c.env.DATABASE_URL);
+    const [existing] = await db
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    if (!existing) return c.json({ ok: false, error: 'Project not found' }, 404);
+
+    const nextDefaultLocale = body.defaultLocale
+      ? normalizeLocale(body.defaultLocale)
+      : existing.defaultLocale;
+    if (!nextDefaultLocale) {
+      return c.json({ ok: false, error: 'Valid defaultLocale is required' }, 400);
+    }
+
+    let nextSupported = Array.isArray(body.supportedLocales)
+      ? Array.from(
+          new Set(
+            body.supportedLocales
+              .map((loc) => normalizeLocale(String(loc)))
+              .filter(Boolean)
+          )
+        )
+      : existing.supportedLocales;
+
+    if (!nextSupported.includes(nextDefaultLocale)) {
+      nextSupported = [nextDefaultLocale, ...nextSupported];
+    }
+
+    const nextOrigins = Array.isArray(body.allowedOrigins)
+      ? Array.from(
+          new Set(body.allowedOrigins.map((o) => String(o).trim()).filter(Boolean))
+        )
+      : existing.allowedOrigins;
+
+    const [updated] = await db
+      .update(projects)
+      .set({
+        name: body.name?.trim() || existing.name,
+        defaultLocale: nextDefaultLocale,
+        supportedLocales: nextSupported,
+        allowedOrigins: nextOrigins,
+      })
+      .where(eq(projects.id, projectId))
+      .returning({
+        id: projects.id,
+        orgId: projects.orgId,
+        name: projects.name,
+        slug: projects.slug,
+        defaultLocale: projects.defaultLocale,
+        supportedLocales: projects.supportedLocales,
+        allowedOrigins: projects.allowedOrigins,
+        createdAt: projects.createdAt,
+      });
+
+    return c.json({ ok: true, project: updated });
+  }
+);
+
+/**
+ * Seeds 5 realistic multi-locale starter strings (including Korean josa & CLDR pluralization)
+ * so new users reach Time-to-First-Value in 10 seconds instead of facing an empty table.
+ */
+projectRoutes.post(
+  '/:projectId/seed-sample',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
+    const projectId = c.req.param('projectId');
+    const db = createDb(c.env.DATABASE_URL);
+
+    const [project] = await db
+      .select({
+        id: projects.id,
+        defaultLocale: projects.defaultLocale,
+        supportedLocales: projects.supportedLocales,
+      })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+
+    const ns = await ensureNamespace(db, projectId, 'common');
+    const starterKeys: Array<{
+      key: string;
+      contextNote: string;
+      maxLength: number | null;
+      placeholders: string[];
+      samples: Record<string, string>;
+    }> = [
+      {
+        key: 'checkout.cta',
+        contextNote: 'Primary checkout button (Korean josa auto-handled)',
+        maxLength: 42,
+        placeholders: ['planName'],
+        samples: {
+          ko: '{planName}{planName|으로/로} 지금 시작하기',
+          en: 'Start with {planName} now',
+          ja: '{planName}で今すぐ始める',
+          'zh-Hans': '立即开始使用 {planName}',
+          'zh-Hant': '立即開始使用 {planName}',
+          es: 'Comenzar con {planName} ahora',
+          fr: 'Commencer avec {planName}',
+          de: 'Jetzt mit {planName} starten',
+          'pt-BR': 'Começar com {planName} agora',
+          ar: 'ابدأ مع {planName} الآن',
+        },
+      },
+      {
+        key: 'billing.seats',
+        contextNote: 'Zero-dep CLDR pluralization demo via Intl.PluralRules',
+        maxLength: 48,
+        placeholders: ['count'],
+        samples: {
+          ko: '팀원 {count}명 참여 중 (추가 과금 $0)',
+          en: '{count|=0:No teammates yet/one:1 teammate active/other:# teammates active}',
+          ja: 'メンバー{count}名が参加中',
+          'zh-Hans': '当前已有 {count} 名成员',
+          'zh-Hant': '目前已加入 {count} 位成員',
+          es: '{count|=0:Sin miembros/one:1 miembro activo/other:# miembros activos}',
+          fr: '{count|=0:Aucun membre/one:1 membre actif/other:# membres actifs}',
+          de: '{count|=0:Keine Mitglieder/one:1 aktives Mitglied/other:# aktive Mitglieder}',
+          'pt-BR': '{count|=0:Nenhum membro/one:1 membro ativo/other:# membros ativos}',
+          ar: '{count|zero:لا يوجد أعضاء/one:عضو واحد/two:عضوان/few:# أعضاء/other:# عضو}',
+        },
+      },
+      {
+        key: 'hero.headline',
+        contextNote: 'Main landing hero title',
+        maxLength: 64,
+        placeholders: [],
+        samples: {
+          ko: '배포 없이 1초 만에 문구를 바꾸세요',
+          en: 'Ship copy updates in 1 second without redeploying',
+          ja: '再デプロイなしで1秒で文言を更新',
+          'zh-Hans': '无需重新部署，1秒更新文案',
+          'zh-Hant': '無需重新部署，1秒更新文案',
+          es: 'Actualiza textos en 1 segundo sin redesplegar',
+          fr: 'Mettez à jour vos textes en 1 seconde sans redéployer',
+          de: 'Texte in 1 Sekunde ohne Redeploy aktualisieren',
+          'pt-BR': 'Atualize textos em 1 segundo sem novo deploy',
+          ar: 'حدّث النصوص في ثانية واحدة دون إعادة النشر',
+        },
+      },
+      {
+        key: 'nav.pricing',
+        contextNote: 'Top navigation bar link',
+        maxLength: 20,
+        placeholders: [],
+        samples: {
+          ko: '요금제',
+          en: 'Pricing',
+          ja: '料金プラン',
+          'zh-Hans': '价格',
+          'zh-Hant': '方案價格',
+          es: 'Precios',
+          fr: 'Tarifs',
+          de: 'Preise',
+          'pt-BR': 'Preços',
+          ar: 'الأسعار',
+        },
+      },
+      {
+        key: 'toast.saved',
+        contextNote: 'Confirmation banner after saving changes',
+        maxLength: 40,
+        placeholders: ['itemName'],
+        samples: {
+          ko: '{itemName}{itemName|이/가} 저장되었습니다.',
+          en: '{itemName} has been saved.',
+          ja: '{itemName}を保存しました。',
+          'zh-Hans': '已保存 {itemName}。',
+          'zh-Hant': '已儲存 {itemName}。',
+          es: '{itemName} se ha guardado.',
+          fr: '{itemName} a été enregistré.',
+          de: '{itemName} wurde gespeichert.',
+          'pt-BR': '{itemName} foi salvo.',
+          ar: 'تم حفظ {itemName}.',
+        },
+      },
+    ];
+
+    let seededCount = 0;
+    for (const item of starterKeys) {
+      let [keyRow] = await db
+        .select()
+        .from(stringKeys)
+        .where(and(eq(stringKeys.namespaceId, ns.id), eq(stringKeys.key, item.key)))
+        .limit(1);
+
+      if (!keyRow) {
+        [keyRow] = await db
+          .insert(stringKeys)
+          .values({
+            projectId,
+            namespaceId: ns.id,
+            key: item.key,
+            contextNote: item.contextNote,
+            maxLength: item.maxLength,
+            placeholders: item.placeholders,
+          })
+          .returning();
+      }
+      if (!keyRow) continue;
+
+      for (const locale of project.supportedLocales) {
+        const base = locale.split('-')[0]?.toLowerCase() ?? locale;
+        const val = item.samples[locale] ?? item.samples[base] ?? item.samples.en;
+        if (!val) continue;
+        await db
+          .insert(translations)
+          .values({
+            stringKeyId: keyRow.id,
+            locale,
+            value: val,
+            status: 'approved',
+          })
+          .onConflictDoNothing();
+      }
+      seededCount += 1;
+    }
+
+    return c.json({ ok: true, seededCount }, 201);
+  }
+);
 
 /**
  * List all active string keys with their translations and live placeholder QA warnings.

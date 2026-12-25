@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { and, desc, eq } from 'drizzle-orm';
+import { normalizeLocale } from '@lingopulse/core';
 import {
   apiKeys,
   environments,
@@ -111,8 +112,12 @@ adminRoutes.post('/bootstrap', async (c) => {
     );
   }
 
-  const defaultLocale = body.defaultLocale ?? 'ko';
-  const supportedLocales = body.supportedLocales ?? ['ko', 'en'];
+  const defaultLocale = normalizeLocale(body.defaultLocale ?? 'ko') || 'ko';
+  const rawSupported =
+    Array.isArray(body.supportedLocales) && body.supportedLocales.length > 0
+      ? body.supportedLocales.map((l) => normalizeLocale(l)).filter(Boolean)
+      : ['ko', 'en'];
+  const supportedLocales = Array.from(new Set([defaultLocale, ...rawSupported]));
   const allowedOrigins = body.allowedOrigins ?? [];
 
   const [project] = await db

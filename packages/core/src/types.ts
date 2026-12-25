@@ -87,6 +87,8 @@ export interface LingoPulseOptions {
   env?: EnvironmentName;
   publishableKey: string;
   locale: string;
+  /** Optional fallback locale (e.g. `'en'`) used when regional tags miss a bundle. */
+  defaultLocale?: string;
   namespaces?: string[];
   cdnBaseUrl?: string;
   apiBaseUrl?: string;

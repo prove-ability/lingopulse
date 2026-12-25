@@ -1,16 +1,25 @@
 import { useState } from 'react';
-import { interpolate, runTranslationQa, type FallbackTree } from '@lingopulse/core';
+import {
+  getLocaleDirection,
+  getLocaleFallbackChain,
+  interpolate,
+  runTranslationQa,
+  type FallbackTree,
+} from '@lingopulse/core';
 import { CopyProvider, useT } from '@lingopulse/react';
 import { FreeJsonQaTool } from './FreeJsonQaTool';
 import type { LegalDocKind } from './LegalView';
+import type { UiLocale } from '../lib/uiLocale';
 import { Badge, Button, Card, Input, ThemeToggle } from './ui';
 
 interface LandingViewProps {
+  locale: UiLocale;
+  onSwitchLocale: (next: UiLocale) => void;
   onStartAuth: () => void;
   onOpenLegal: (kind: LegalDocKind) => void;
 }
 
-type LandingLocale = 'ko' | 'en';
+type LandingLocale = UiLocale;
 
 /**
  * Self-dogfooding fallback tree powered by `@lingopulse/react` `<CopyProvider>` + `useT()`.
@@ -99,28 +108,18 @@ const LANDING_COPY: FallbackTree = {
 const offlineNoopFetch: typeof fetch = async () =>
   new Response(null, { status: 304 });
 
-export function LandingView({ onStartAuth, onOpenLegal }: LandingViewProps) {
-  const [locale, setLocale] = useState<LandingLocale>(() => {
-    try {
-      const saved = localStorage.getItem('lp_landing_locale');
-      return saved === 'en' ? 'en' : 'ko';
-    } catch {
-      return 'ko';
-    }
-  });
-
-  function switchLocale(next: LandingLocale) {
-    setLocale(next);
-    try {
-      localStorage.setItem('lp_landing_locale', next);
-    } catch {}
-  }
-
+export function LandingView({
+  locale,
+  onSwitchLocale,
+  onStartAuth,
+  onOpenLegal,
+}: LandingViewProps) {
   return (
     <CopyProvider
       project="lingopulse-landing"
       publishableKey="pk_live_dogfood"
       locale={locale}
+      defaultLocale="en"
       namespaces={['landing']}
       fallback={LANDING_COPY}
       seenSampleRate={0}
@@ -128,7 +127,7 @@ export function LandingView({ onStartAuth, onOpenLegal }: LandingViewProps) {
     >
       <LandingContent
         locale={locale}
-        onSwitchLocale={switchLocale}
+        onSwitchLocale={onSwitchLocale}
         onStartAuth={onStartAuth}
         onOpenLegal={onOpenLegal}
       />
@@ -156,14 +155,28 @@ function LandingContent({
   const { t } = useT('landing');
   const isKo = locale === 'ko';
 
+  const [playgroundTab, setPlaygroundTab] = useState<'josa' | 'global'>(
+    isKo ? 'josa' : 'global'
+  );
   const [sampleWord, setSampleWord] = useState('프로');
   const [sampleTemplate, setSampleTemplate] = useState(
     '{planName}{planName|으로/로} 지금 시작하기'
   );
+  const [sampleCount, setSampleCount] = useState<number>(1);
+  const [sampleGlobalLocale, setSampleGlobalLocale] = useState<string>('en-US');
   const [sdkTab, setSdkTab] = useState<'react' | 'i18next'>('react');
   const [copied, setCopied] = useState(false);
 
-  const liveRendered = interpolate(sampleTemplate, { planName: sampleWord });
+  const liveRendered = interpolate(sampleTemplate, { planName: sampleWord }, 'ko');
+  const globalPluralRendered = interpolate(
+    sampleGlobalLocale.startsWith('ar')
+      ? '{count|zero:لا يوجد أعضاء/one:عضو واحد نشط/two:عضوان نشطان/few:# أعضاء نشطين/other:# عضو نشط}'
+      : '{count|=0:No active seats/one:1 active seat/other:# active seats}',
+    { count: sampleCount },
+    sampleGlobalLocale
+  );
+  const globalChain = getLocaleFallbackChain(sampleGlobalLocale, 'en').join(' → ');
+  const globalDir = getLocaleDirection(sampleGlobalLocale);
   const liveQa = runTranslationQa({
     sourceText: 'Start with {planName} now',
     targetText: sampleTemplate,
@@ -330,84 +343,175 @@ i18next
           <section id="playground" className="scroll-mt-24 grid gap-6 lg:grid-cols-12">
             <Card className="flex flex-col justify-between lg:col-span-6">
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <Badge tone="brand">LIVE PLAYGROUND</Badge>
-                  <span className="font-mono text-[11px] text-ink-faint">
-                    @lingopulse/core · 0-cost QA
-                  </span>
-                </div>
-                <h2 className="mt-3 text-lg font-bold tracking-tight">
-                  {t('playground.title')}
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                  {t('playground.desc')}
-                </p>
-
-                <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-ink-muted">
-                      {isKo ? '변수 값 (planName)' : 'Variable value (planName)'}
-                    </label>
-                    <Input
-                      value={sampleWord}
-                      onChange={(e) => setSampleWord(e.target.value)}
-                      placeholder="프로 / 팀플랜 / 서울 / 부산"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-ink-muted">
-                      {isKo ? '문구 템플릿 (수정 가능)' : 'Template (editable)'}
-                    </label>
-                    <Input
-                      value={sampleTemplate}
-                      onChange={(e) => setSampleTemplate(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {['프로', '팀플랜', '서울', '부산'].map((preset) => (
+                  <div className="inline-flex rounded-lg border border-line bg-elevated p-0.5 text-[11px]">
                     <button
-                      key={preset}
                       type="button"
-                      onClick={() => setSampleWord(preset)}
-                      className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                        sampleWord === preset
-                          ? 'border-brand/50 bg-brand-soft text-brand'
-                          : 'border-line bg-elevated text-ink-muted hover:text-ink'
+                      onClick={() => setPlaygroundTab('josa')}
+                      className={`cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors ${
+                        playgroundTab === 'josa'
+                          ? 'bg-surface text-ink shadow-xs'
+                          : 'text-ink-muted hover:text-ink'
                       }`}
                     >
-                      {preset}
+                      {isKo ? '한국어 조사 & QA' : 'Korean Josa & QA'}
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => setPlaygroundTab('global')}
+                      className={`cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors ${
+                        playgroundTab === 'global'
+                          ? 'bg-surface text-ink shadow-xs'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {isKo ? '글로벌 복수형 · RTL' : 'Global Plurals · RTL'}
+                    </button>
+                  </div>
                 </div>
-              </div>
+                <h2 className="mt-3 text-lg font-bold tracking-tight">
+                  {playgroundTab === 'josa'
+                    ? t('playground.title')
+                    : isKo
+                      ? '전 세계 지역 폴백 · Intl.PluralRules · RTL 체험'
+                      : 'Global BCP 47 Fallback · Intl.PluralRules · RTL'}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                  {playgroundTab === 'josa'
+                    ? t('playground.desc')
+                    : isKo
+                      ? '외부 라이브러리 0개로 영어/유럽어/아랍어 복수형, 지역 코드 폴백(zh-TW → zh-Hant), RTL 방향을 자동 처리합니다.'
+                      : 'Zero-dependency CLDR pluralization, BCP 47 regional fallback chains (zh-TW → zh-Hant), and automatic RTL detection.'}
+                </p>
 
-              <div className="mt-5 space-y-2.5 rounded-xl border border-line bg-canvas p-4">
-                <div className="flex items-center justify-between text-[11px] text-ink-faint">
-                  <span>{isKo ? '실시간 렌더링 결과' : 'Live rendered output'}</span>
-                  <span className="font-mono">checkout.cta</span>
-                </div>
-                <div className="text-lg font-semibold text-ink">{liveRendered}</div>
-                {liveQa.length === 0 ? (
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-success">
-                    <span>✓</span>
-                    <span>
-                      {isKo
-                        ? '배포 QA 통과 — 필수 변수 & 한국어 조사 규칙 정상'
-                        : 'Release QA passed — placeholders & Korean particle rules OK'}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {liveQa.map((f, i) => (
-                      <div key={i} className="text-xs text-danger">
-                        ✕ {isKo ? '배포 차단' : 'Blocked'}: {f.message}
+                {playgroundTab === 'josa' ? (
+                  <>
+                    <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-ink-muted">
+                          {isKo ? '변수 값 (planName)' : 'Variable value (planName)'}
+                        </label>
+                        <Input
+                          value={sampleWord}
+                          onChange={(e) => setSampleWord(e.target.value)}
+                          placeholder="프로 / 팀플랜 / 서울 / 부산"
+                        />
                       </div>
-                    ))}
-                  </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-ink-muted">
+                          {isKo ? '문구 템플릿 (수정 가능)' : 'Template (editable)'}
+                        </label>
+                        <Input
+                          value={sampleTemplate}
+                          onChange={(e) => setSampleTemplate(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {['프로', '팀플랜', '서울', '부산'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setSampleWord(preset)}
+                          className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                            sampleWord === preset
+                              ? 'border-brand/50 bg-brand-soft text-brand'
+                              : 'border-line bg-elevated text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="mt-5 flex flex-wrap items-center gap-2">
+                      {['en-US', 'zh-TW', 'pt-BR', 'ar-SA'].map((loc) => (
+                        <button
+                          key={loc}
+                          type="button"
+                          onClick={() => setSampleGlobalLocale(loc)}
+                          className={`cursor-pointer rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                            sampleGlobalLocale === loc
+                              ? 'border-brand/50 bg-brand-soft text-brand'
+                              : 'border-line bg-elevated text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {loc}
+                        </button>
+                      ))}
+                      <div className="ml-auto flex items-center gap-1.5 text-xs text-ink-muted">
+                        <span>count:</span>
+                        {[0, 1, 2, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setSampleCount(n)}
+                            className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-[11px] ${
+                              sampleCount === n
+                                ? 'border-brand/50 bg-brand-soft text-brand'
+                                : 'border-line bg-elevated text-ink-muted'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
                 )}
               </div>
+
+              {playgroundTab === 'josa' ? (
+                <div className="mt-5 space-y-2.5 rounded-xl border border-line bg-canvas p-4">
+                  <div className="flex items-center justify-between text-[11px] text-ink-faint">
+                    <span>{isKo ? '실시간 렌더링 결과' : 'Live rendered output'}</span>
+                    <span className="font-mono">checkout.cta</span>
+                  </div>
+                  <div className="text-lg font-semibold text-ink">{liveRendered}</div>
+                  {liveQa.length === 0 ? (
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-success">
+                      <span>✓</span>
+                      <span>
+                        {isKo
+                          ? '배포 QA 통과 — 필수 변수 & 한국어 조사 규칙 정상'
+                          : 'Release QA passed — placeholders & Korean particle rules OK'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {liveQa.map((f, i) => (
+                        <div key={i} className="text-xs text-danger">
+                          ✕ {isKo ? '배포 차단' : 'Blocked'}: {f.message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-5 space-y-2.5 rounded-xl border border-line bg-canvas p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-faint">
+                    <span className="font-mono">Fallback: {globalChain}</span>
+                    <Badge tone={globalDir === 'rtl' ? 'warning' : 'success'}>
+                      dir=&quot;{globalDir}&quot;
+                    </Badge>
+                  </div>
+                  <div
+                    dir={globalDir}
+                    className="text-lg font-semibold text-ink"
+                  >
+                    {globalPluralRendered}
+                  </div>
+                  <div className="text-[11px] text-ink-muted">
+                    {isKo
+                      ? '✓ Intl.PluralRules 네이티브 엔진 (번들 크기 증가 0B)'
+                      : '✓ Native Intl.PluralRules engine (0 bytes external dependency)'}
+                  </div>
+                </div>
+              )}
             </Card>
 
             {/* Dark Code Surface (Stripe / Resend signature) */}

@@ -11,6 +11,11 @@ import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
 import { Badge, Banner, Button, ThemeToggle } from './components/ui';
 import {
+  detectInitialUiLocale,
+  saveUiLocale,
+  type UiLocale,
+} from './lib/uiLocale';
+import {
   LingoPulseApiClient,
   LingoPulseApiError,
   type ApiKeyRecord,
@@ -31,15 +36,23 @@ const SESSION_BASE_KEY = 'lp_dashboard_base_url';
 const DEFAULT_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
 
-const NAV_ITEMS: Array<{ id: Tab; label: string }> = [
-  { id: 'strings', label: '문구 & 번역 (A)' },
-  { id: 'qa', label: 'QA 센터 (B)' },
-  { id: 'experiments', label: '실험실 (C)' },
-  { id: 'glossary', label: '용어집 & AI 규칙' },
-  { id: 'settings', label: '릴리스 · 키 · 설정' },
+const NAV_ITEMS: Array<{ id: Tab; ko: string; en: string }> = [
+  { id: 'strings', ko: '문구 & 번역 (A)', en: 'Strings & Copy (A)' },
+  { id: 'qa', ko: 'QA 센터 (B)', en: 'QA Center (B)' },
+  { id: 'experiments', ko: '실험실 (C)', en: 'Experiments (C)' },
+  { id: 'glossary', ko: '용어집 & AI 규칙', en: 'Glossary & AI' },
+  { id: 'settings', ko: '언어 · 릴리스 · 키', en: 'Locales · Releases · Keys' },
 ];
 
 export function App() {
+  const [uiLocale, setUiLocale] = useState<UiLocale>(() => detectInitialUiLocale());
+  const isKo = uiLocale === 'ko';
+
+  function handleSwitchUiLocale(next: UiLocale) {
+    setUiLocale(next);
+    saveUiLocale(next);
+  }
+
   const [token, setToken] = useState<string>(
     () => sessionStorage.getItem(SESSION_TOKEN_KEY) ?? ''
   );
@@ -259,13 +272,20 @@ export function App() {
     orgSlug: string;
     projectSlug: string;
     projectName: string;
+    defaultLocale?: string;
+    supportedLocales?: string[];
   }) {
     setBusy(true);
     try {
       const res = await client.bootstrapProject(input);
       const list = await client.listProjects();
       setProjects(list);
-      setBanner({ kind: 'ok', text: `프로젝트 '${res.project.slug}' 생성 완료!` });
+      setBanner({
+        kind: 'ok',
+        text: isKo
+          ? `프로젝트 '${res.project.slug}' 생성 완료!`
+          : `Project '${res.project.slug}' created!`,
+      });
       return res;
     } finally {
       setBusy(false);
@@ -333,6 +353,8 @@ export function App() {
   if (!connected && !showAuthScreen) {
     return (
       <LandingView
+        locale={uiLocale}
+        onSwitchLocale={handleSwitchUiLocale}
         onStartAuth={() => setShowAuthScreen(true)}
         onOpenLegal={(kind) => navigateLegal(kind)}
       />
@@ -347,13 +369,15 @@ export function App() {
             <button
               type="button"
               onClick={() => setShowAuthScreen(false)}
-              className="text-xs text-ink-muted hover:text-ink cursor-pointer"
+              className="cursor-pointer text-xs text-ink-muted hover:text-ink"
             >
-              ← 소개 페이지로 돌아가기
+              {isKo ? '← 소개 페이지로 돌아가기' : '← Back to landing page'}
             </button>
           </div>
         )}
         <ConnectPanel
+          uiLocale={uiLocale}
+          onSwitchUiLocale={handleSwitchUiLocale}
           token={token}
           apiBaseUrl={apiBaseUrl}
           connected={connected}
@@ -420,13 +444,13 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition cursor-pointer ${
+                className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
                   activeTab === item.id
                     ? 'bg-brand-soft font-medium text-brand'
                     : 'text-ink-muted hover:bg-elevated hover:text-ink'
                 }`}
               >
-                <span>{item.label}</span>
+                <span>{isKo ? item.ko : item.en}</span>
                 {item.id === 'qa' && qaErrorCount > 0 && (
                   <Badge tone="danger">{qaErrorCount}</Badge>
                 )}
@@ -437,7 +461,24 @@ export function App() {
 
         <div className="space-y-2.5 border-t border-line pt-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-ink-faint">테마</span>
+            <span className="text-[11px] text-ink-faint">{isKo ? '언어' : 'UI'}</span>
+            <div className="inline-flex rounded-md border border-line bg-elevated p-0.5 text-[10px]">
+              {(['ko', 'en'] as const).map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => handleSwitchUiLocale(loc)}
+                  className={`cursor-pointer rounded px-1.5 py-0.5 uppercase ${
+                    uiLocale === loc ? 'bg-surface font-semibold text-ink' : 'text-ink-muted'
+                  }`}
+                >
+                  {loc}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-ink-faint">{isKo ? '테마' : 'Theme'}</span>
             <ThemeToggle compact />
           </div>
           {currentUser && (
@@ -462,10 +503,10 @@ export function App() {
             className="w-full"
             onClick={() => setSelectedProjectId(null)}
           >
-            ← 프로젝트 전환
+            {isKo ? '← 프로젝트 전환' : '← Switch project'}
           </Button>
           <Button variant="danger" size="xs" className="w-full" onClick={handleLogout}>
-            로그아웃
+            {isKo ? '로그아웃' : 'Log out'}
           </Button>
         </div>
       </aside>
@@ -474,7 +515,10 @@ export function App() {
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-ink">
-              {NAV_ITEMS.find((i) => i.id === activeTab)?.label}
+              {(() => {
+                const activeNav = NAV_ITEMS.find((i) => i.id === activeTab);
+                return activeNav ? (isKo ? activeNav.ko : activeNav.en) : '';
+              })()}
             </h1>
             <p className="mt-1 text-xs text-ink-muted">
               Neon PostgreSQL · Cloudflare R2 Edge CDN · Hono Workers API
@@ -552,6 +596,21 @@ export function App() {
                 setBanner({
                   kind: 'ok',
                   text: `${input.locale} (${input.namespace}) ${res.imported}개 키 임포트 완료!`,
+                });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onSeedSample={async () => {
+              setBusy(true);
+              try {
+                const res = await client.seedSampleStrings(selectedProject.id);
+                setBanner({
+                  kind: 'ok',
+                  text: isKo
+                    ? `다국어 샘플 ${res.seededCount}개가 추가되었습니다! 바로 우측 상단 배포 버튼을 눌러보세요.`
+                    : `Seeded ${res.seededCount} multi-locale starter keys! Try publishing from the top-right button.`,
                 });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
@@ -762,6 +821,24 @@ export function App() {
               try {
                 await client.removeMember(selectedProject.id, memberId);
                 setBanner({ kind: 'ok', text: '팀원이 조직에서 제거되었습니다.' });
+                await refreshProjectData(selectedProject.id, env);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onUpdateProject={async (input) => {
+              setBusy(true);
+              try {
+                const updated = await client.updateProject(selectedProject.id, input);
+                setProjects((prev) =>
+                  prev.map((p) => (p.id === updated.id ? updated : p))
+                );
+                setBanner({
+                  kind: 'ok',
+                  text: isKo
+                    ? `지원 언어가 업데이트되었습니다 (${updated.supportedLocales.join(', ')})`
+                    : `Supported locales updated (${updated.supportedLocales.join(', ')})`,
+                });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);

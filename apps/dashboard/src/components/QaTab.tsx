@@ -33,7 +33,7 @@ export function QaTab({
   onLaunchInContext,
   onUpdateIssueStatus,
 }: QaTabProps) {
-  const [targetUrl, setTargetUrl] = useState('http://127.0.0.1:5174/');
+  const [targetUrl, setTargetUrl] = useState('');
 
   const allFindings: FlattenedFinding[] = items.flatMap((item) =>
     Object.entries(item.qa.findings ?? {}).flatMap(([locale, list]) =>
@@ -101,16 +101,20 @@ export function QaTab({
                 key={issue.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-amber-500/10 px-4 py-2.5 text-xs"
               >
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-semibold text-warning">
                     {issue.namespace}:{issue.key} ({issue.locale})
                   </span>
-                  <span className="ml-2 text-ink">
+                  {typeof issue.metadata?.occurrences === 'number' &&
+                    issue.metadata.occurrences > 1 && (
+                      <Badge tone="warning">×{issue.metadata.occurrences}회</Badge>
+                    )}
+                  <span className="text-ink">
                     scrollWidth {String(issue.metadata?.scrollWidth ?? '?')}px &gt; clientWidth{' '}
                     {String(issue.metadata?.clientWidth ?? '?')}px
                   </span>
                   {Boolean(issue.metadata?.path) && (
-                    <span className="ml-2 font-mono text-ink-muted">
+                    <span className="font-mono text-ink-muted">
                       @ {String(issue.metadata.path)}
                     </span>
                   )}

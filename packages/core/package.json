@@ -1,6 +1,6 @@
 {
   "name": "@lingopulse/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency runtime engine for LingoPulse i18n OTA, QA metadata, and copy A/B testing",
   "license": "MIT",
   "repository": {

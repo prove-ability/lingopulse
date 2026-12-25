@@ -34,6 +34,7 @@ export function CopyProvider({
   env,
   publishableKey,
   locale,
+  defaultLocale,
   namespaces,
   cdnBaseUrl,
   apiBaseUrl,
@@ -59,6 +60,7 @@ export function CopyProvider({
         env,
         publishableKey,
         locale,
+        defaultLocale,
         namespaces,
         cdnBaseUrl,
         apiBaseUrl,
@@ -170,6 +172,7 @@ export function useT(namespace?: string) {
       trackConversion: (experimentId: string, metricKey?: string) =>
         ctx.client.trackConversion(experimentId, metricKey),
       locale: ctx.client.getLocale(),
+      dir: ctx.client.getDirection(),
       version: ctx.version,
     }),
     [ctx, ns]

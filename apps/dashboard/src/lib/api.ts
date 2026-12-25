@@ -298,6 +298,30 @@ export class LingoPulseApiClient {
     return this.request<BootstrapResponse>('POST', '/api/v1/admin/bootstrap', input);
   }
 
+  async updateProject(
+    projectId: string,
+    input: {
+      name?: string;
+      defaultLocale?: string;
+      supportedLocales?: string[];
+      allowedOrigins?: string[];
+    }
+  ): Promise<ProjectSummary> {
+    const res = await this.request<{ ok: true; project: ProjectSummary }>(
+      'PATCH',
+      `/api/v1/projects/${projectId}`,
+      input
+    );
+    return res.project;
+  }
+
+  async seedSampleStrings(projectId: string): Promise<{ seededCount: number }> {
+    return this.request<{ ok: true; seededCount: number }>(
+      'POST',
+      `/api/v1/projects/${projectId}/seed-sample`
+    );
+  }
+
   async getStrings(projectId: string, namespace?: string): Promise<StringItem[]> {
     const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
     const res = await this.request<{ ok: true; items: StringItem[] }>(

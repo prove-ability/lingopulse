@@ -1,5 +1,12 @@
 import { pickExperimentVariant } from './bucket.js';
 import { interpolate } from './interpolate.js';
+import {
+  getLocaleDirection,
+  getLocaleFallbackChain,
+  normalizeLocale,
+  resolveBestLocale,
+  type TextDirection,
+} from './locale.js';
 import type {
   ActiveExperiment,
   ApplyMode,
@@ -51,6 +58,7 @@ export class LingoPulseClient {
   private readonly anonId: string;
 
   private locale: string;
+  private defaultLocale: string | undefined;
   private messages: FallbackTree;
   private hashes: Record<string, string> = {};
   private experiments: ActiveExperiment[] = [];
@@ -67,7 +75,10 @@ export class LingoPulseClient {
     this.project = options.project;
     this.env = options.env ?? 'prod';
     this.publishableKey = options.publishableKey;
-    this.locale = options.locale;
+    this.locale = normalizeLocale(options.locale) || options.locale;
+    this.defaultLocale = options.defaultLocale
+      ? normalizeLocale(options.defaultLocale)
+      : undefined;
     this.namespaces = options.namespaces ?? ['common'];
     this.cdnBaseUrl = (options.cdnBaseUrl ?? DEFAULT_CDN_BASE).replace(/\/$/, '');
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_API_BASE).replace(/\/$/, '');
@@ -186,13 +197,21 @@ export class LingoPulseClient {
   };
 
   setLocale(locale: string): void {
-    if (this.locale === locale) return;
-    this.locale = locale;
+    const normalized = normalizeLocale(locale) || locale;
+    if (this.locale === normalized) return;
+    this.locale = normalized;
     this.notify();
   }
 
   getLocale(): string {
     return this.locale;
+  }
+
+  /**
+   * Returns text direction (`'ltr'` or `'rtl'`) for the active locale (e.g. Arabic/Hebrew -> `'rtl'`).
+   */
+  getDirection(): TextDirection {
+    return getLocaleDirection(this.locale);
   }
 
   getReleaseVersion(): number {
@@ -207,7 +226,13 @@ export class LingoPulseClient {
    * Returns the raw (uninterpolated) template for in-context editing.
    */
   getRawTemplate(key: string, namespace = this.namespaces[0] ?? 'common'): string {
-    return this.messages[this.locale]?.[namespace]?.[key] ?? key;
+    const chain = getLocaleFallbackChain(this.locale, this.defaultLocale);
+    for (const candidate of chain) {
+      const matched = resolveBestLocale(candidate, Object.keys(this.messages));
+      const val = matched ? this.messages[matched]?.[namespace]?.[key] : undefined;
+      if (val !== undefined) return val;
+    }
+    return key;
   }
 
   /**
@@ -244,7 +269,19 @@ export class LingoPulseClient {
       if (!res.ok) return;
 
       const manifest = (await res.json()) as Manifest;
-      const localeEntry = manifest.locales[targetLocale];
+      if (!this.defaultLocale && manifest.defaultLocale) {
+        this.defaultLocale = normalizeLocale(manifest.defaultLocale);
+      }
+
+      const availableLocales = Object.keys(manifest.locales);
+      const matchedLocale = resolveBestLocale(
+        targetLocale,
+        availableLocales,
+        this.defaultLocale ?? manifest.defaultLocale
+      );
+      if (!matchedLocale) return;
+
+      const localeEntry = manifest.locales[matchedLocale];
       if (!localeEntry) return;
 
       const nextMessages: FallbackTree = this.cloneFallback(this.messages);
@@ -255,16 +292,16 @@ export class LingoPulseClient {
         this.namespaces.map(async (ns) => {
           const ref = localeEntry[ns];
           if (!ref) return;
-          const hashKey = `${targetLocale}:${ns}`;
+          const hashKey = `${matchedLocale}:${ns}`;
           if (this.hashes[hashKey] === ref.hash) return;
 
           const bundleRes = await this.fetchImpl(ref.url, { cache: 'force-cache' });
           if (!bundleRes.ok) return;
           const payload = (await bundleRes.json()) as BundlePayload;
 
-          if (!nextMessages[targetLocale]) nextMessages[targetLocale] = {};
-          nextMessages[targetLocale]![ns] = {
-            ...(nextMessages[targetLocale]![ns] ?? {}),
+          if (!nextMessages[matchedLocale]) nextMessages[matchedLocale] = {};
+          nextMessages[matchedLocale]![ns] = {
+            ...(nextMessages[matchedLocale]![ns] ?? {}),
             ...payload.messages,
           };
           nextHashes[hashKey] = ref.hash;
@@ -310,24 +347,42 @@ export class LingoPulseClient {
 
     if (activeExp) {
       const variant = pickExperimentVariant(activeExp, this.anonId);
-      const overrideTemplate = variant?.messages[this.locale];
+      const variantKeys = variant ? Object.keys(variant.messages) : [];
+      const matchedVariantLocale = variant
+        ? resolveBestLocale(this.locale, variantKeys, this.defaultLocale)
+        : null;
+      const overrideTemplate = matchedVariantLocale
+        ? variant?.messages[matchedVariantLocale]
+        : undefined;
       if (variant && overrideTemplate !== undefined) {
         this.experimentAssignments.set(activeExp.id, variant.key);
         this.enqueueExposure(activeExp.id, variant.key);
         return {
-          text: interpolate(overrideTemplate, values),
+          text: interpolate(overrideTemplate, values, this.locale),
           experimentId: activeExp.id,
           variantKey: variant.key,
         };
       }
     }
 
-    const nsMap: MessageMap | undefined = this.messages[this.locale]?.[namespace];
-    const template = nsMap?.[key] ?? key;
+    // Walk BCP 47 regional fallback chain (e.g. `zh-Hant-TW` -> `zh-Hant` -> `zh` -> `defaultLocale`)
+    let template: string | undefined;
+    const availableMsgLocales = Object.keys(this.messages);
+    const fallbackChain = getLocaleFallbackChain(this.locale, this.defaultLocale);
+    for (const candidate of fallbackChain) {
+      const matchedKey = resolveBestLocale(candidate, availableMsgLocales);
+      const nsMap: MessageMap | undefined = matchedKey
+        ? this.messages[matchedKey]?.[namespace]
+        : undefined;
+      if (nsMap && Object.prototype.hasOwnProperty.call(nsMap, key)) {
+        template = nsMap[key];
+        break;
+      }
+    }
 
     this.enqueueKeySeen(namespace, key);
 
-    return { text: interpolate(template, values) };
+    return { text: interpolate(template ?? key, values, this.locale) };
   }
 
   t(

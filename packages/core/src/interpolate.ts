@@ -2,6 +2,9 @@
  * Placeholder syntax:
  * - Standard interpolation: `{name}`
  * - Korean particle (조사) selection: `{name|이/가}`, `{planName|으로/로}`, etc.
+ * - Zero-dep CLDR pluralization via `Intl.PluralRules`:
+ *   `{count|one:# item/other:# items}` or `{count|=0:No seats/one:1 seat/other:# seats}`
+ *   (`#` is replaced with the numeric value)
  *
  * NOTE for maintainers/agents:
  * Keep `TOKEN_PATTERN` in sync with `extractPlaceholders` because the release gate
@@ -141,18 +144,62 @@ export function extractPlaceholders(template: string): string[] {
 }
 
 /**
- * Interpolates `{var}` placeholders and optional Korean josa `{var|으로/로}`.
+ * Selects the grammatically accurate plural form for any global language using
+ * runtime-native `Intl.PluralRules` (zero external dependencies).
+ *
+ * Supported clauses separated by `/`:
+ * - Exact match: `=0:No items`, `=1:Only one`
+ * - CLDR categories: `zero:`, `one:`, `two:`, `few:`, `many:`, `other:`
+ * - `#` inside a clause is replaced with the substituted numeric value.
+ */
+export function pickPluralForm(
+  value: number,
+  spec: string,
+  locale = 'en'
+): string {
+  const clauses = spec.split('/');
+  const map = new Map<string, string>();
+  for (const clause of clauses) {
+    const colonIdx = clause.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const key = clause.slice(0, colonIdx).trim().toLowerCase();
+    const text = clause.slice(colonIdx + 1);
+    map.set(key, text);
+  }
+
+  let selected = map.get(`=${value}`);
+
+  if (selected === undefined) {
+    let category = value === 1 ? 'one' : 'other';
+    try {
+      if (typeof Intl !== 'undefined' && typeof Intl.PluralRules === 'function') {
+        category = new Intl.PluralRules(locale).select(value);
+      }
+    } catch {
+      // Fallback to basic one/other if an invalid locale tag is passed
+    }
+    selected =
+      map.get(category) ?? map.get('other') ?? clauses[clauses.length - 1] ?? String(value);
+  }
+
+  return selected.replace(/#/g, String(value));
+}
+
+/**
+ * Interpolates `{var}` placeholders, Korean josa `{var|으로/로}`, and CLDR plural rules
+ * `{count|one:# item/other:# items}` using `Intl.PluralRules(locale)`.
  * Preserves unresolved tokens as-is (e.g. `{missing}`) so broken templates fail visibly
  * instead of silently rendering `"undefined"`.
  */
 export function interpolate(
   template: string,
-  values?: Record<string, string | number>
+  values?: Record<string, string | number>,
+  locale = 'en'
 ): string {
   if (!values) return template;
 
   TOKEN_PATTERN.lastIndex = 0;
-  return template.replace(TOKEN_PATTERN, (raw, name: string, josaPair?: string) => {
+  return template.replace(TOKEN_PATTERN, (raw, name: string, modifier?: string) => {
     if (!Object.prototype.hasOwnProperty.call(values, name)) {
       return raw;
     }
@@ -160,9 +207,16 @@ export function interpolate(
     if (value === undefined || value === null) return raw;
 
     const str = String(value);
-    if (josaPair) {
-      return pickKoreanJosa(str, josaPair);
+    if (!modifier) return str;
+
+    // Plural syntax (`one:... / other:...` or `=0:...`) contains ':'
+    if (modifier.includes(':')) {
+      const numeric = typeof value === 'number' ? value : Number(value);
+      if (!Number.isNaN(numeric)) {
+        return pickPluralForm(numeric, modifier, locale);
+      }
     }
-    return str;
+
+    return pickKoreanJosa(str, modifier);
   });
 }

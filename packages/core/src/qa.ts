@@ -1,4 +1,5 @@
 import { extractPlaceholders } from './interpolate.js';
+import { getBaseLanguage, normalizeLocale } from './locale.js';
 
 export type QaIssueType =
   | 'placeholder_mismatch'
@@ -80,7 +81,13 @@ export function runTranslationQa(input: TranslationQaInput): QaFinding[] {
   for (const rule of glossary) {
     const term = rule.sourceTerm.trim();
     if (!term) continue;
-    if (rule.targetLocale && rule.targetLocale !== targetLocale) continue;
+    if (rule.targetLocale) {
+      const normRule = normalizeLocale(rule.targetLocale).toLowerCase();
+      const normTarget = normalizeLocale(targetLocale).toLowerCase();
+      const matchesExact = normRule === normTarget;
+      const matchesBase = !normRule.includes('-') && normRule === getBaseLanguage(targetLocale);
+      if (!matchesExact && !matchesBase) continue;
+    }
     if (!sourceLower.includes(term.toLowerCase())) continue;
 
     if (rule.doNotTranslate) {
@@ -128,8 +135,8 @@ export function runTranslationQa(input: TranslationQaInput): QaFinding[] {
     });
   }
 
-  // 4. Korean hardcoded josa hint after `{var}`
-  if (targetLocale === 'ko') {
+  // 4. Korean hardcoded josa hint after `{var}` (applies to `ko`, `ko-KR`, etc.)
+  if (getBaseLanguage(targetLocale) === 'ko') {
     HARDCODED_KO_JOSA_PATTERN.lastIndex = 0;
     const hardcodedMatches: string[] = [];
     let match: RegExpExecArray | null;

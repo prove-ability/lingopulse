@@ -1,5 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import type { EnvironmentName } from '@lingopulse/core';
+import {
+  GLOBAL_LOCALE_PRESETS,
+  getLocaleDirection,
+  normalizeLocale,
+  type EnvironmentName,
+} from '@lingopulse/core';
 import type {
   ApiKeyRecord,
   OrgMemberRecord,
@@ -31,6 +36,10 @@ interface SettingsTabProps {
     role: 'admin' | 'editor' | 'viewer'
   ) => Promise<void>;
   onRemoveMember: (memberId: string) => Promise<void>;
+  onUpdateProject: (input: {
+    defaultLocale?: string;
+    supportedLocales?: string[];
+  }) => Promise<void>;
 }
 
 /**
@@ -49,6 +58,7 @@ export function SettingsTab({
   onInviteMember,
   onUpdateMemberRole,
   onRemoveMember,
+  onUpdateProject,
 }: SettingsTabProps) {
   const [keyName, setKeyName] = useState('');
   const [keyType, setKeyType] = useState<'publishable' | 'secret'>('publishable');
@@ -56,6 +66,31 @@ export function SettingsTab({
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
+  const [customLocale, setCustomLocale] = useState('');
+  const [snippetCopied, setSnippetCopied] = useState(false);
+
+  async function handleAddLocale(code: string) {
+    const normalized = normalizeLocale(code);
+    if (!normalized || project.supportedLocales.includes(normalized)) return;
+    await onUpdateProject({
+      supportedLocales: [...project.supportedLocales, normalized],
+    });
+    setCustomLocale('');
+  }
+
+  async function handleRemoveLocale(code: string) {
+    if (code === project.defaultLocale) return;
+    await onUpdateProject({
+      supportedLocales: project.supportedLocales.filter((l) => l !== code),
+    });
+  }
+
+  async function handleSetDefaultLocale(code: string) {
+    await onUpdateProject({
+      defaultLocale: code,
+      supportedLocales: Array.from(new Set([code, ...project.supportedLocales])),
+    });
+  }
 
   async function handleCreateKey(e: FormEvent) {
     e.preventDefault();
@@ -74,6 +109,99 @@ export function SettingsTab({
 
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader
+          title={
+            <>
+              글로벌 지원 언어 &amp; 지역 로케일 (BCP 47)
+              <InfoTooltip text="SDK는 en-US → en, zh-TW → zh-Hant → zh 같은 지역 폴백 체인과 아랍어/히브리어 RTL 방향, Intl.PluralRules 복수형을 자동 지원합니다." />
+            </>
+          }
+          description="전 세계 지역별 언어(예: ja, zh-Hans, zh-Hant, es, fr, de, pt-BR, ar)를 클릭 한 번으로 추가·관리하세요."
+        />
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {project.supportedLocales.map((loc) => {
+            const isDef = loc === project.defaultLocale;
+            const isRtl = getLocaleDirection(loc) === 'rtl';
+            return (
+              <div
+                key={loc}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs"
+              >
+                <span className="font-mono font-semibold text-ink">{loc}</span>
+                {isDef && <Badge tone="brand">DEFAULT</Badge>}
+                {isRtl && <Badge tone="warning">RTL</Badge>}
+                {!isDef && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSetDefaultLocale(loc)}
+                      className="cursor-pointer text-[11px] text-ink-muted hover:text-brand"
+                      title="기준 언어로 설정"
+                    >
+                      기준
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRemoveLocale(loc)}
+                      className="cursor-pointer text-[11px] text-ink-faint hover:text-danger"
+                      title="언어 제거"
+                    >
+                      ✕
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 space-y-2.5 border-t border-line pt-4">
+          <div className="text-[11px] font-medium text-ink-muted">빠른 지역 언어 추가:</div>
+          <div className="flex flex-wrap gap-1.5">
+            {GLOBAL_LOCALE_PRESETS.filter(
+              (p) => !project.supportedLocales.includes(p.code)
+            ).map((preset) => (
+              <button
+                key={preset.code}
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAddLocale(preset.code)}
+                className="cursor-pointer rounded-md border border-line bg-elevated px-2.5 py-1 text-[11px] text-ink-muted transition-colors hover:border-brand/50 hover:text-ink disabled:opacity-50"
+              >
+                + <span className="font-mono">{preset.code}</span> ({preset.label})
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleAddLocale(customLocale);
+            }}
+            className="flex flex-wrap gap-2 pt-1"
+          >
+            <Input
+              value={customLocale}
+              onChange={(e) => setCustomLocale(e.target.value)}
+              placeholder="직접 BCP 47 코드 입력 (예: en-AU, zh-HK, ar-EG)"
+              className="max-w-xs font-mono text-xs"
+            />
+            <Button
+              type="submit"
+              variant="secondary"
+              size="xs"
+              disabled={busy || !customLocale.trim()}
+            >
+              커스텀 언어 추가
+            </Button>
+          </form>
+        </div>
+      </Card>
+
       <Card>
         <CardHeader
           title={
@@ -255,7 +383,23 @@ export function SettingsTab({
       </Card>
 
       <Card>
-        <CardHeader title="React SDK 빠른 연동 스니펫" />
+        <CardHeader
+          title="React SDK 빠른 연동 스니펫"
+          action={
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => {
+                const code = `import { CopyProvider, T } from '@lingopulse/react';\n\n<CopyProvider\n  project="${project.slug}"\n  env="${env}"\n  publishableKey="pk_live_YOUR_KEY"\n  locale="${project.defaultLocale}"\n  defaultLocale="${project.defaultLocale}"\n  cdnBaseUrl="https://lingopulse-cdn.proveailab.dev"\n  apiBaseUrl="https://lingopulse-api.proveailab.dev"\n>\n  <T id="checkout.cta" values={{ planName: '프로' }} trackClick checkOverflow />\n</CopyProvider>`;
+                void navigator.clipboard?.writeText(code);
+                setSnippetCopied(true);
+                setTimeout(() => setSnippetCopied(false), 1800);
+              }}
+            >
+              {snippetCopied ? '✓ 복사됨' : '스니펫 복사'}
+            </Button>
+          }
+        />
         <pre className="lp-code-surface mt-4 overflow-x-auto rounded-xl p-4 font-mono text-xs leading-relaxed">
 {`import { CopyProvider, T } from '@lingopulse/react';
 
@@ -264,6 +408,7 @@ export function SettingsTab({
   env="${env}"
   publishableKey="pk_live_YOUR_KEY"
   locale="${project.defaultLocale}"
+  defaultLocale="${project.defaultLocale}"
   cdnBaseUrl="https://lingopulse-cdn.proveailab.dev"
   apiBaseUrl="https://lingopulse-api.proveailab.dev"
 >
