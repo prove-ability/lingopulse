@@ -28,27 +28,47 @@ const RTL_BASE_LANGUAGES = new Set([
 ]);
 
 /**
- * Curated global & regional BCP 47 presets for rapid multi-region SaaS onboarding.
+ * Curated global & regional BCP 47 presets (32 locales across APAC, Americas, Europe, MENA)
+ * for rapid multi-region SaaS onboarding. Any custom BCP 47 tag is also supported.
  */
 export const GLOBAL_LOCALE_PRESETS: readonly LocalePreset[] = [
+  // Asia-Pacific
   { code: 'ko', label: '한국어', englishName: 'Korean', region: 'KR', dir: 'ltr' },
   { code: 'en', label: 'English', englishName: 'English', region: 'Global', dir: 'ltr' },
-  { code: 'en-US', label: 'English (US)', englishName: 'English (US)', region: 'US', dir: 'ltr' },
-  { code: 'en-GB', label: 'English (UK)', englishName: 'English (UK)', region: 'UK', dir: 'ltr' },
   { code: 'ja', label: '日本語', englishName: 'Japanese', region: 'JP', dir: 'ltr' },
   { code: 'zh-Hans', label: '简体中文', englishName: 'Chinese (Simplified)', region: 'CN', dir: 'ltr' },
-  { code: 'zh-Hant', label: '繁體中文', englishName: 'Chinese (Traditional)', region: 'TW/HK', dir: 'ltr' },
-  { code: 'es', label: 'Español', englishName: 'Spanish', region: 'ES/LATAM', dir: 'ltr' },
-  { code: 'es-MX', label: 'Español (MX)', englishName: 'Spanish (Mexico)', region: 'MX', dir: 'ltr' },
-  { code: 'fr', label: 'Français', englishName: 'French', region: 'FR', dir: 'ltr' },
-  { code: 'de', label: 'Deutsch', englishName: 'German', region: 'DE', dir: 'ltr' },
-  { code: 'pt-BR', label: 'Português (BR)', englishName: 'Portuguese (Brazil)', region: 'BR', dir: 'ltr' },
-  { code: 'it', label: 'Italiano', englishName: 'Italian', region: 'IT', dir: 'ltr' },
+  { code: 'zh-Hant', label: '繁體中文', englishName: 'Chinese (Traditional)', region: 'TW', dir: 'ltr' },
+  { code: 'zh-HK', label: '繁體中文 (香港)', englishName: 'Chinese (Hong Kong)', region: 'HK', dir: 'ltr' },
   { code: 'vi', label: 'Tiếng Việt', englishName: 'Vietnamese', region: 'VN', dir: 'ltr' },
   { code: 'id', label: 'Bahasa Indonesia', englishName: 'Indonesian', region: 'ID', dir: 'ltr' },
   { code: 'th', label: 'ไทย', englishName: 'Thai', region: 'TH', dir: 'ltr' },
+  { code: 'ms', label: 'Bahasa Melayu', englishName: 'Malay', region: 'MY', dir: 'ltr' },
+  { code: 'fil', label: 'Filipino', englishName: 'Filipino', region: 'PH', dir: 'ltr' },
+  { code: 'hi', label: 'हिन्दी', englishName: 'Hindi', region: 'IN', dir: 'ltr' },
+  // Americas
+  { code: 'en-US', label: 'English (US)', englishName: 'English (US)', region: 'US', dir: 'ltr' },
+  { code: 'en-CA', label: 'English (CA)', englishName: 'English (Canada)', region: 'CA', dir: 'ltr' },
+  { code: 'es', label: 'Español', englishName: 'Spanish', region: 'ES', dir: 'ltr' },
+  { code: 'es-MX', label: 'Español (MX)', englishName: 'Spanish (Mexico)', region: 'MX', dir: 'ltr' },
+  { code: 'es-419', label: 'Español (LATAM)', englishName: 'Spanish (LATAM)', region: 'LATAM', dir: 'ltr' },
+  { code: 'pt-BR', label: 'Português (BR)', englishName: 'Portuguese (Brazil)', region: 'BR', dir: 'ltr' },
+  { code: 'fr-CA', label: 'Français (CA)', englishName: 'French (Canada)', region: 'CA', dir: 'ltr' },
+  // Europe
+  { code: 'en-GB', label: 'English (UK)', englishName: 'English (UK)', region: 'UK', dir: 'ltr' },
+  { code: 'fr', label: 'Français', englishName: 'French', region: 'FR', dir: 'ltr' },
+  { code: 'de', label: 'Deutsch', englishName: 'German', region: 'DE', dir: 'ltr' },
+  { code: 'it', label: 'Italiano', englishName: 'Italian', region: 'IT', dir: 'ltr' },
+  { code: 'nl', label: 'Nederlands', englishName: 'Dutch', region: 'NL', dir: 'ltr' },
+  { code: 'pl', label: 'Polski', englishName: 'Polish', region: 'PL', dir: 'ltr' },
+  { code: 'pt-PT', label: 'Português (PT)', englishName: 'Portuguese (Portugal)', region: 'PT', dir: 'ltr' },
+  { code: 'sv', label: 'Svenska', englishName: 'Swedish', region: 'SE', dir: 'ltr' },
+  { code: 'tr', label: 'Türkçe', englishName: 'Turkish', region: 'TR', dir: 'ltr' },
+  { code: 'uk', label: 'Українська', englishName: 'Ukrainian', region: 'UA', dir: 'ltr' },
+  // Middle East (RTL)
   { code: 'ar', label: 'العربية', englishName: 'Arabic', region: 'MENA', dir: 'rtl' },
+  { code: 'ar-SA', label: 'العربية (السعودية)', englishName: 'Arabic (Saudi)', region: 'SA', dir: 'rtl' },
   { code: 'he', label: 'עברית', englishName: 'Hebrew', region: 'IL', dir: 'rtl' },
+  { code: 'fa', label: 'فارسی', englishName: 'Persian', region: 'IR', dir: 'rtl' },
 ];
 
 /**

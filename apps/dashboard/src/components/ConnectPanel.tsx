@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { GLOBAL_LOCALE_PRESETS, getLocaleDirection } from '@lingopulse/core';
 import type { AuthUser, BootstrapResponse, ProjectSummary } from '../lib/api';
+import { AUTH_UI_COPY } from '../lib/landingMessages';
 import type { UiLocale } from '../lib/uiLocale';
-import { Badge, Banner, Button, Card, Input, Select, ThemeToggle } from './ui';
+import { Badge, Banner, Button, Card, Input, Select, ThemeToggle, UiLocaleSelect } from './ui';
 
 interface ConnectPanelProps {
   uiLocale: UiLocale;
@@ -69,6 +70,7 @@ export function ConnectPanel({
   onBootstrap,
 }: ConnectPanelProps) {
   const isKo = uiLocale === 'ko';
+  const copy = AUTH_UI_COPY[uiLocale];
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -176,27 +178,7 @@ export function ConnectPanel({
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <div
-            role="group"
-            aria-label="Language"
-            className="inline-flex items-center rounded-lg border border-line bg-elevated p-0.5 text-[11px] font-medium"
-          >
-            {(['ko', 'en'] as const).map((loc) => (
-              <button
-                key={loc}
-                type="button"
-                aria-pressed={uiLocale === loc}
-                onClick={() => onSwitchUiLocale(loc)}
-                className={`cursor-pointer rounded-md px-2 py-1 uppercase transition-colors ${
-                  uiLocale === loc
-                    ? 'bg-surface font-semibold text-ink shadow-xs'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                {loc}
-              </button>
-            ))}
-          </div>
+          <UiLocaleSelect value={uiLocale} onChange={onSwitchUiLocale} />
           <ThemeToggle compact />
         </div>
       </div>
@@ -237,7 +219,7 @@ export function ConnectPanel({
                 d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.62l4 3.09C6.23 6.87 8.88 4.76 12 4.76z"
               />
             </svg>
-            <span>{isKo ? 'Google로 계속하기' : 'Continue with Google'}</span>
+            <span>{copy.googleCta}</span>
             {!googleEnabled && (
               <Badge tone="neutral">{isKo ? '키 미설정' : 'Not configured'}</Badge>
             )}
@@ -245,7 +227,7 @@ export function ConnectPanel({
 
           <div className="flex items-center gap-3 text-[11px] text-ink-faint">
             <div className="h-px flex-1 bg-line" />
-            <span>{isKo ? '또는 이메일로 계속하기' : 'or continue with email'}</span>
+            <span>{copy.orEmail}</span>
             <div className="h-px flex-1 bg-line" />
           </div>
 
@@ -262,7 +244,7 @@ export function ConnectPanel({
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
-              {isKo ? '로그인' : 'Sign In'}
+              {copy.signIn}
             </button>
             <button
               type="button"
@@ -276,7 +258,7 @@ export function ConnectPanel({
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
-              {isKo ? '회원가입' : 'Sign Up'}
+              {copy.signUp}
             </button>
           </div>
 
@@ -284,7 +266,7 @@ export function ConnectPanel({
             {authMode === 'signup' && (
               <div>
                 <label className="mb-1 block text-xs font-medium text-ink-muted">
-                  {isKo ? '이름' : 'Name'}
+                  {copy.name}
                 </label>
                 <Input
                   value={name}
@@ -295,7 +277,7 @@ export function ConnectPanel({
             )}
             <div>
               <label className="mb-1 block text-xs font-medium text-ink-muted">
-                {isKo ? '이메일' : 'Email'}
+                {copy.email}
               </label>
               <Input
                 type="email"
@@ -307,7 +289,7 @@ export function ConnectPanel({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-ink-muted">
-                {isKo ? '비밀번호 (8자 이상)' : 'Password (min 8 chars)'}
+                {copy.password}
               </label>
               <Input
                 type="password"
@@ -320,16 +302,10 @@ export function ConnectPanel({
             </div>
             <Button type="submit" disabled={loading} className="w-full py-2.5">
               {loading
-                ? isKo
-                  ? '처리 중...'
-                  : 'Working...'
+                ? copy.working
                 : authMode === 'login'
-                  ? isKo
-                    ? '로그인'
-                    : 'Sign In'
-                  : isKo
-                    ? '무료 계정 만들기'
-                    : 'Create Free Account'}
+                  ? copy.signIn
+                  : copy.createAccount}
             </Button>
           </form>
 
@@ -339,13 +315,7 @@ export function ConnectPanel({
               onClick={() => setShowAdminFallback((v) => !v)}
               className="cursor-pointer text-xs text-ink-faint hover:text-ink-muted"
             >
-              {showAdminFallback
-                ? isKo
-                  ? '▲ 개발자 옵션 숨기기'
-                  : '▲ Hide developer options'
-                : isKo
-                  ? '▼ 개발자용 Admin Token / API URL 설정'
-                  : '▼ Developer Admin Token / API URL'}
+              {showAdminFallback ? copy.devOptionsHide : copy.devOptionsShow}
             </button>
             {showAdminFallback && (
               <form onSubmit={handleAdminSubmit} className="mt-3 space-y-2.5">
@@ -384,15 +354,13 @@ export function ConnectPanel({
                   : 'Connected via Admin Token'}
             </span>
             <Button variant="secondary" size="xs" onClick={onLogout}>
-              {isKo ? '로그아웃' : 'Log out'}
+              {copy.logOut}
             </Button>
           </div>
 
           {projects.length > 0 && (
             <div>
-              <h3 className="text-sm font-semibold text-ink">
-                {isKo ? '내 프로젝트' : 'Your Projects'}
-              </h3>
+              <h3 className="text-sm font-semibold text-ink">{copy.yourProjects}</h3>
               <div className="mt-2.5 grid gap-2">
                 {projects.map((p) => (
                   <button
@@ -411,9 +379,7 @@ export function ConnectPanel({
                         {p.slug} · {p.supportedLocales.join(', ')}
                       </div>
                     </div>
-                    <span className="text-xs font-medium text-brand">
-                      {isKo ? '열기 →' : 'Open →'}
-                    </span>
+                    <span className="text-xs font-medium text-brand">{copy.open}</span>
                   </button>
                 ))}
               </div>
@@ -421,16 +387,12 @@ export function ConnectPanel({
           )}
 
           <div className="border-t border-line pt-5">
-            <h3 className="text-sm font-semibold text-ink">
-              {isKo
-                ? '새 프로젝트 만들기 (조직 + 환경 + API 키 자동 생성)'
-                : 'Create New Project (Auto-provisions Org, Envs & API Keys)'}
-            </h3>
+            <h3 className="text-sm font-semibold text-ink">{copy.createProjectTitle}</h3>
             <form onSubmit={handleBootstrapSubmit} className="mt-3 space-y-3">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-ink-muted">
-                    {isKo ? '고유 조직 슬러그' : 'Unique Org Slug'}
+                    {copy.orgSlugLabel}
                   </label>
                   <Input
                     value={orgSlug}
@@ -442,7 +404,7 @@ export function ConnectPanel({
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-ink-muted">
-                    {isKo ? '프로젝트 슬러그' : 'Project Slug'}
+                    {copy.projectSlugLabel}
                   </label>
                   <Input
                     value={projectSlug}
@@ -454,7 +416,7 @@ export function ConnectPanel({
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-ink-muted">
-                    {isKo ? '표시 이름' : 'Display Name'}
+                    {copy.displayNameLabel}
                   </label>
                   <Input
                     value={projectName}
@@ -467,11 +429,9 @@ export function ConnectPanel({
 
               <div className="space-y-2 rounded-xl border border-line bg-canvas p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-ink">
-                    {isKo ? '글로벌 지원 언어 선택 (언제든 추가 가능)' : 'Target Regional Locales'}
-                  </span>
+                  <span className="text-xs font-medium text-ink">{copy.localesLabel}</span>
                   <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <span>{isKo ? '기준 언어:' : 'Default:'}</span>
+                    <span>{copy.defaultLocaleLabel}</span>
                     <Select
                       value={defaultLocale}
                       onChange={(e) => handleDefaultLocaleChange(e.target.value)}
@@ -486,7 +446,7 @@ export function ConnectPanel({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {GLOBAL_LOCALE_PRESETS.slice(0, 12).map((preset) => {
+                  {GLOBAL_LOCALE_PRESETS.slice(0, 16).map((preset) => {
                     const active = selectedLocales.includes(preset.code);
                     const isDef = preset.code === defaultLocale;
                     return (
@@ -511,7 +471,7 @@ export function ConnectPanel({
               </div>
 
               <Button type="submit" variant="success" disabled={loading} className="w-full">
-                {isKo ? '프로젝트 생성하기' : 'Create Project'}
+                {copy.createProjectCta}
               </Button>
             </form>
           </div>

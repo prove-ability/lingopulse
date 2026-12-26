@@ -4,13 +4,13 @@ import {
   getLocaleFallbackChain,
   interpolate,
   runTranslationQa,
-  type FallbackTree,
 } from '@lingopulse/core';
 import { CopyProvider, useT } from '@lingopulse/react';
 import { FreeJsonQaTool } from './FreeJsonQaTool';
 import type { LegalDocKind } from './LegalView';
+import { LANDING_COPY } from '../lib/landingMessages';
 import type { UiLocale } from '../lib/uiLocale';
-import { Badge, Button, Card, Input, ThemeToggle } from './ui';
+import { Badge, Button, Card, Input, ThemeToggle, UiLocaleSelect } from './ui';
 
 interface LandingViewProps {
   locale: UiLocale;
@@ -20,90 +20,6 @@ interface LandingViewProps {
 }
 
 type LandingLocale = UiLocale;
-
-/**
- * Self-dogfooding fallback tree powered by `@lingopulse/react` `<CopyProvider>` + `useT()`.
- * Using a local no-op fetch keeps the marketing page 100% network-error-free while running
- * the exact same React SDK runtime that customers install.
- */
-const LANDING_COPY: FallbackTree = {
-  ko: {
-    landing: {
-      'nav.playground': '라이브 체험',
-      'nav.jsonQa': '무료 JSON QA',
-      'nav.features': '기능 (A·B·C)',
-      'nav.quickstart': '5분 연동',
-      'nav.pricing': '요금제',
-      'nav.cta': '무료로 시작하기',
-      'hero.status': 'Edge CDN 가동 중 · Powered by @lingopulse/react',
-      'hero.titleLine1': '배포 없이 문구를 바꾸고,',
-      'hero.titleLine2': '화면 깨짐을 막고, 전환율을 실험하세요.',
-      'hero.subtitle':
-        '오타 하나 고치려고 빌드·배포하지 마세요. LingoPulse SDK 한 줄로 실시간 OTA 번역 배포, 변수·한국어 조사·DOM 잘림 자동 QA, 카피 A/B 테스트까지 인원 제한 없이 시작할 수 있습니다.',
-      'hero.ctaPrimary': 'Google / 이메일로 무료 시작 →',
-      'hero.ctaSecondary': '5분 설치 코드 보기',
-      'metric.ai': '런타임 AI 호출 (정적 CDN)',
-      'metric.rollback': 'Immutable 포인터 롤백',
-      'metric.seats': '팀원 시트 과금 $0',
-      'metric.node': 'ESM + CJS 듀얼 SDK',
-      'playground.title': '한국어 조사 자동 처리 & 실시간 QA 체험',
-      'playground.desc':
-        '해외 i18n 툴(Lokalise · Crowdin)에 없는 한국어 조사 엔진과 변수 누락 차단을 브라우저에서 바로 테스트해 보세요.',
-      'features.eyebrow': 'Unified Workflow',
-      'features.title': '번역 배포부터 전환율 실험까지 하나의 파이프라인',
-      'features.subtitle':
-        '도구 3개를 따로 붙일 필요 없이 SDK 한 줄로 A → B → C 루프를 닫습니다.',
-      'quickstart.eyebrow': '5-Minute Setup',
-      'quickstart.title': '기존 프로젝트에 5분 만에 연동',
-      'quickstart.subtitle':
-        '신규 앱은 @lingopulse/react, 이미 i18next를 사용 중이라면 어댑터 3줄만 추가하세요.',
-      'pricing.eyebrow': 'Transparent Pricing',
-      'pricing.title': '인원 수 제한 없는 투명한 요금제',
-      'pricing.subtitle':
-        '개발자·PM·마케터·디자이너 몇 명이 들어와도 시트 과금이 없습니다.',
-      'pricing.earlyAccess':
-        'Early Access 베타 기간 동안 모든 핵심 기능을 무료로 이용하실 수 있습니다 (카드 등록 불필요).',
-    },
-  },
-  en: {
-    landing: {
-      'nav.playground': 'Playground',
-      'nav.jsonQa': 'Free JSON QA',
-      'nav.features': 'A·B·C Loop',
-      'nav.quickstart': '5-Min Setup',
-      'nav.pricing': 'Pricing',
-      'nav.cta': 'Start Free',
-      'hero.status': 'Edge CDN Live · Powered by @lingopulse/react',
-      'hero.titleLine1': 'Ship copy changes in 1s,',
-      'hero.titleLine2': 'catch UI breaks, and A/B test copy.',
-      'hero.subtitle':
-        'Stop redeploying your app to fix a single typo. One SDK line gives you Cloudflare R2 OTA delivery, automated placeholder & DOM overflow QA, and copy A/B testing with unlimited seats.',
-      'hero.ctaPrimary': 'Start Free with Google / Email →',
-      'hero.ctaSecondary': 'View 5-Min Quickstart',
-      'metric.ai': 'Runtime AI Calls (Static CDN)',
-      'metric.rollback': 'Immutable Pointer Rollback',
-      'metric.seats': 'Team Seat Tax ($0)',
-      'metric.node': 'ESM + CJS Dual SDK',
-      'playground.title': 'Live Korean Particle & Rule QA Playground',
-      'playground.desc':
-        'Test our zero-cost placeholder validator and Korean particle engine ({planName|으로/로}) right in the browser.',
-      'features.eyebrow': 'Unified Workflow',
-      'features.title': 'One Pipeline from Copy Delivery to Conversion Lift',
-      'features.subtitle':
-        'Close the A → B → C loop with a single lightweight SDK instead of stitching 3 separate SaaS tools.',
-      'quickstart.eyebrow': '5-Minute Setup',
-      'quickstart.title': 'Drop into Any React or i18next App in 5 Minutes',
-      'quickstart.subtitle':
-        'Use @lingopulse/react for new apps, or add 3 lines with @lingopulse/i18next-adapter to existing projects.',
-      'pricing.eyebrow': 'Transparent Pricing',
-      'pricing.title': 'Simple Pricing with Unlimited Seats',
-      'pricing.subtitle':
-        'Invite engineers, PMs, designers, and marketers with zero per-seat surcharges.',
-      'pricing.earlyAccess':
-        'All core features are free during Early Access — no credit card required.',
-    },
-  },
-};
 
 const offlineNoopFetch: typeof fetch = async () =>
   new Response(null, { status: 304 });
@@ -270,28 +186,8 @@ i18next
           </nav>
 
           <div className="flex items-center gap-2">
-            {/* Self-dogfooded KO / EN switcher */}
-            <div
-              role="group"
-              aria-label="Language"
-              className="inline-flex items-center rounded-lg border border-line bg-elevated p-0.5 text-[11px] font-medium"
-            >
-              {(['ko', 'en'] as const).map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  aria-pressed={locale === loc}
-                  onClick={() => onSwitchLocale(loc)}
-                  className={`cursor-pointer rounded-md px-2 py-1 uppercase transition-colors ${
-                    locale === loc
-                      ? 'bg-surface font-semibold text-ink shadow-xs'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {loc}
-                </button>
-              ))}
-            </div>
+            {/* Self-dogfooded 6-language global switcher (KO / EN / JA / 简体中文 / ES / DE) */}
+            <UiLocaleSelect value={locale} onChange={onSwitchLocale} />
             <ThemeToggle />
             <Button size="sm" onClick={onStartAuth}>
               {t('nav.cta')}
@@ -331,14 +227,14 @@ i18next
                   href="#json-qa"
                   className="inline-flex items-center justify-center rounded-lg border border-line-strong bg-surface px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-elevated"
                 >
-                  {isKo ? '무료 JSON QA 검사기 ↓' : 'Free JSON QA Tool ↓'}
+                  {t('hero.ctaTool')}
                 </a>
               </div>
 
               <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[11px] text-ink-faint">
-                <span>✓ {isKo ? '팀원 시트 과금 $0' : '$0 seat tax'}</span>
-                <span>✓ {isKo ? 'MIT 오픈소스 SDK' : 'MIT OSS SDK'}</span>
-                <span>✓ {isKo ? '카드 등록 불필요' : 'No card required'}</span>
+                <span>✓ {t('hero.trustSeats')}</span>
+                <span>✓ {t('hero.trustOss')}</span>
+                <span>✓ {t('hero.trustCard')}</span>
               </div>
             </div>
 
@@ -460,9 +356,9 @@ i18next
           {/* Trust Metrics Strip */}
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { metric: isKo ? '0회' : '0 calls', label: t('metric.ai') },
-              { metric: isKo ? '1초' : '1s', label: t('metric.rollback') },
-              { metric: isKo ? '무제한' : 'Unlimited', label: t('metric.seats') },
+              { metric: t('metric.aiVal'), label: t('metric.ai') },
+              { metric: t('metric.rollbackVal'), label: t('metric.rollback') },
+              { metric: t('metric.seatsVal'), label: t('metric.seats') },
               { metric: 'Node 18+', label: t('metric.node') },
             ].map((stat) => (
               <div

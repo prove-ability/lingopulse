@@ -9,7 +9,8 @@ import { OnboardingCoachmark } from './components/OnboardingCoachmark';
 import { QaTab } from './components/QaTab';
 import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
-import { Badge, Banner, Button, ThemeToggle } from './components/ui';
+import { Badge, Banner, Button, ThemeToggle, UiLocaleSelect } from './components/ui';
+import { AUTH_UI_COPY } from './lib/landingMessages';
 import {
   detectInitialUiLocale,
   saveUiLocale,
@@ -371,7 +372,7 @@ export function App() {
               onClick={() => setShowAuthScreen(false)}
               className="cursor-pointer text-xs text-ink-muted hover:text-ink"
             >
-              {isKo ? '← 소개 페이지로 돌아가기' : '← Back to landing page'}
+              {AUTH_UI_COPY[uiLocale].backToLanding}
             </button>
           </div>
         )}
@@ -462,20 +463,7 @@ export function App() {
         <div className="space-y-2.5 border-t border-line pt-4">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-ink-faint">{isKo ? '언어' : 'UI'}</span>
-            <div className="inline-flex rounded-md border border-line bg-elevated p-0.5 text-[10px]">
-              {(['ko', 'en'] as const).map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => handleSwitchUiLocale(loc)}
-                  className={`cursor-pointer rounded px-1.5 py-0.5 uppercase ${
-                    uiLocale === loc ? 'bg-surface font-semibold text-ink' : 'text-ink-muted'
-                  }`}
-                >
-                  {loc}
-                </button>
-              ))}
-            </div>
+            <UiLocaleSelect value={uiLocale} onChange={handleSwitchUiLocale} />
           </div>
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-ink-faint">{isKo ? '테마' : 'Theme'}</span>

@@ -15,34 +15,40 @@
       } catch (e) {}
     </script>
 
-    <title>LingoPulse — 배포 없이 1초 i18n OTA, 한국어 조사·QA &amp; 카피 A/B 테스트</title>
+    <title>LingoPulse — Dynamic i18n OTA, Translation QA &amp; Copy A/B Testing</title>
     <meta
       name="description"
-      content="재배포 없이 1초 만에 다국어(i18n) 문구를 수정·롤백하세요. 한국어 조사 자동 처리, 글로벌 복수형·RTL, DOM 잘림 QA, Slack 알림, 카피 A/B 테스트를 팀원 무제한으로 제공합니다."
+      content="Ship i18n copy updates in 1s without redeploying. Automated placeholder, Korean particle, global plural/RTL &amp; DOM overflow QA, Slack alerts, and copy A/B testing with unlimited seats."
     />
     <meta
       name="keywords"
-      content="i18n, i18next, React i18n, Next.js i18n, 다국어 OTA, 한국어 조사 자동, 번역 QA, 카피 A/B 테스트, Cloudflare R2, LingoPulse"
+      content="i18n, i18next, React i18n, Next.js i18n, dynamic i18n OTA, translation QA, copy A/B testing, Cloudflare R2, 다국어 OTA, 한국어 조사, LingoPulse"
     />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://lingopulse.proveailab.dev/" />
 
-    <!-- Favicons (SVG primary + PNG & Apple Touch fallbacks for Safari / Google Search) -->
+    <!-- Favicons & Web App Manifest (ICO + SVG + PNG + Apple Touch) -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
 
     <!-- Open Graph / Social Sharing (PNG required for KakaoTalk, Slack, Disquiet, X, LinkedIn) -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="LingoPulse" />
     <meta property="og:locale" content="ko_KR" />
     <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:locale:alternate" content="ja_JP" />
+    <meta property="og:locale:alternate" content="zh_CN" />
+    <meta property="og:locale:alternate" content="es_ES" />
+    <meta property="og:locale:alternate" content="de_DE" />
     <meta property="og:url" content="https://lingopulse.proveailab.dev/" />
     <meta property="og:title" content="LingoPulse — Ship i18n copy in 1s without redeploying" />
     <meta
       property="og:description"
-      content="1초 i18n OTA 롤백, 한국어 조사·글로벌 복수형/RTL, DOM 잘림 QA, 카피 A/B 테스트. 팀원 시트 과금 $0."
+      content="1-second i18n OTA rollback on Cloudflare R2, automated placeholder &amp; DOM overflow QA, global CLDR plurals/RTL &amp; Korean josa, and copy A/B testing with $0 seat tax."
     />
     <meta property="og:image" content="https://lingopulse.proveailab.dev/og-image.png" />
     <meta property="og:image:type" content="image/png" />
@@ -58,7 +64,7 @@
     <meta name="twitter:title" content="LingoPulse — Dynamic i18n OTA, QA &amp; Copy A/B Testing" />
     <meta
       name="twitter:description"
-      content="1-second i18n OTA rollback, Korean josa &amp; CLDR plurals, DOM overflow QA, and copy A/B testing with $0 seat tax."
+      content="1-second i18n OTA rollback, global CLDR plurals/RTL &amp; Korean josa, DOM overflow QA, and copy A/B testing with $0 seat tax."
     />
     <meta name="twitter:image" content="https://lingopulse.proveailab.dev/og-image.png" />
 
@@ -70,8 +76,9 @@
         "name": "LingoPulse",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Web, Node.js",
+        "inLanguage": ["ko", "en", "ja", "zh-Hans", "es", "de"],
         "url": "https://lingopulse.proveailab.dev/",
-        "description": "Dynamic i18n OTA delivery on Cloudflare R2, automated translation & Korean particle QA, DOM overflow reports, and copy A/B testing with unlimited seats.",
+        "description": "Dynamic i18n OTA delivery on Cloudflare R2, automated translation & Korean particle QA, global CLDR pluralization & RTL, DOM overflow reports, Slack webhooks, and copy A/B testing with unlimited seats.",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -89,6 +96,21 @@
   </head>
   <body class="bg-canvas text-ink antialiased selection:bg-brand/25 selection:text-ink">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:720px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.6;">
+        <h1>LingoPulse — Dynamic i18n OTA, Translation QA &amp; Copy A/B Testing</h1>
+        <p>
+          Ship i18n copy changes in 1 second without redeploying on Cloudflare R2 Edge CDN.
+          Includes zero-dependency BCP 47 regional fallbacks, Intl.PluralRules, RTL detection,
+          Korean particle handling, DOM overflow QA, Slack alerts, and copy A/B testing with unlimited seats.
+        </p>
+        <p>
+          Install via npm: <code>npm install @lingopulse/react</code> or
+          <code>npm install @lingopulse/i18next-adapter</code>.
+          Source code: <a href="https://github.com/prove-ability/lingopulse">github.com/prove-ability/lingopulse</a>.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

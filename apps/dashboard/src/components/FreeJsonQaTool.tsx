@@ -5,10 +5,11 @@ import {
   runTranslationQa,
   type QaFinding,
 } from '@lingopulse/core';
+import type { UiLocale } from '../lib/uiLocale';
 import { Badge, Button, Card, TextArea } from './ui';
 
 interface FreeJsonQaToolProps {
-  locale: 'ko' | 'en';
+  locale: UiLocale;
   onStartAuth: () => void;
 }
 
