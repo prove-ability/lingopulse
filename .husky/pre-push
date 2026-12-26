@@ -1,0 +1,5 @@
+set -e
+
+echo "▶ [Husky pre-push] Running workspace typecheck & full test suite..."
+pnpm typecheck
+pnpm test
