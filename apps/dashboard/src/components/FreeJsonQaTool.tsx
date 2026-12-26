@@ -197,10 +197,14 @@ export function FreeJsonQaTool({ locale, onStartAuth }: FreeJsonQaToolProps) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div>
-          <label className="mb-1.5 block font-mono text-xs font-medium text-ink-muted">
+          <label
+            htmlFor="json-qa-source"
+            className="mb-1.5 block font-mono text-xs font-medium text-ink-muted"
+          >
             {isKo ? '원본 JSON (en.json)' : 'Source JSON (en.json)'}
           </label>
           <TextArea
+            id="json-qa-source"
             rows={7}
             className="font-mono text-xs leading-relaxed"
             value={sourceJson}
@@ -209,10 +213,14 @@ export function FreeJsonQaTool({ locale, onStartAuth }: FreeJsonQaToolProps) {
           />
         </div>
         <div>
-          <label className="mb-1.5 block font-mono text-xs font-medium text-ink-muted">
+          <label
+            htmlFor="json-qa-target"
+            className="mb-1.5 block font-mono text-xs font-medium text-ink-muted"
+          >
             {isKo ? `번역 JSON (${targetLocale}.json)` : `Target JSON (${targetLocale}.json)`}
           </label>
           <TextArea
+            id="json-qa-target"
             rows={7}
             className="font-mono text-xs leading-relaxed"
             value={targetJson}

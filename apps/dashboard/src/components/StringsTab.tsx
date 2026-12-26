@@ -294,13 +294,16 @@ export function StringsTab({
         </div>
       </div>
 
-      <Card padded={false} className="overflow-x-auto">
+      <Card as="div" padded={false} className="overflow-x-auto">
         <table className="w-full text-left text-sm">
+          <caption className="sr-only">프로젝트 다국어 문구 목록</caption>
           <thead className="border-b border-line bg-elevated text-[11px] uppercase tracking-wider text-ink-muted">
             <tr>
-              <th className="px-4 py-3 font-medium">Key / 맥락</th>
+              <th scope="col" className="px-4 py-3 font-medium">
+                Key / 맥락
+              </th>
               {locales.map((loc) => (
-                <th key={loc} className="px-4 py-3 font-medium">
+                <th scope="col" key={loc} className="px-4 py-3 font-medium">
                   <span>{loc}</span>
                   {getLocaleDirection(loc) === 'rtl' && (
                     <Badge tone="neutral" className="ml-1.5 text-[9px]">
@@ -309,7 +312,9 @@ export function StringsTab({
                   )}
                 </th>
               ))}
-              <th className="px-4 py-3 text-right font-medium">작업</th>
+              <th scope="col" className="px-4 py-3 text-right font-medium">
+                작업
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">

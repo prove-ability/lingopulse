@@ -166,22 +166,22 @@ export function ConnectPanel({
   }
 
   return (
-    <div className="mx-auto max-w-lg space-y-6 py-10">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <main className="mx-auto max-w-lg space-y-6 py-10">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-xs font-bold text-white">
             LP
           </div>
           <div>
-            <div className="text-lg font-bold tracking-tight text-ink">LingoPulse</div>
-            <div className="text-xs text-ink-muted">OTA i18n · Translation QA · Copy A/B</div>
+            <h1 className="text-lg font-bold tracking-tight text-ink">LingoPulse</h1>
+            <p className="text-xs text-ink-muted">OTA i18n · Translation QA · Copy A/B</p>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
           <UiLocaleSelect value={uiLocale} onChange={onSwitchUiLocale} />
           <ThemeToggle compact />
         </div>
-      </div>
+      </header>
 
       {!connected ? (
         <Card className="space-y-4">
@@ -265,10 +265,11 @@ export function ConnectPanel({
           <form onSubmit={handleAuthSubmit} className="space-y-3">
             {authMode === 'signup' && (
               <div>
-                <label className="mb-1 block text-xs font-medium text-ink-muted">
+                <label htmlFor="auth-name" className="mb-1 block text-xs font-medium text-ink-muted">
                   {copy.name}
                 </label>
                 <Input
+                  id="auth-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={isKo ? '홍길동' : 'Alex Kim'}
@@ -276,10 +277,11 @@ export function ConnectPanel({
               </div>
             )}
             <div>
-              <label className="mb-1 block text-xs font-medium text-ink-muted">
+              <label htmlFor="auth-email" className="mb-1 block text-xs font-medium text-ink-muted">
                 {copy.email}
               </label>
               <Input
+                id="auth-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -288,10 +290,11 @@ export function ConnectPanel({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-ink-muted">
+              <label htmlFor="auth-password" className="mb-1 block text-xs font-medium text-ink-muted">
                 {copy.password}
               </label>
               <Input
+                id="auth-password"
                 type="password"
                 minLength={8}
                 value={password}
@@ -360,7 +363,7 @@ export function ConnectPanel({
 
           {projects.length > 0 && (
             <div>
-              <h3 className="text-sm font-semibold text-ink">{copy.yourProjects}</h3>
+              <h2 className="text-sm font-semibold text-ink">{copy.yourProjects}</h2>
               <div className="mt-2.5 grid gap-2">
                 {projects.map((p) => (
                   <button
@@ -387,14 +390,18 @@ export function ConnectPanel({
           )}
 
           <div className="border-t border-line pt-5">
-            <h3 className="text-sm font-semibold text-ink">{copy.createProjectTitle}</h3>
+            <h2 className="text-sm font-semibold text-ink">{copy.createProjectTitle}</h2>
             <form onSubmit={handleBootstrapSubmit} className="mt-3 space-y-3">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-ink-muted">
+                  <label
+                    htmlFor="bootstrap-org-slug"
+                    className="mb-1 block text-[11px] font-medium text-ink-muted"
+                  >
                     {copy.orgSlugLabel}
                   </label>
                   <Input
+                    id="bootstrap-org-slug"
                     value={orgSlug}
                     onChange={(e) => setOrgSlug(e.target.value)}
                     placeholder="my-team-a1b2"
@@ -403,10 +410,14 @@ export function ConnectPanel({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-ink-muted">
+                  <label
+                    htmlFor="bootstrap-project-slug"
+                    className="mb-1 block text-[11px] font-medium text-ink-muted"
+                  >
                     {copy.projectSlugLabel}
                   </label>
                   <Input
+                    id="bootstrap-project-slug"
                     value={projectSlug}
                     onChange={(e) => setProjectSlug(e.target.value)}
                     placeholder="my-saas"
@@ -415,10 +426,14 @@ export function ConnectPanel({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-ink-muted">
+                  <label
+                    htmlFor="bootstrap-project-name"
+                    className="mb-1 block text-[11px] font-medium text-ink-muted"
+                  >
                     {copy.displayNameLabel}
                   </label>
                   <Input
+                    id="bootstrap-project-name"
                     value={projectName}
                     onChange={(e) => setProjectName(e.target.value)}
                     placeholder="My SaaS"
@@ -431,8 +446,9 @@ export function ConnectPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-ink">{copy.localesLabel}</span>
                   <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <span>{copy.defaultLocaleLabel}</span>
+                    <label htmlFor="bootstrap-default-locale">{copy.defaultLocaleLabel}</label>
                     <Select
+                      id="bootstrap-default-locale"
                       value={defaultLocale}
                       onChange={(e) => handleDefaultLocaleChange(e.target.value)}
                       className="w-28 py-1 font-mono text-[11px]"
@@ -493,6 +509,6 @@ export function ConnectPanel({
       )}
 
       {localError && <Banner kind="err">{localError}</Banner>}
-    </div>
+    </main>
   );
 }

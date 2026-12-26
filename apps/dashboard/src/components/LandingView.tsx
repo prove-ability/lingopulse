@@ -167,7 +167,10 @@ i18next
             <Badge tone="brand">v0.1 Beta</Badge>
           </div>
 
-          <nav className="hidden items-center gap-5 text-xs font-medium text-ink-muted lg:flex">
+          <nav
+            aria-label="Primary navigation"
+            className="hidden items-center gap-5 text-xs font-medium text-ink-muted lg:flex"
+          >
             <a href="#playground" className="transition-colors hover:text-ink">
               {t('nav.playground')}
             </a>
@@ -375,7 +378,7 @@ i18next
 
           {/* Proof-Through-Code Split Playground */}
           <section id="playground" className="scroll-mt-24 grid gap-6 lg:grid-cols-12">
-            <Card className="flex flex-col justify-between lg:col-span-6">
+            <Card as="div" className="flex flex-col justify-between lg:col-span-6">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Badge tone="brand">LIVE PLAYGROUND</Badge>
@@ -423,20 +426,28 @@ i18next
                   <>
                     <div className="mt-5 grid gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-ink-muted">
+                        <label
+                          htmlFor="playground-plan-name"
+                          className="mb-1 block text-xs font-medium text-ink-muted"
+                        >
                           {isKo ? '변수 값 (planName)' : 'Variable value (planName)'}
                         </label>
                         <Input
+                          id="playground-plan-name"
                           value={sampleWord}
                           onChange={(e) => setSampleWord(e.target.value)}
                           placeholder="프로 / 팀플랜 / 서울 / 부산"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-ink-muted">
+                        <label
+                          htmlFor="playground-template"
+                          className="mb-1 block text-xs font-medium text-ink-muted"
+                        >
                           {isKo ? '문구 템플릿 (수정 가능)' : 'Template (editable)'}
                         </label>
                         <Input
+                          id="playground-template"
                           value={sampleTemplate}
                           onChange={(e) => setSampleTemplate(e.target.value)}
                         />
@@ -625,7 +636,7 @@ i18next
                     : 'Deterministically bucket users with FNV-1a, run two-proportion Z-test significance checks (p < 0.05), and promote the winning headline with a single click.',
                 },
               ].map((item) => (
-                <Card key={item.badge} className="flex flex-col justify-between">
+                <Card as="article" key={item.badge} className="flex flex-col justify-between">
                   <div>
                     <Badge tone={item.tone}>{item.badge}</Badge>
                     <h3 className="mt-3 text-base font-bold text-ink">{item.title}</h3>
@@ -638,7 +649,7 @@ i18next
 
           {/* 5-Min Quickstart */}
           <section id="quickstart" className="scroll-mt-24">
-            <Card>
+            <Card as="div">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <div className="text-xs font-semibold uppercase tracking-wider text-brand">
@@ -747,6 +758,7 @@ i18next
                 },
               ].map((plan) => (
                 <Card
+                  as="article"
                   key={plan.name}
                   tone={plan.highlight ? 'brand' : 'default'}
                   className="flex flex-col justify-between"

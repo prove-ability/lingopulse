@@ -1,11 +1,13 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 
-export interface CardProps extends HTMLAttributes<HTMLDivElement> {
+export interface CardProps extends HTMLAttributes<HTMLElement> {
+  as?: 'section' | 'article' | 'div';
   padded?: boolean;
   tone?: 'default' | 'brand';
 }
 
 export function Card({
+  as: Tag = 'section',
   padded = true,
   tone = 'default',
   className = '',
@@ -16,7 +18,7 @@ export function Card({
       ? 'border-brand/35 bg-brand-soft/40'
       : 'border-line bg-surface';
   return (
-    <section
+    <Tag
       className={`rounded-xl border ${toneClass} ${padded ? 'p-6' : ''} ${className}`}
       {...props}
     />

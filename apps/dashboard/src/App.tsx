@@ -439,7 +439,7 @@ export function App() {
             ))}
           </div>
 
-          <nav className="space-y-1">
+          <nav aria-label="Dashboard navigation" className="space-y-1">
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.id}

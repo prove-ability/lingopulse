@@ -42,7 +42,11 @@ export function Banner({
         ? 'border-warning/35 bg-amber-500/10 text-warning'
         : 'border-success/35 bg-emerald-500/10 text-success';
   return (
-    <div role="status" className={`rounded-xl border px-4 py-3 text-sm font-medium ${styles}`}>
+    <div
+      role={kind === 'err' ? 'alert' : 'status'}
+      aria-live={kind === 'err' ? 'assertive' : 'polite'}
+      className={`rounded-xl border px-4 py-3 text-sm font-medium ${styles}`}
+    >
       {children}
     </div>
   );
