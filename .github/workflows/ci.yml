@@ -8,16 +8,14 @@ on:
 
 jobs:
   verify:
-    name: Typecheck, Test & Build
+    name: Build, Typecheck & Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
+      - name: Setup pnpm (reads packageManager from package.json)
         uses: pnpm/action-setup@v4
-        with:
-          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -28,11 +26,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build all packages & apps
+        run: pnpm build
+
       - name: Typecheck entire monorepo
         run: pnpm typecheck
 
       - name: Run unit & security test suite
         run: pnpm test
-
-      - name: Build publishable SDK packages & dashboard
-        run: pnpm build
