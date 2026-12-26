@@ -13,9 +13,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "publish:sdk": "pnpm --filter @lingopulse/core --filter @lingopulse/react --filter @lingopulse/i18next-adapter -r publish --no-git-checks",
-    "clean": "pnpm -r clean"
+    "clean": "pnpm -r clean",
+    "prepare": "husky"
   },
   "devDependencies": {
+    "husky": "^9.1.7",
     "tsup": "^9.0.0",
     "typescript": "^5.7.2",
     "vitest": "^5.1.2"
