@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   getLocaleDirection,
   getLocaleFallbackChain,
@@ -164,8 +164,23 @@ function LandingContent({
   );
   const [sampleCount, setSampleCount] = useState<number>(1);
   const [sampleGlobalLocale, setSampleGlobalLocale] = useState<string>('en-US');
+  const [heroWord, setHeroWord] = useState<string>('프로');
+  const [heroRelease, setHeroRelease] = useState<'v12' | 'v11'>('v12');
   const [sdkTab, setSdkTab] = useState<'react' | 'i18next'>('react');
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  const heroBrokenCopy = `${heroWord}으로 지금 시작하기`;
+  const heroFixedCopy = interpolate(
+    heroRelease === 'v12'
+      ? '{w}{w|으로/로} 지금 시작하기'
+      : '{w}{w|으로/로} 무료 체험하기',
+    { w: heroWord },
+    'ko'
+  );
 
   const liveRendered = interpolate(sampleTemplate, { planName: sampleWord }, 'ko');
   const globalPluralRendered = interpolate(
@@ -286,36 +301,159 @@ i18next
       </header>
 
       <main className="lp-hero-glow">
-        <div className="mx-auto max-w-6xl space-y-20 px-6 py-16 md:py-20">
-          {/* Hero Section */}
-          <section className="mx-auto max-w-3xl text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-surface/80 px-3.5 py-1 text-xs font-medium text-ink-muted shadow-xs">
-              <span className="h-1.5 w-1.5 rounded-full bg-success" />
-              {t('hero.status')}
+        <div className="mx-auto max-w-6xl space-y-16 px-6 py-10 md:py-14">
+          {/* Split Stop-the-Scroll Hero Section (Fits cleanly above the fold on 1280x800) */}
+          <section className="grid items-center gap-8 lg:grid-cols-12 lg:gap-10">
+            {/* Left: Crisp Messaging & CTAs */}
+            <div className="lg:col-span-6">
+              <div className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-surface/90 px-3.5 py-1 text-xs font-medium text-ink-muted shadow-xs">
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                {t('hero.status')}
+              </div>
+
+              <h1 className="mt-5 text-3xl font-bold tracking-tight text-ink sm:text-[2.65rem] sm:leading-[1.15]">
+                {t('hero.titleLine1')}
+                <br />
+                <span className="bg-gradient-to-r from-brand to-indigo-400 bg-clip-text text-transparent">
+                  {t('hero.titleLine2')}
+                </span>
+              </h1>
+
+              <p className="mt-4 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-base">
+                {t('hero.subtitle')}
+              </p>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <Button size="md" className="px-6 py-2.5 shadow-md" onClick={onStartAuth}>
+                  {t('hero.ctaPrimary')}
+                </Button>
+                <a
+                  href="#json-qa"
+                  className="inline-flex items-center justify-center rounded-lg border border-line-strong bg-surface px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-elevated"
+                >
+                  {isKo ? '무료 JSON QA 검사기 ↓' : 'Free JSON QA Tool ↓'}
+                </a>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[11px] text-ink-faint">
+                <span>✓ {isKo ? '팀원 시트 과금 $0' : '$0 seat tax'}</span>
+                <span>✓ {isKo ? 'MIT 오픈소스 SDK' : 'MIT OSS SDK'}</span>
+                <span>✓ {isKo ? '카드 등록 불필요' : 'No card required'}</span>
+              </div>
             </div>
 
-            <h1 className="mt-6 text-4xl font-bold tracking-tight text-ink sm:text-5xl sm:leading-[1.15]">
-              {t('hero.titleLine1')}
-              <br />
-              <span className="bg-gradient-to-r from-brand to-indigo-400 bg-clip-text text-transparent">
-                {t('hero.titleLine2')}
-              </span>
-            </h1>
+            {/* Right: Instant Visual Proof — Before/After Josa + 1s OTA Rollback + DOM Overflow Slack */}
+            <div className="lg:col-span-6">
+              <div className="overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-xl">
+                {/* Window Chrome */}
+                <div className="flex items-center justify-between border-b border-line bg-elevated/80 px-4 py-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
+                    <span className="ml-2 font-mono text-[11px] text-ink-muted">
+                      lingopulse · edge-cdn (prod)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone={heroRelease === 'v12' ? 'success' : 'warning'}>
+                      {heroRelease} LIVE
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => setHeroRelease((v) => (v === 'v12' ? 'v11' : 'v12'))}
+                      className="cursor-pointer rounded-md border border-line-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink transition-colors hover:border-brand/60 hover:text-brand"
+                    >
+                      {heroRelease === 'v12'
+                        ? isKo
+                          ? '⏪ v11 1초 롤백'
+                          : '⏪ Rollback v11'
+                        : isKo
+                          ? '↻ v12 복원'
+                          : '↻ Restore v12'}
+                    </button>
+                  </div>
+                </div>
 
-            <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-ink-muted">
-              {t('hero.subtitle')}
-            </p>
+                {/* Live Before / After Comparison */}
+                <div className="space-y-3.5 p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-medium text-ink-muted">
+                      {isKo ? '변수 바꿔보기 (planName):' : 'Try live variable (planName):'}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {['프로', '팀플랜', '서울', '부산'].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setHeroWord(w)}
+                          className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                            heroWord === w
+                              ? 'border-brand/50 bg-brand-soft font-semibold text-brand'
+                              : 'border-line bg-elevated text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <Button size="md" className="px-6 py-2.5 shadow-md" onClick={onStartAuth}>
-                {t('hero.ctaPrimary')}
-              </Button>
-              <a
-                href="#quickstart"
-                className="inline-flex items-center justify-center rounded-lg border border-line-strong bg-surface px-5 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-elevated"
-              >
-                {t('hero.ctaSecondary')}
-              </a>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div className="rounded-xl border border-danger/30 bg-rose-500/5 p-3">
+                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-danger">
+                        <span>✕ {isKo ? '기존 i18n (조사 깨짐)' : 'Legacy i18n'}</span>
+                        <span className="font-mono">BUG</span>
+                      </div>
+                      <div className="mt-2 text-sm font-medium text-ink-muted line-through decoration-danger/70">
+                        {heroBrokenCopy}
+                      </div>
+                      <div className="mt-1.5 font-mono text-[10px] text-ink-faint">
+                        {`"{planName}으로..."`}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-success/40 bg-emerald-500/8 p-3">
+                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-success">
+                        <span>✓ LingoPulse OTA</span>
+                        <span className="font-mono">18ms</span>
+                      </div>
+                      <div className="mt-2 text-sm font-bold text-ink">{heroFixedCopy}</div>
+                      <div className="mt-1.5 font-mono text-[10px] text-success">
+                        {`{planName}{planName|으로/로}`}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Live QA + Slack Telemetry Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-amber-500/8 px-3.5 py-2.5 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <Badge tone="warning">DOM QA</Badge>
+                      <span className="font-mono text-ink">
+                        checkout.cta (de){' '}
+                        <span className="font-semibold text-warning">142px &gt; 96px</span>
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-ink-muted">
+                      {isKo ? 'Slack 알림 발송됨 ✓' : 'Slack alerted ✓'}
+                    </span>
+                  </div>
+
+                  {/* Mini A/B Winner Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <Badge tone="brand">A/B Z-TEST</Badge>
+                      <span className="text-ink-muted">
+                        Variant B <strong className="font-mono text-success">+18.4% CTR</strong>{' '}
+                        <span className="font-mono text-ink-faint">(p=0.012)</span>
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] font-medium text-brand">
+                      {isKo ? '1클릭 승격 준비됨' : 'Ready to promote'}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -329,9 +467,9 @@ i18next
             ].map((stat) => (
               <div
                 key={stat.label}
-                className="rounded-xl border border-line bg-surface px-4 py-4 text-center"
+                className="rounded-xl border border-line bg-surface px-4 py-3.5 text-center"
               >
-                <div className="font-mono text-xl font-bold tracking-tight text-ink">
+                <div className="font-mono text-lg font-bold tracking-tight text-ink">
                   {stat.metric}
                 </div>
                 <div className="mt-1 text-xs text-ink-muted">{stat.label}</div>

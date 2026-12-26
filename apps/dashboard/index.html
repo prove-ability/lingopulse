@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fafafb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
     <script>
       try {
         var saved = localStorage.getItem('color-scheme');
@@ -12,32 +14,71 @@
         }
       } catch (e) {}
     </script>
-    <title>LingoPulse — Dynamic i18n OTA, Translation QA &amp; Copy A/B Testing</title>
+
+    <title>LingoPulse — 배포 없이 1초 i18n OTA, 한국어 조사·QA &amp; 카피 A/B 테스트</title>
     <meta
       name="description"
-      content="배포 없이 1초 만에 i18n 문구를 수정하고 롤백하세요. 변수·한국어 조사·DOM 잘림 자동 QA, 인컨텍스트 편집, 카피 A/B 테스트를 인원 제한 없이 제공합니다."
+      content="재배포 없이 1초 만에 다국어(i18n) 문구를 수정·롤백하세요. 한국어 조사 자동 처리, 글로벌 복수형·RTL, DOM 잘림 QA, Slack 알림, 카피 A/B 테스트를 팀원 무제한으로 제공합니다."
     />
+    <meta
+      name="keywords"
+      content="i18n, i18next, React i18n, Next.js i18n, 다국어 OTA, 한국어 조사 자동, 번역 QA, 카피 A/B 테스트, Cloudflare R2, LingoPulse"
+    />
+    <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://lingopulse.proveailab.dev/" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
-    <!-- Open Graph / Social Sharing -->
+    <!-- Favicons (SVG primary + PNG & Apple Touch fallbacks for Safari / Google Search) -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+    <!-- Open Graph / Social Sharing (PNG required for KakaoTalk, Slack, Disquiet, X, LinkedIn) -->
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="LingoPulse" />
+    <meta property="og:locale" content="ko_KR" />
+    <meta property="og:locale:alternate" content="en_US" />
     <meta property="og:url" content="https://lingopulse.proveailab.dev/" />
-    <meta property="og:title" content="LingoPulse — Ship copy changes in 1s without redeploying" />
+    <meta property="og:title" content="LingoPulse — Ship i18n copy in 1s without redeploying" />
     <meta
       property="og:description"
-      content="Dynamic i18n OTA on Cloudflare R2, zero-cost translation & Korean particle QA, DOM overflow reports, and copy A/B testing with unlimited seats."
+      content="1초 i18n OTA 롤백, 한국어 조사·글로벌 복수형/RTL, DOM 잘림 QA, 카피 A/B 테스트. 팀원 시트 과금 $0."
     />
-    <meta property="og:image" content="https://lingopulse.proveailab.dev/og-image.svg" />
+    <meta property="og:image" content="https://lingopulse.proveailab.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="LingoPulse — Dynamic i18n OTA, Automated QA, and Copy A/B Testing SDK"
+    />
 
     <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="LingoPulse — Dynamic i18n OTA, QA & Copy A/B Testing" />
+    <meta name="twitter:title" content="LingoPulse — Dynamic i18n OTA, QA &amp; Copy A/B Testing" />
     <meta
       name="twitter:description"
-      content="1-second i18n OTA rollback, automated QA + Korean josa handling, and copy A/B testing with $0 seat tax."
+      content="1-second i18n OTA rollback, Korean josa &amp; CLDR plurals, DOM overflow QA, and copy A/B testing with $0 seat tax."
     />
-    <meta name="twitter:image" content="https://lingopulse.proveailab.dev/og-image.svg" />
+    <meta name="twitter:image" content="https://lingopulse.proveailab.dev/og-image.png" />
+
+    <!-- Structured Data (JSON-LD) for Google Rich Results -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "LingoPulse",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web, Node.js",
+        "url": "https://lingopulse.proveailab.dev/",
+        "description": "Dynamic i18n OTA delivery on Cloudflare R2, automated translation & Korean particle QA, DOM overflow reports, and copy A/B testing with unlimited seats.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
