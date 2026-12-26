@@ -41,6 +41,7 @@ export interface ProjectSummary {
   slug: string;
   defaultLocale: string;
   supportedLocales: string[];
+  slackWebhookMasked?: string | null;
   createdAt: string;
 }
 
@@ -305,6 +306,7 @@ export class LingoPulseApiClient {
       defaultLocale?: string;
       supportedLocales?: string[];
       allowedOrigins?: string[];
+      slackWebhookUrl?: string | null;
     }
   ): Promise<ProjectSummary> {
     const res = await this.request<{ ok: true; project: ProjectSummary }>(
@@ -313,6 +315,13 @@ export class LingoPulseApiClient {
       input
     );
     return res.project;
+  }
+
+  async testSlackWebhook(projectId: string): Promise<{ sent: boolean }> {
+    return this.request<{ ok: true; sent: boolean }>(
+      'POST',
+      `/api/v1/projects/${projectId}/webhooks/slack/test`
+    );
   }
 
   async seedSampleStrings(projectId: string): Promise<{ seededCount: number }> {

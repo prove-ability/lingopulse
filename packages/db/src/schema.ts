@@ -56,6 +56,7 @@ export const projects = pgTable(
     defaultLocale: text('default_locale').notNull().default('ko'),
     supportedLocales: text('supported_locales').array().notNull().default(['ko', 'en']),
     allowedOrigins: text('allowed_origins').array().notNull().default([]),
+    slackWebhookUrl: text('slack_webhook_url'),
     byokProvider: text('byok_provider'),
     byokKeyEncrypted: text('byok_key_encrypted'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

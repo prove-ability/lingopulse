@@ -6,6 +6,7 @@ import {
   experimentVariants,
   experiments,
   namespaces,
+  projects,
   stringKeys,
   translations,
 } from '@lingopulse/db';
@@ -19,6 +20,7 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
 export const experimentRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -241,10 +243,15 @@ experimentRoutes.post(
   const [exp] = await db
     .select({
       id: experiments.id,
+      name: experiments.name,
       stringKeyId: experiments.stringKeyId,
+      projectName: projects.name,
+      projectSlug: projects.slug,
+      slackWebhookUrl: projects.slackWebhookUrl,
     })
     .from(experiments)
     .innerJoin(environments, eq(experiments.environmentId, environments.id))
+    .innerJoin(projects, eq(environments.projectId, projects.id))
     .where(and(eq(experiments.id, expId), eq(environments.projectId, projectId)))
     .limit(1);
   if (!exp) return c.json({ ok: false, error: 'Experiment not found' }, 404);
@@ -285,6 +292,20 @@ experimentRoutes.post(
       endedAt: new Date(),
     })
     .where(eq(experiments.id, exp.id));
+
+  if (exp.slackWebhookUrl) {
+    c.executionCtx.waitUntil(
+      sendSlackNotification(exp.slackWebhookUrl, {
+        title: `🏆 [LingoPulse A/B] '${exp.name}' 승자 문구 승격 완료`,
+        body: `승자 변형(*${variant.variantKey}*)이 기본 번역에 반영되었습니다. 대시보드에서 배포를 누르면 전 세계 엣지에 적용됩니다.`,
+        fields: [
+          { label: 'Project', value: `\`${exp.projectSlug}\`` },
+          { label: 'Winning Variant', value: `\`${variant.variantKey}\`` },
+        ],
+        dashboardUrl: c.env.DASHBOARD_URL,
+      }).catch(() => {})
+    );
+  }
 
   return c.json({ ok: true, promotedVariant: variant.variantKey });
 });

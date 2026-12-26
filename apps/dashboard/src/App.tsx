@@ -833,13 +833,44 @@ export function App() {
                 setProjects((prev) =>
                   prev.map((p) => (p.id === updated.id ? updated : p))
                 );
+                const msg =
+                  input.slackWebhookUrl !== undefined
+                    ? input.slackWebhookUrl
+                      ? isKo
+                        ? 'Slack 웹훅이 저장되었습니다. 테스트 알림을 보내 확인해 보세요!'
+                        : 'Slack webhook saved! Click Send Test Alert to verify.'
+                      : isKo
+                        ? 'Slack 웹훅 연결이 해제되었습니다.'
+                        : 'Slack webhook disconnected.'
+                    : isKo
+                      ? `지원 언어가 업데이트되었습니다 (${updated.supportedLocales.join(', ')})`
+                      : `Supported locales updated (${updated.supportedLocales.join(', ')})`;
+                setBanner({ kind: 'ok', text: msg });
+                await refreshProjectData(selectedProject.id, env);
+              } catch (err) {
+                setBanner({
+                  kind: 'err',
+                  text: err instanceof Error ? err.message : '프로젝트 설정 저장 실패',
+                });
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onTestSlackWebhook={async () => {
+              setBusy(true);
+              try {
+                await client.testSlackWebhook(selectedProject.id);
                 setBanner({
                   kind: 'ok',
                   text: isKo
-                    ? `지원 언어가 업데이트되었습니다 (${updated.supportedLocales.join(', ')})`
-                    : `Supported locales updated (${updated.supportedLocales.join(', ')})`,
+                    ? '✅ Slack 채널로 테스트 알림을 전송했습니다!'
+                    : '✅ Test alert sent to your Slack channel!',
                 });
-                await refreshProjectData(selectedProject.id, env);
+              } catch (err) {
+                setBanner({
+                  kind: 'err',
+                  text: err instanceof Error ? err.message : 'Slack 테스트 발송 실패',
+                });
               } finally {
                 setBusy(false);
               }

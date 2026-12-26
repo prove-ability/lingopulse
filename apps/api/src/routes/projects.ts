@@ -25,6 +25,11 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import {
+  maskSlackWebhookUrl,
+  sendSlackNotification,
+  validateSlackWebhookUrl,
+} from '../lib/slack.js';
 import type { Env } from '../types.js';
 
 export const projectRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -66,6 +71,7 @@ projectRoutes.get('/:projectId/overview', async (c) => {
       defaultLocale: projects.defaultLocale,
       supportedLocales: projects.supportedLocales,
       allowedOrigins: projects.allowedOrigins,
+      slackWebhookUrl: projects.slackWebhookUrl,
       createdAt: projects.createdAt,
     })
     .from(projects)
@@ -95,7 +101,17 @@ projectRoutes.get('/:projectId/overview', async (c) => {
 
   return c.json({
     ok: true,
-    project,
+    project: {
+      id: project.id,
+      orgId: project.orgId,
+      name: project.name,
+      slug: project.slug,
+      defaultLocale: project.defaultLocale,
+      supportedLocales: project.supportedLocales,
+      allowedOrigins: project.allowedOrigins,
+      slackWebhookMasked: maskSlackWebhookUrl(project.slackWebhookUrl),
+      createdAt: project.createdAt,
+    },
     environments: envRows,
     namespaces: nsRows,
     releases: recentReleases,
@@ -107,11 +123,13 @@ interface UpdateProjectBody {
   defaultLocale?: string;
   supportedLocales?: string[];
   allowedOrigins?: string[];
+  /** Official Slack Incoming Webhook URL (`https://hooks.slack.com/services/...`), or `null`/`""` to disconnect. */
+  slackWebhookUrl?: string | null;
 }
 
 /**
- * Updates project metadata, regional `supportedLocales`, `defaultLocale`, and `allowedOrigins`.
- * Restricted to organization `owner` / `admin`.
+ * Updates project metadata, regional `supportedLocales`, `defaultLocale`, `allowedOrigins`,
+ * and SSRF-validated `slackWebhookUrl`. Restricted to organization `owner` / `admin`.
  */
 projectRoutes.patch(
   '/:projectId',
@@ -158,6 +176,19 @@ projectRoutes.patch(
         )
       : existing.allowedOrigins;
 
+    let nextSlackWebhookUrl = existing.slackWebhookUrl;
+    if (body.slackWebhookUrl !== undefined) {
+      if (body.slackWebhookUrl === null || body.slackWebhookUrl.trim() === '') {
+        nextSlackWebhookUrl = null;
+      } else {
+        const validation = validateSlackWebhookUrl(body.slackWebhookUrl);
+        if (!validation.valid || !validation.normalized) {
+          return c.json({ ok: false, error: validation.error ?? 'Invalid Slack webhook URL' }, 400);
+        }
+        nextSlackWebhookUrl = validation.normalized;
+      }
+    }
+
     const [updated] = await db
       .update(projects)
       .set({
@@ -165,6 +196,7 @@ projectRoutes.patch(
         defaultLocale: nextDefaultLocale,
         supportedLocales: nextSupported,
         allowedOrigins: nextOrigins,
+        slackWebhookUrl: nextSlackWebhookUrl,
       })
       .where(eq(projects.id, projectId))
       .returning({
@@ -175,10 +207,74 @@ projectRoutes.patch(
         defaultLocale: projects.defaultLocale,
         supportedLocales: projects.supportedLocales,
         allowedOrigins: projects.allowedOrigins,
+        slackWebhookUrl: projects.slackWebhookUrl,
         createdAt: projects.createdAt,
       });
 
-    return c.json({ ok: true, project: updated });
+    if (!updated) return c.json({ ok: false, error: 'Update failed' }, 500);
+
+    return c.json({
+      ok: true,
+      project: {
+        id: updated.id,
+        orgId: updated.orgId,
+        name: updated.name,
+        slug: updated.slug,
+        defaultLocale: updated.defaultLocale,
+        supportedLocales: updated.supportedLocales,
+        allowedOrigins: updated.allowedOrigins,
+        slackWebhookMasked: maskSlackWebhookUrl(updated.slackWebhookUrl),
+        createdAt: updated.createdAt,
+      },
+    });
+  }
+);
+
+/**
+ * Sends a test Slack notification using the project's saved webhook URL.
+ */
+projectRoutes.post(
+  '/:projectId/webhooks/slack/test',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
+    const projectId = c.req.param('projectId');
+    const db = createDb(c.env.DATABASE_URL);
+    const [project] = await db
+      .select({
+        name: projects.name,
+        slug: projects.slug,
+        slackWebhookUrl: projects.slackWebhookUrl,
+      })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+
+    if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+    if (!project.slackWebhookUrl) {
+      return c.json(
+        { ok: false, error: '저장된 Slack 웹훅 URL이 없습니다. 먼저 URL을 저장해 주세요.' },
+        400
+      );
+    }
+
+    const res = await sendSlackNotification(project.slackWebhookUrl, {
+      title: `✅ [LingoPulse] ${project.name} Slack 알림 연결 테스트`,
+      body: 'Slack 웹훅이 정상 연결되었습니다! 앞으로 OTA 배포, 1초 롤백, 신규 DOM 잘림 QA, A/B 승자 승격 알림이 이 채널로 자동 전송됩니다.',
+      fields: [
+        { label: 'Project', value: `\`${project.slug}\`` },
+        { label: 'Events', value: 'Release · Rollback · DOM Overflow QA · A/B Winner' },
+      ],
+      dashboardUrl: c.env.DASHBOARD_URL,
+    });
+
+    if (!res.sent) {
+      return c.json(
+        { ok: false, error: `Slack 테스트 발송 실패: ${res.error ?? 'Unknown error'}` },
+        502
+      );
+    }
+
+    return c.json({ ok: true, sent: true });
   }
 );
 

@@ -25,6 +25,7 @@ import {
 } from '../lib/auth.js';
 import { shortHash } from '../lib/crypto.js';
 import { createDb } from '../lib/db.js';
+import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
 export const releaseRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -322,6 +323,24 @@ releaseRoutes.post(
     },
   });
 
+  if (project.slackWebhookUrl) {
+    c.executionCtx.waitUntil(
+      sendSlackNotification(project.slackWebhookUrl, {
+        title: `🚀 [LingoPulse] ${project.name} (${body.env}) v${nextVersion} 배포 완료`,
+        body: body.notes
+          ? `배포 메모: ${body.notes}`
+          : 'R2 Edge CDN 번들과 manifest 포인터가 즉시 갱신되었습니다.',
+        fields: [
+          { label: 'Project', value: `\`${project.slug}\`` },
+          { label: 'Environment / Version', value: `\`${body.env}\` · *v${nextVersion}*` },
+          { label: 'Bundles', value: `${bundleUploadTasks.length}개 번들` },
+          { label: 'Active A/B', value: `${activeExperiments.length}건` },
+        ],
+        dashboardUrl: c.env.DASHBOARD_URL,
+      }).catch(() => {})
+    );
+  }
+
   return c.json({ ok: true, release: createdRelease, manifest }, 201);
 });
 
@@ -371,6 +390,20 @@ releaseRoutes.post(
       cacheControl: 'public, max-age=15, stale-while-revalidate=60',
     },
   });
+
+  if (project.slackWebhookUrl) {
+    c.executionCtx.waitUntil(
+      sendSlackNotification(project.slackWebhookUrl, {
+        title: `⏪ [LingoPulse] ${project.name} (${envRow.name}) v${targetRelease.versionNumber} 즉시 롤백`,
+        body: `Edge CDN manifest 포인터가 이전 Immutable 릴리스(*v${targetRelease.versionNumber}*)로 복구되었습니다.`,
+        fields: [
+          { label: 'Project', value: `\`${project.slug}\`` },
+          { label: 'Rolled Back To', value: `\`${envRow.name}\` · *v${targetRelease.versionNumber}*` },
+        ],
+        dashboardUrl: c.env.DASHBOARD_URL,
+      }).catch(() => {})
+    );
+  }
 
   return c.json({ ok: true, rolledBackTo: targetRelease.versionNumber });
 });

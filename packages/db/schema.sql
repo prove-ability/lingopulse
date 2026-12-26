@@ -42,6 +42,7 @@ CREATE TABLE projects (
   default_locale TEXT NOT NULL DEFAULT 'ko',
   supported_locales TEXT[] NOT NULL DEFAULT ARRAY['ko', 'en'],
   allowed_origins TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  slack_webhook_url TEXT,
   byok_provider TEXT,
   byok_key_encrypted TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

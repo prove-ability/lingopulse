@@ -11,6 +11,7 @@ import {
 import type { EnvironmentName, TelemetryEvent } from '@lingopulse/core';
 import { sha256Hex } from '../lib/crypto.js';
 import { createDb } from '../lib/db.js';
+import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
 interface TelemetryBatchBody {
@@ -50,7 +51,10 @@ telemetryRoutes.post('/telemetry', async (c) => {
     .select({
       keyId: apiKeys.id,
       projectId: apiKeys.projectId,
+      projectName: projects.name,
+      projectSlug: projects.slug,
       allowedOrigins: projects.allowedOrigins,
+      slackWebhookUrl: projects.slackWebhookUrl,
     })
     .from(apiKeys)
     .innerJoin(projects, eq(apiKeys.projectId, projects.id))
@@ -73,7 +77,20 @@ telemetryRoutes.post('/telemetry', async (c) => {
   }
 
   // Process telemetry asynchronously so the host app never waits on Neon writes
-  c.executionCtx.waitUntil(processEvents(db, keyRow.projectId, keyRow.keyId, body.events));
+  c.executionCtx.waitUntil(
+    processEvents(
+      db,
+      keyRow.projectId,
+      keyRow.keyId,
+      body.events,
+      {
+        projectName: keyRow.projectName,
+        projectSlug: keyRow.projectSlug,
+        slackWebhookUrl: keyRow.slackWebhookUrl,
+        dashboardUrl: c.env.DASHBOARD_URL,
+      }
+    )
+  );
 
   return c.json({ ok: true, accepted: body.events.length }, 202);
 });
@@ -82,7 +99,13 @@ async function processEvents(
   db: ReturnType<typeof createDb>,
   projectId: string,
   keyId: string,
-  events: TelemetryEvent[]
+  events: TelemetryEvent[],
+  notifyCtx?: {
+    projectName: string;
+    projectSlug: string;
+    slackWebhookUrl: string | null;
+    dashboardUrl?: string;
+  }
 ): Promise<void> {
   try {
     const today = new Date().toISOString().slice(0, 10);
@@ -286,6 +309,20 @@ async function processEvents(
             lastOccurredAt: nowIso,
           },
         });
+
+        // Notify Slack only when a brand-new open DOM overflow issue is first detected (no spam)
+        if (notifyCtx?.slackWebhookUrl) {
+          await sendSlackNotification(notifyCtx.slackWebhookUrl, {
+            title: `⚠️ [LingoPulse QA] 새 화면 잘림(DOM Overflow) 감지`,
+            body: `*${notifyCtx.projectName}* 프로덕션 화면에서 텍스트가 컨테이너를 넘쳤습니다.`,
+            fields: [
+              { label: 'Key / Locale', value: `\`${ov.namespace}:${ov.key}\` (\`${ov.locale}\`)` },
+              { label: 'Overflow', value: `${ov.scrollWidth}px > ${ov.clientWidth}px` },
+              ...(ov.path ? [{ label: 'Path', value: `\`${ov.path}\`` }] : []),
+            ],
+            dashboardUrl: notifyCtx.dashboardUrl,
+          }).catch(() => {});
+        }
       }
     }
   } catch (err) {

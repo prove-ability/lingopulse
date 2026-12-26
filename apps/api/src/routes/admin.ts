@@ -15,6 +15,7 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import { maskSlackWebhookUrl } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -206,6 +207,7 @@ adminRoutes.get('/projects', async (c) => {
         slug: projects.slug,
         defaultLocale: projects.defaultLocale,
         supportedLocales: projects.supportedLocales,
+        slackWebhookUrl: projects.slackWebhookUrl,
         createdAt: projects.createdAt,
       })
       .from(projects)
@@ -213,7 +215,13 @@ adminRoutes.get('/projects', async (c) => {
       .where(eq(orgMembers.userId, authUser.userId))
       .orderBy(desc(projects.createdAt));
 
-    return c.json({ ok: true, projects: rows });
+    return c.json({
+      ok: true,
+      projects: rows.map(({ slackWebhookUrl, ...rest }) => ({
+        ...rest,
+        slackWebhookMasked: maskSlackWebhookUrl(slackWebhookUrl),
+      })),
+    });
   }
 
   const rows = await db
@@ -224,10 +232,17 @@ adminRoutes.get('/projects', async (c) => {
       slug: projects.slug,
       defaultLocale: projects.defaultLocale,
       supportedLocales: projects.supportedLocales,
+      slackWebhookUrl: projects.slackWebhookUrl,
       createdAt: projects.createdAt,
     })
     .from(projects)
     .orderBy(desc(projects.createdAt));
 
-  return c.json({ ok: true, projects: rows });
+  return c.json({
+    ok: true,
+    projects: rows.map(({ slackWebhookUrl, ...rest }) => ({
+      ...rest,
+      slackWebhookMasked: maskSlackWebhookUrl(slackWebhookUrl),
+    })),
+  });
 });

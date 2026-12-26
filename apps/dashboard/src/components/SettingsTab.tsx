@@ -39,7 +39,9 @@ interface SettingsTabProps {
   onUpdateProject: (input: {
     defaultLocale?: string;
     supportedLocales?: string[];
+    slackWebhookUrl?: string | null;
   }) => Promise<void>;
+  onTestSlackWebhook: () => Promise<void>;
 }
 
 /**
@@ -59,6 +61,7 @@ export function SettingsTab({
   onUpdateMemberRole,
   onRemoveMember,
   onUpdateProject,
+  onTestSlackWebhook,
 }: SettingsTabProps) {
   const [keyName, setKeyName] = useState('');
   const [keyType, setKeyType] = useState<'publishable' | 'secret'>('publishable');
@@ -67,7 +70,15 @@ export function SettingsTab({
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
   const [customLocale, setCustomLocale] = useState('');
+  const [slackUrlInput, setSlackUrlInput] = useState('');
   const [snippetCopied, setSnippetCopied] = useState(false);
+
+  async function handleSaveSlack(e: FormEvent) {
+    e.preventDefault();
+    if (!slackUrlInput.trim()) return;
+    await onUpdateProject({ slackWebhookUrl: slackUrlInput.trim() });
+    setSlackUrlInput('');
+  }
 
   async function handleAddLocale(code: string) {
     const normalized = normalizeLocale(code);
@@ -200,6 +211,63 @@ export function SettingsTab({
             </Button>
           </form>
         </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title={
+            <>
+              Slack 웹훅 알림 (실시간 팀 알림)
+              <InfoTooltip text="보안상 공식 Slack Incoming Webhook(https://hooks.slack.com/services/...)만 허용됩니다. OTA 배포, 즉시 롤백, 신규 DOM 잘림 QA 감지, A/B 승자 승격 시 자동으로 알림이 전송됩니다." />
+            </>
+          }
+          description="배포 · 1초 롤백 · 신규 DOM 잘림 QA · A/B 승자 승격 이벤트를 팀 슬랙 채널로 자동 발송합니다."
+          action={
+            <Badge tone={project.slackWebhookMasked ? 'success' : 'neutral'}>
+              {project.slackWebhookMasked ? '연결됨' : '미연결'}
+            </Badge>
+          }
+        />
+
+        {project.slackWebhookMasked && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-4 py-2.5 text-xs">
+            <span className="font-mono text-ink-muted break-all">
+              {project.slackWebhookMasked}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={busy}
+                onClick={() => void onTestSlackWebhook()}
+              >
+                테스트 알림 보내기
+              </Button>
+              <Button
+                variant="danger"
+                size="xs"
+                disabled={busy}
+                onClick={() => void onUpdateProject({ slackWebhookUrl: null })}
+              >
+                연결 해제
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={handleSaveSlack} className="mt-4 flex flex-wrap gap-2">
+          <Input
+            type="url"
+            value={slackUrlInput}
+            onChange={(e) => setSlackUrlInput(e.target.value)}
+            placeholder="https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXX"
+            className="flex-1 font-mono text-xs"
+            required
+          />
+          <Button type="submit" size="sm" disabled={busy || !slackUrlInput.trim()}>
+            {project.slackWebhookMasked ? '웹훅 URL 교체' : '웹훅 저장'}
+          </Button>
+        </form>
       </Card>
 
       <Card>
