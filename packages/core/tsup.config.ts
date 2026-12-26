@@ -7,7 +7,8 @@ import { defineConfig } from 'tsup';
 export default defineConfig({
   entry: ['src/index.ts'],
   format: ['esm', 'cjs'],
-  dts: true,
+  // Declarations are emitted by Go-native TypeScript 7.1 (`tsc --emitDeclarationOnly`)
+  dts: false,
   sourcemap: true,
   clean: true,
   target: 'es2022',
