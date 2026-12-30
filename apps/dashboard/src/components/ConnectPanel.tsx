@@ -370,7 +370,7 @@ export function ConnectPanel({
                         : 'border-line bg-canvas hover:border-line-strong'
                     }`}
                   >
-                    <div>
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
                       <div className="font-semibold text-ink">{p.name}</div>
                       <div className="font-mono text-xs text-ink-muted">
                         {p.slug} · {p.supportedLocales.join(', ')}

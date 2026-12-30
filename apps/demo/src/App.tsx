@@ -113,9 +113,10 @@ export function App() {
       </header>
 
       <section className="grid gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs sm:grid-cols-3">
-        <label className="space-y-1">
-          <span className="text-slate-400">Project Slug</span>
+        <label htmlFor="sdk-project" className="space-y-1">
+          <span className="text-slate-400">SDK project (deliveryKey)</span>
           <input
+            id="sdk-project"
             value={project}
             onChange={(e) => setProject(e.target.value)}
             className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono"

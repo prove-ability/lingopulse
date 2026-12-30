@@ -432,7 +432,7 @@ function AppContent({
     <div className="flex min-h-screen flex-col lg:flex-row bg-canvas text-ink">
       <aside className="flex w-full lg:w-64 shrink-0 flex-col justify-between border-r border-line bg-surface p-4">
         <div>
-          <div className="mb-5 flex items-start justify-between">
+          <div className="mb-5 flex items-start justify-between [overflow-wrap:anywhere]">
             <div>
               <div className="flex items-center gap-2">
                 <div className="flex h-6 w-6 items-center justify-center rounded-md bg-brand text-[10px] font-bold text-white">
@@ -846,7 +846,7 @@ function AppContent({
               try {
                 const updated = await client.updateProject(selectedProject.id, input);
                 setProjects((prev) =>
-                  prev.map((p) => (p.id === updated.id ? updated : p))
+                  prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
                 );
                 const msg = input.slackWebhookUrl !== undefined
                   ? t(input.slackWebhookUrl ? 'app.slackSaved' : 'app.slackDisconnected')

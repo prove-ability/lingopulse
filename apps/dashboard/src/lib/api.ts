@@ -39,6 +39,8 @@ export interface ProjectSummary {
   orgId: string;
   name: string;
   slug: string;
+  /** Public SDK project identifier. Older API responses only include slug. */
+  deliveryKey?: string;
   defaultLocale: string;
   supportedLocales: string[];
   slackWebhookMasked?: string | null;

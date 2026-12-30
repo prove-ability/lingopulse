@@ -15,6 +15,7 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import { validBundlePart } from '../lib/delivery.js';
 import { maskSlackWebhookUrl } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -41,6 +42,16 @@ adminRoutes.post('/bootstrap', async (c) => {
   const body = await c.req.json<BootstrapBody>().catch(() => null);
   if (!body?.orgSlug || !body?.projectSlug) {
     return c.json({ ok: false, error: 'orgSlug and projectSlug are required' }, 400);
+  }
+
+  const defaultLocale = normalizeLocale(body.defaultLocale ?? 'ko') || 'ko';
+  const rawSupported =
+    Array.isArray(body.supportedLocales) && body.supportedLocales.length > 0
+      ? body.supportedLocales.map((l) => normalizeLocale(l)).filter(Boolean)
+      : ['ko', 'en'];
+  const supportedLocales = Array.from(new Set([defaultLocale, ...rawSupported]));
+  if (!supportedLocales.every(validBundlePart)) {
+    return c.json({ ok: false, error: 'Invalid locale for CDN delivery' }, 400);
   }
 
   const db = createDb(c.env.DATABASE_URL);
@@ -101,24 +112,6 @@ adminRoutes.post('/bootstrap', async (c) => {
     }
   }
 
-  const [existingProject] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(and(eq(projects.orgId, org.id), eq(projects.slug, body.projectSlug)))
-    .limit(1);
-  if (existingProject) {
-    return c.json(
-      { ok: false, error: '해당 조직에 이미 동일한 프로젝트 슬러그가 존재합니다.' },
-      409
-    );
-  }
-
-  const defaultLocale = normalizeLocale(body.defaultLocale ?? 'ko') || 'ko';
-  const rawSupported =
-    Array.isArray(body.supportedLocales) && body.supportedLocales.length > 0
-      ? body.supportedLocales.map((l) => normalizeLocale(l)).filter(Boolean)
-      : ['ko', 'en'];
-  const supportedLocales = Array.from(new Set([defaultLocale, ...rawSupported]));
   const allowedOrigins = body.allowedOrigins ?? [];
 
   const [project] = await db
@@ -127,13 +120,21 @@ adminRoutes.post('/bootstrap', async (c) => {
       orgId: org.id,
       name: body.projectName ?? body.projectSlug,
       slug: body.projectSlug,
+      // Never let an organization choose or reclaim a public CDN address.
+      deliveryKey: `lp-${crypto.randomUUID()}`,
       defaultLocale,
       supportedLocales,
       allowedOrigins,
     })
+    .onConflictDoNothing({ target: [projects.orgId, projects.slug] })
     .returning();
 
-  if (!project) return c.json({ ok: false, error: 'Failed to create project' }, 500);
+  if (!project) {
+    return c.json(
+      { ok: false, error: '해당 조직에 이미 동일한 프로젝트 슬러그가 존재합니다.' },
+      409
+    );
+  }
 
   const envRows = await db
     .insert(environments)
@@ -205,6 +206,7 @@ adminRoutes.get('/projects', async (c) => {
         orgId: projects.orgId,
         name: projects.name,
         slug: projects.slug,
+        deliveryKey: projects.deliveryKey,
         defaultLocale: projects.defaultLocale,
         supportedLocales: projects.supportedLocales,
         slackWebhookUrl: projects.slackWebhookUrl,
@@ -230,6 +232,7 @@ adminRoutes.get('/projects', async (c) => {
       orgId: projects.orgId,
       name: projects.name,
       slug: projects.slug,
+      deliveryKey: projects.deliveryKey,
       defaultLocale: projects.defaultLocale,
       supportedLocales: projects.supportedLocales,
       slackWebhookUrl: projects.slackWebhookUrl,

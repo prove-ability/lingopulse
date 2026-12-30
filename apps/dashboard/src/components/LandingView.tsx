@@ -9,6 +9,7 @@ import { useT } from '@lingopulse/react';
 import { FreeJsonQaTool } from './FreeJsonQaTool';
 import type { LegalDocKind } from './LegalView';
 import { formatQaFinding } from '../lib/dashboardMessages';
+import { useCopySnippet } from '../lib/useCopySnippet';
 import type { LandingKey } from '../lib/landingMessages';
 import type { UiLocale } from '../lib/uiLocale';
 import { Badge, Button, Card, Input, ThemeToggle, UiLocaleSelect } from './ui';
@@ -50,7 +51,6 @@ export function LandingView({
   const [heroWord, setHeroWord] = useState<string>('프로');
   const [heroRelease, setHeroRelease] = useState<'v12' | 'v11'>('v12');
   const [sdkTab, setSdkTab] = useState<'react' | 'i18next'>('react');
-  const [copied, setCopied] = useState(false);
 
   const heroBrokenCopy = `${heroWord}으로 지금 시작하기`;
   const heroFixedCopy = interpolate(
@@ -83,7 +83,7 @@ import { CopyProvider, T } from '@lingopulse/react';
 export function App() {
   return (
     <CopyProvider
-      project="my-saas"
+      project="YOUR_DELIVERY_KEY"
       publishableKey="pk_live_xxxx"
       locale="ko"
       fallback={{ ko: { common: { 'checkout.cta': '${sampleTemplate}' } } }}
@@ -102,18 +102,14 @@ import { createLingoPulseBackend } from '@lingopulse/i18next-adapter';
 
 i18next
   .use(createLingoPulseBackend({
-    project: 'my-saas',
+    project: 'YOUR_DELIVERY_KEY',
     publishableKey: 'pk_live_xxxx',
   }))
   .init({ lng: 'ko', fallbackLng: 'ko', ns: ['common'] });`;
 
   const activeSnippet = sdkTab === 'react' ? reactSnippet : i18nextSnippet;
 
-  function handleCopy() {
-    void navigator.clipboard?.writeText(activeSnippet);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  }
+  const { copy, status } = useCopySnippet(activeSnippet);
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -515,7 +511,7 @@ i18next
             {/* Dark Code Surface (Stripe / Resend signature) */}
             <div className="lp-code-surface flex min-w-0 flex-col justify-between rounded-xl p-5 lg:col-span-6">
               <div>
-                <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                   <div className="flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
                     <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
@@ -526,12 +522,15 @@ i18next
                   </div>
                   <button
                     type="button"
-                    onClick={handleCopy}
+                    onClick={copy}
                     className="cursor-pointer rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/10"
                   >
-                    {t(copied ? 'playground.copied' : 'playground.copy')}
+                    {t('playground.copy')}
                   </button>
                 </div>
+                <p role="status" className="text-xs text-zinc-200 [&:not(:empty)]:mt-2">
+                  {status && t(`playground.${status}`)}
+                </p>
                 <pre role="region" tabIndex={0} aria-label={sdkTab === 'react' ? 'App.tsx' : 'i18n.ts'} className="mt-4 overflow-x-auto font-mono text-xs leading-relaxed text-zinc-200">
                   <code>{activeSnippet}</code>
                 </pre>

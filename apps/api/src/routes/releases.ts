@@ -25,6 +25,7 @@ import {
 } from '../lib/auth.js';
 import { shortHash } from '../lib/crypto.js';
 import { createDb } from '../lib/db.js';
+import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -46,6 +47,32 @@ function resolveCdnBase(reqUrl: string, configuredBase?: string): string {
     return configuredBase.replace(/\/$/, '');
   }
   return `${url.origin}/cdn`;
+}
+
+function deliveryPath(key: string, env: string) {
+  return `v1/${key}/${env}`;
+}
+
+function bundlePath(path: string, version: number, locale: string, namespace: string, hash: string) {
+  return `${path}/bundles/v${version}/${locale}.${namespace}.${hash}.json`;
+}
+
+function ownsManifest(
+  value: unknown, cdn: string, key: string, env: string, version: number
+) {
+  const manifest = value as Manifest | null;
+  if (manifest?.project !== key || manifest.env !== env || manifest.releaseVersion !== version ||
+      !manifest.locales || typeof manifest.locales !== 'object' || Array.isArray(manifest.locales)) {
+    return false;
+  }
+  const path = deliveryPath(key, env);
+  return Object.entries(manifest.locales).every(([locale, bundles]) =>
+    validBundlePart(locale) && bundles && typeof bundles === 'object' && !Array.isArray(bundles) &&
+    Object.entries(bundles).every(([namespace, ref]) =>
+      validBundleNamespace(namespace) && typeof ref?.hash === 'string' && /^[a-f0-9]{8}$/.test(ref.hash) &&
+      ref.url === `${cdn}/${bundlePath(path, version, locale, namespace, ref.hash)}`
+    )
+  );
 }
 
 /**
@@ -142,6 +169,9 @@ releaseRoutes.post(
   const grouped = new Map<string, Record<string, string>>();
 
   for (const row of rows) {
+    if (!validBundlePart(row.locale) || !validBundleNamespace(row.namespaceName)) {
+      return c.json({ ok: false, error: 'Invalid locale or namespace for CDN delivery' }, 422);
+    }
     const expected = Array.isArray(row.placeholders) ? row.placeholders : [];
     const actual = extractPlaceholders(row.value);
     const missing = expected.filter((token) => !actual.includes(token));
@@ -167,6 +197,7 @@ releaseRoutes.post(
   }
 
   const cdnBase = resolveCdnBase(c.req.url, c.env.CDN_BASE_URL);
+  const path = deliveryPath(project.deliveryKey, envRow.name);
   const manifestLocales: Manifest['locales'] = {};
   const bundleHashes: Record<string, string> = {};
   const snapshotsToInsert: Array<{
@@ -196,7 +227,7 @@ releaseRoutes.post(
     };
     const serialized = JSON.stringify(payload);
     const hash = await shortHash(serialized);
-    const objectKey = `v1/${project.slug}/${body.env}/bundles/v${nextVersion}/${locale}.${namespaceName}.${hash}.json`;
+    const objectKey = bundlePath(path, nextVersion, locale, namespaceName, hash);
 
     bundleUploadTasks.push({
       locale,
@@ -276,7 +307,7 @@ releaseRoutes.post(
 
   const manifest: Manifest = {
     schemaVersion: 1,
-    project: project.slug,
+    project: project.deliveryKey,
     env: body.env,
     releaseVersion: nextVersion,
     publishedAt: new Date().toISOString(),
@@ -315,7 +346,7 @@ releaseRoutes.post(
   }
 
   // Flip short-TTL manifest pointer last so clients never see half-uploaded releases
-  const manifestKey = `v1/${project.slug}/${body.env}/manifest.json`;
+  const manifestKey = `${path}/manifest.json`;
   await c.env.BUNDLES.put(manifestKey, JSON.stringify(manifest), {
     httpMetadata: {
       contentType: 'application/json; charset=utf-8',
@@ -378,12 +409,17 @@ releaseRoutes.post(
     .limit(1);
   if (!envRow) return c.json({ ok: false, error: 'Environment mismatch' }, 404);
 
+  const cdnBase = resolveCdnBase(c.req.url, c.env.CDN_BASE_URL);
+  if (!ownsManifest(targetRelease.manifestJson, cdnBase, project.deliveryKey, envRow.name, targetRelease.versionNumber)) {
+    return c.json({ ok: false, error: 'Release does not match this CDN delivery path' }, 409);
+  }
+
   await db
     .update(environments)
     .set({ activeReleaseId: targetRelease.id })
     .where(eq(environments.id, envRow.id));
 
-  const manifestKey = `v1/${project.slug}/${envRow.name}/manifest.json`;
+  const manifestKey = `${deliveryPath(project.deliveryKey, envRow.name)}/manifest.json`;
   await c.env.BUNDLES.put(manifestKey, JSON.stringify(targetRelease.manifestJson), {
     httpMetadata: {
       contentType: 'application/json; charset=utf-8',

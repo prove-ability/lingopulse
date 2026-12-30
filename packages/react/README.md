@@ -4,13 +4,16 @@ React 18/19 & Next.js App Router bindings for **LingoPulse** — OTA copy delive
 
 ## Quick Start
 
+Copy the public `project` value from the dashboard's **Locales · Releases · Keys** tab
+(`project.deliveryKey` in the API). Existing projects keep their original value.
+
 ```tsx
 import { CopyProvider, T } from '@lingopulse/react';
 
 export function App() {
   return (
     <CopyProvider
-      project="my-saas"
+      project="YOUR_DELIVERY_KEY"
       env="prod"
       publishableKey="pk_live_xxxx"
       locale="ko"

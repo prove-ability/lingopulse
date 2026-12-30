@@ -73,8 +73,8 @@ beforeEach(async () => {
   await pg.exec(`
     DELETE FROM organizations;
     INSERT INTO organizations(name, slug) VALUES ('Sample', 'sample');
-    INSERT INTO projects(id, org_id, name, slug)
-      SELECT '${projectId}', id, 'Shop', 'shop' FROM organizations;
+    INSERT INTO projects(id, org_id, name, slug, delivery_key)
+      SELECT '${projectId}', id, 'Shop', 'shop', 'shop' FROM organizations;
     INSERT INTO environments(project_id, name) VALUES ('${projectId}', 'prod');
   `);
 });
@@ -132,7 +132,7 @@ describe('POST /projects/:projectId/import/checked', () => {
     const rawKey = await issueSecret();
     const other = crypto.randomUUID();
     await pg.query(
-      "INSERT INTO projects(id, org_id, name, slug) SELECT $1, id, 'Other', 'other' FROM organizations",
+      "INSERT INTO projects(id, org_id, name, slug, delivery_key) SELECT $1, id, 'Other', 'other', 'other' FROM organizations",
       [other]
     );
     const submit = (id: string) => request(`/api/v1/projects/${id}/import/checked`, {

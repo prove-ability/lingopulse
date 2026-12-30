@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useDashboardCopy } from '../lib/dashboardMessages';
+import { useCopySnippet } from '../lib/useCopySnippet';
 import { browserLocale, dashboardLocale } from '../lib/uiLocale';
 import {
   GLOBAL_LOCALE_PRESETS,
@@ -95,12 +96,12 @@ export function SettingsTab({
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
   const [customLocale, setCustomLocale] = useState('');
   const [slackUrlInput, setSlackUrlInput] = useState('');
-  const [snippetCopied, setSnippetCopied] = useState(false);
 
+  const sdkProject = project.deliveryKey ?? project.slug;
   const snippet = `import { CopyProvider, T } from '@lingopulse/react';
 
 <CopyProvider
-  project="${project.slug}"
+  project="${sdkProject}"
   env="${env}"
   publishableKey="pk_live_YOUR_KEY"
   locale="${project.defaultLocale}"
@@ -110,6 +111,7 @@ export function SettingsTab({
 >
   <T id="checkout.cta" values={{ planName: '${samplePlan}' }} trackClick checkOverflow />
 </CopyProvider>`;
+  const { copy, status } = useCopySnippet(snippet);
 
   async function handleSaveSlack(e: FormEvent) {
     e.preventDefault();
@@ -157,7 +159,7 @@ export function SettingsTab({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
       <Card>
         <CardHeader
           title={
@@ -301,7 +303,7 @@ export function SettingsTab({
             value={slackUrlInput}
             onChange={(e) => setSlackUrlInput(e.target.value)}
             placeholder="https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXX"
-            className="flex-1 font-mono text-xs"
+            className="min-w-0 flex-1 font-mono text-xs"
             required
           />
           <Button type="submit" size="sm" disabled={busy || !slackUrlInput.trim()}>
@@ -369,14 +371,14 @@ export function SettingsTab({
             value={inviteEmail}
             onChange={(e) => setInviteEmail(e.target.value)}
             placeholder="teammate@company.com"
-            className="flex-1"
+            className="min-w-0 flex-1 basis-40"
             required
           />
           <Select
             aria-label={t('settings.role')}
             value={inviteRole}
             onChange={(e) => setInviteRole(e.target.value as 'admin' | 'editor' | 'viewer')}
-            className="w-52"
+            className="w-52 max-w-full"
           >
             <option value="editor">{t('settings.editor')}</option>
             <option value="admin">{t('settings.admin')}</option>
@@ -391,16 +393,16 @@ export function SettingsTab({
           {members.map((m) => (
             <div
               key={m.id}
-              className="flex items-center justify-between rounded-lg border border-line bg-canvas px-4 py-2.5 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-4 py-2.5 text-xs"
             >
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-ink">{m.email}</span>
                 <Badge tone={m.role === 'owner' ? 'brand' : 'neutral'} className="uppercase">
                   {labels[m.role]}
                 </Badge>
               </div>
               {m.role !== 'owner' && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Select
                     aria-label={`${t('settings.role')} · ${m.email}`}
                     value={m.role}
@@ -452,14 +454,14 @@ export function SettingsTab({
             onChange={(e) => setKeyName(e.target.value)}
             aria-label={t('settings.keyName')}
             placeholder={t('settings.keyName')}
-            className="flex-1"
+            className="min-w-0 flex-1 basis-40"
             required
           />
           <Select
             aria-label={t('settings.keyType')}
             value={keyType}
             onChange={(e) => setKeyType(e.target.value as 'publishable' | 'secret')}
-            className="w-60"
+            className="w-60 max-w-full"
           >
             <option value="publishable">{t('settings.publishable')}</option>
             <option value="secret">{t('settings.secret')}</option>
@@ -479,9 +481,9 @@ export function SettingsTab({
           {keys.map((k) => (
             <div
               key={k.id}
-              className="flex items-center justify-between rounded-lg border border-line bg-canvas px-4 py-2.5 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-4 py-2.5 text-xs"
             >
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-ink">{k.name}</span>
                 <Badge tone="brand" className="font-mono">
                   {k.keyPrefix}...
@@ -506,20 +508,19 @@ export function SettingsTab({
         <CardHeader
           title={t('settings.sdk')}
           action={
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => {
-                void navigator.clipboard?.writeText(snippet);
-                setSnippetCopied(true);
-                setTimeout(() => setSnippetCopied(false), 1800);
-              }}
-            >
-              {snippetCopied ? t('settings.copied') : t('settings.copy')}
+            <Button variant="secondary" size="xs" onClick={copy}>
+              {t('settings.copy')}
             </Button>
           }
         />
-        <pre role="region" aria-label={t('settings.sdk')} tabIndex={0} className="lp-code-surface mt-4 overflow-x-auto rounded-xl p-4 font-mono text-xs leading-relaxed">
+        <p className="mt-3 text-sm">
+          {t('settings.sdkProject')} · <code className="select-all font-mono">{sdkProject}</code>
+        </p>
+        <p className="mt-1 text-xs text-ink-muted">{t('settings.sdkProjectHelp')}</p>
+        <p role="status" className="text-xs text-ink [&:not(:empty)]:mt-2">
+          {status && t(`settings.${status}`)}
+        </p>
+        <pre role="region" aria-label={t('settings.sdk')} tabIndex={0} className="lp-code-surface mt-4 max-w-full overflow-x-auto rounded-xl p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
           <code>{snippet}</code>
         </pre>
       </Card>

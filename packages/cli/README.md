@@ -5,13 +5,12 @@ The CLI works with the dashboard's **current editable translations**, including 
 It never publishes, rolls back, deletes, or chooses a deployment environment. Review changes
 before the next release, which can include unapproved translations.
 
-## Try the release candidate
+## Install
 
-Build from the repository root with `pnpm build` and run
-`pnpm --filter @lingopulse/cli pack --pack-destination ./artifacts`.
-Install that tarball as a dev dependency of a test project. For a local checkout,
-you can also run `node /path/to/lingopulse/packages/cli/dist/bin.js` from the
-directory containing your translations.
+```sh
+npm install --save-dev @lingopulse/cli@0.3.0
+npx lingopulse --help
+```
 
 In the dashboard's **Locales · Releases · Keys** tab, copy the project UUID and
 create a project secret. Supply it via `LINGOPULSE_SECRET_KEY` in a trusted shell or CI
@@ -19,19 +18,49 @@ secret store. This is a full-project credential, even for a read-only CLI operat
 Keep it out of client code, flags, version control, and untrusted PR builds.
 The CLI does not load dotenv files or accept a custom API URL.
 
+## First sync
+
+This example uses an existing project with Korean (`ko`) as the default locale,
+English (`en`) enabled, and a `common` namespace.
+
 ```sh
 # Replace the sample UUID or set LINGOPULSE_PROJECT_ID and omit --project-id.
 npx lingopulse init --project-id 11111111-2222-4333-8444-555555555555
-npx lingopulse push --locale ko --dry-run
-npx lingopulse push --locale ko
-# After an editor adds English translations in the dashboard
-npx lingopulse pull --locale en --dry-run
-npx lingopulse pull --locale en
+```
+
+`init` creates only `lingopulse.config.json`. Before pushing, check that the config
+includes `common`. If needed, create the `locales/ko` directory and save the following
+as `locales/ko/common.json`. If that file already exists, use its contents instead.
+
+```json
+{
+  "checkout": {
+    "pay": "결제하기"
+  }
+}
+```
+
+```sh
+npx lingopulse push --locale ko --namespace common --dry-run
+npx lingopulse push --locale ko --namespace common
+```
+
+In the dashboard, add an English translation for `checkout.pay`, such as `Pay now`.
+Pull it into `locales/en/common.json` and review the file. Git lists new, untracked
+files in `git status` even when `git diff` shows no changes.
+
+```sh
+npx lingopulse pull --locale en --namespace common --dry-run
+npx lingopulse pull --locale en --namespace common
+git status --short -- locales/
 git diff -- locales/
 ```
 
-**Server compatibility** — push requires the checked import route in this branch.
-Deploy and verify the API before distributing the CLI. Older servers fail closed.
+These commands sync the project's editable translations. To deliver changes to users,
+review and publish a release separately in the dashboard.
+
+**Server compatibility** — push requires the checked import route. If it is
+unavailable, the CLI stops without falling back to an unconditional import.
 Do not use pull as an automatic source for production fallback files. It can
 include copy that has never been published.
 

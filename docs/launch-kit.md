@@ -4,13 +4,19 @@
 
 ## 게시 직전 5분 체크리스트
 1. Google 로그인 콜백 주소가 `https://lingopulse-api.proveailab.dev/api/v1/auth/google/callback`인지 확인합니다. [서비스](https://lingopulse.proveailab.dev/)에서 Google 로그인 후 테스트 프로젝트에 샘플 5개를 추가하고 staging 배포를 확인합니다.
-2. 이미 배포한 SDK 세 패키지의 npm 버전과 게시글의 버전이 일치하는지 확인합니다. 기존 버전을 다시 배포할 필요는 없습니다.
+2. 게시글에서 SDK 세 패키지(`v0.2.0`)와 별도 배포한 CLI(`v0.3.0`)의 버전을 구분합니다.
 3. 실제 서비스에서 프로젝트를 열고 한국어, 영어, 중국어 간체(简体中文)와 번체(繁體中文)를 전환합니다. 문구 편집, QA, 실험, 용어집, 설정 화면과 시작 가이드까지 확인한 뒤 아래 영문 소개를 사용합니다.
-4. CLI를 소개할 때는 조건부 저장 API와 npm 설치를 먼저 확인합니다. 공개 전에는 설치 명령 대신 [개발 중인 CLI 문서](../packages/cli/README.md)를 안내합니다.
+4. CLI는 npm `latest`로 공개했고 스테이징 프로젝트에서 조건부 저장을 검증했습니다. 설치 예시와 [첫 동기화 가이드](../packages/cli/README.md)를 함께 안내합니다.
+
+## CLI 소개 문구
+
+Node.js 22 이상에서 `npm install --save-dev @lingopulse/cli@0.3.0`으로 설치하세요. 기존 프로젝트에 연결하면 `init`이 설정 파일만 만듭니다. 첫 `push` 전에 기본 언어의 JSON 파일을 준비하세요. 대시보드에서 번역을 편집한 뒤 `pull`로 내려받아 검토할 수 있습니다. 사용자에게 공개하려면 대시보드에서 별도로 배포하세요.
 
 ## Show HN / Reddit 소개 문구
 
 Our project dashboard runs on our own React SDK, with bundled translations in Korean, English, Simplified Chinese and Traditional Chinese. The landing page and sign-in flow offer seven locale options. The editor falls back to English for other languages.
+
+The [Node.js 22+ CLI](https://www.npmjs.com/package/@lingopulse/cli) syncs local JSON with editable translations. Preview changes with `push --dry-run` or check for differences in CI with `pull --check`. You choose when to publish from the dashboard.
 
 ## 데모
 
@@ -25,7 +31,8 @@ OTA 배포 및 롤백은 매니페스트를 전환합니다. 캐시와 SDK 설�
 ## 공식 링크
 - **서비스 & 무료 JSON QA 도구:** https://lingopulse.proveailab.dev/
 - **GitHub (MIT):** https://github.com/prove-ability/lingopulse
-- **npm:** `@lingopulse/core` · `@lingopulse/react` · `@lingopulse/i18next-adapter`
+- **npm SDK v0.2.0** — `@lingopulse/core` · `@lingopulse/react` · `@lingopulse/i18next-adapter`
+- **npm CLI v0.3.0** — [`@lingopulse/cli`](https://www.npmjs.com/package/@lingopulse/cli)
 
 ## 데모와 함께 올릴 짧은 글
 

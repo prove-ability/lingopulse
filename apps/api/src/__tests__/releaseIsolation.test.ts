@@ -1,0 +1,283 @@
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import { LingoPulseClient, type Manifest } from '@lingopulse/core';
+import { drizzle } from 'drizzle-orm/pglite';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import app from '../index.js';
+import { signUserSession } from '../lib/session.js';
+import type { Env } from '../types.js';
+
+const pg = new PGlite();
+vi.mock('../lib/db.js', () => ({ createDb: () => drizzle(pg) }));
+const migration = new URL('../../../../packages/db/migrations/001-project-delivery-key.sql', import.meta.url);
+
+// Use the real Hono routes, auth, PostgreSQL schema and SDK. Only storage is local.
+const objects = new Map<string, string>();
+const put = vi.fn(async (key: string, body: string) => {
+  objects.set(key, body);
+});
+const env = {
+  ADMIN_BOOTSTRAP_TOKEN: 'local-release-test',
+  AUTH_SESSION_SECRET: 'local-release-session-test',
+  CDN_BASE_URL: 'https://edge.example.test',
+  BUNDLES: {
+    put,
+    async get(key: string) {
+      const body = objects.get(key);
+      return body ? { body, httpEtag: '"test"', writeHttpMetadata() {} } : null;
+    },
+  },
+} as unknown as Env;
+
+beforeAll(async () => {
+  const schema = await readFile(new URL('../../../../packages/db/schema.sql', import.meta.url), 'utf8');
+  await pg.exec(schema.replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;', ''));
+}, 30_000);
+
+beforeEach(async () => {
+  objects.clear();
+  await pg.exec('TRUNCATE organizations CASCADE');
+});
+
+afterAll(() => pg.close());
+
+// Reconstruct the old schema only in a disposable transaction of the in-memory database.
+async function withLegacySchema(test: (sql: string) => Promise<void>) {
+  const sql = await readFile(migration, 'utf8');
+  await pg.exec('BEGIN');
+  try {
+    await pg.exec(`
+      ALTER TABLE projects DROP COLUMN delivery_key;
+      INSERT INTO organizations(name, slug) VALUES ('A', 'alpha'), ('B', 'beta');
+      INSERT INTO projects(org_id, name, slug) SELECT id, 'Shop', 'shop' FROM organizations WHERE slug = 'alpha';
+    `);
+    await test(sql);
+  } finally {
+    await pg.exec('ROLLBACK');
+  }
+}
+
+it.each(['shop', 'bad/path'])('aborts migration before backfill for an ambiguous or unsafe path (%s)', async (slug) => {
+  await withLegacySchema(async (sql) => {
+    await pg.query("INSERT INTO projects(org_id, name, slug) SELECT id, 'Shop', $1 FROM organizations WHERE slug = 'beta'", [slug]);
+    await pg.exec('SAVEPOINT pre_migration');
+    await expect(pg.exec(sql)).rejects.toThrow(/duplicate or unsafe/i);
+    await pg.exec('ROLLBACK TO SAVEPOINT pre_migration');
+    const columns = await pg.query(`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'projects' AND column_name = 'delivery_key'
+    `);
+    expect(columns.rows).toEqual([]);
+  });
+});
+
+it('backfills legacy routes only once and enforces unique, safe, non-null delivery keys', async () => {
+  await withLegacySchema(async (sql) => {
+    await pg.exec(sql);
+    const fresh = await bootstrap('beta');
+    await pg.exec(sql);
+    const result = await pg.query('SELECT delivery_key FROM projects');
+    expect(result.rows).toEqual(expect.arrayContaining([
+      { delivery_key: 'shop' }, { delivery_key: fresh.deliveryKey },
+    ]));
+    for (const [value, code] of [['shop', '23505'], ['bad/path', '23514'], [null, '23502']]) {
+      await pg.exec('SAVEPOINT before_insert');
+      await expect(pg.query(`
+        INSERT INTO projects(org_id, name, slug, delivery_key)
+        SELECT id, 'Other', 'other', $1 FROM organizations WHERE slug = 'beta'
+      `, [value])).rejects.toMatchObject({ code });
+      await pg.exec('ROLLBACK TO SAVEPOINT before_insert');
+    }
+  });
+});
+
+interface Project {
+  id: string;
+  slug: string;
+  deliveryKey: string;
+}
+
+function request(path: string, body?: object, token = env.ADMIN_BOOTSTRAP_TOKEN, method?: string) {
+  return app.request('https://api.example.test/api/v1' + path, {
+    method: method ?? (body ? 'POST' : 'GET'),
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  }, env);
+}
+
+async function bootstrap(orgSlug: string, token?: string) {
+  const response = await request('/admin/bootstrap', { orgSlug, projectSlug: 'shop' }, token);
+  expect(response.status).toBe(201);
+  const { project } = await response.json() as { project: Project };
+  expect(project.slug).toBe('shop');
+  expect(project.deliveryKey).toMatch(/^lp-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
+  return project;
+}
+
+function manifestKey(project: Project) {
+  return `v1/${project.deliveryKey}/staging/manifest.json`;
+}
+
+async function publish(project: Project, version: number, value: string) {
+  const base = `/projects/${project.id}`;
+  const edit = await request(base + '/strings', { key: 'title', translations: { ko: value } }, undefined, 'PUT');
+  expect(edit.status).toBe(200);
+  const res = await request(base + '/releases', { env: 'staging' });
+  expect(res.status).toBe(201);
+  const { release, manifest } = await res.json() as { release: { id: string }; manifest: Manifest };
+  expect(manifest).toMatchObject({ project: project.deliveryKey, env: 'staging', releaseVersion: version });
+  expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(manifest);
+  const ref = manifest.locales.ko!.common!;
+  const bundleKey = `v1/${project.deliveryKey}/staging/bundles/v${version}/ko.common.${ref.hash}.json`;
+  expect(ref.url).toBe(`${env.CDN_BASE_URL}/${bundleKey}`);
+  expect(JSON.parse(objects.get(bundleKey)!)).toMatchObject({ version, messages: { title: value } });
+  return { id: release.id, manifest };
+}
+
+async function activeRelease(project: Project) {
+  const res = await request(`/projects/${project.id}/releases?env=staging`);
+  const { releases } = await res.json() as { releases: { id: string; isActive: boolean }[] };
+  return releases.filter((row) => row.isActive).map((row) => row.id);
+}
+
+function sdk(project: Project) {
+  return new LingoPulseClient({
+    project: project.deliveryKey, env: 'staging', locale: 'ko', publishableKey: 'pk_test',
+    cdnBaseUrl: env.CDN_BASE_URL, applyMode: 'immediate', seenSampleRate: 0,
+    fetchImpl: async (url) => app.request('/cdn' + new URL(String(url)).pathname, {}, env),
+  });
+}
+
+it('keeps the SDK identifier stable across bootstrap, both project lists, overview and settings', async () => {
+  const { token } = await signUserSession({
+    userId: crypto.randomUUID(), name: 'Owner', email: 'owner@example.test',
+  }, env.AUTH_SESSION_SECRET!);
+  const a = await bootstrap('alpha', token);
+  const b = await bootstrap('beta');
+  expect(a.deliveryKey).not.toBe(b.deliveryKey);
+  const same = await request('/admin/bootstrap', { orgSlug: 'alpha', projectSlug: 'shop' }, token);
+  expect(same.status).toBe(409);
+
+  const listed = await request('/admin/projects', undefined, token);
+  const identity = { id: a.id, slug: a.slug, deliveryKey: a.deliveryKey };
+  expect(await listed.json()).toMatchObject({ projects: [identity] });
+  const admin = await request('/admin/projects');
+  expect(await admin.json()).toMatchObject({
+    projects: expect.arrayContaining([expect.objectContaining(identity), expect.objectContaining({ deliveryKey: b.deliveryKey })]),
+  });
+  const base = `/projects/${a.id}`;
+  expect(await (await request(base + '/overview', undefined, token)).json()).toMatchObject({ project: identity });
+  const updated = await request(base, { name: 'Updated shop' }, token, 'PATCH');
+  expect(await updated.json()).toMatchObject({ project: { ...identity, name: 'Updated shop' } });
+});
+
+it('isolates two releases and rollbacks for different organizations sharing one slug', async () => {
+  const a = await bootstrap('alpha');
+  const b = await bootstrap('beta');
+  const clients = [sdk(a), sdk(b)];
+  async function checkClients(expected: string[]) {
+    await Promise.all(clients.map((client) => client.load()));
+    expect(clients.map((client) => client.getRawTemplate('title'))).toEqual(expected);
+  }
+  const firstA = await publish(a, 1, 'Alpha');
+  const firstB = await publish(b, 1, 'Beta');
+  await checkClients(['Alpha', 'Beta']);
+  const secondA = await publish(a, 2, 'Alpha 2');
+  await publish(b, 2, 'Beta 2');
+  await checkClients(['Alpha 2', 'Beta 2']);
+  expect(objects.size).toBe(6); // Four immutable bundles and two staging manifests.
+  const before = new Map(objects);
+  put.mockClear();
+
+  const attempt = await request(`/projects/${a.id}/releases/${firstB.id}/rollback`, {});
+  expect(attempt.status).toBe(404);
+  expect(put).not.toHaveBeenCalled();
+  for (const [project, target] of [[b, firstB], [a, firstA]] as const) {
+    const response = await request(`/projects/${project.id}/releases/${target.id}/rollback`, {});
+    expect(response.status).toBe(200);
+    expect(await activeRelease(project)).toEqual([target.id]);
+    expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(target.manifest);
+    if (project === b) {
+      expect(await activeRelease(a)).toEqual([secondA.id]);
+      expect(objects.get(manifestKey(a))).toBe(before.get(manifestKey(a)));
+      await checkClients(['Alpha 2', 'Beta']);
+    }
+  }
+  expect(put.mock.calls.map(([key]) => key)).toEqual([manifestKey(b), manifestKey(a)]);
+  await checkClients(['Alpha', 'Beta']);
+});
+
+it('keeps pre-migration slug URLs serving their original project', async () => {
+  const { rows } = await pg.query<Project>(`
+    WITH org AS (INSERT INTO organizations(name, slug) VALUES ('Legacy', 'legacy') RETURNING id)
+    INSERT INTO projects(org_id, name, slug, delivery_key) SELECT id, 'Shop', 'shop', 'shop' FROM org
+    RETURNING id, slug, delivery_key AS "deliveryKey"
+  `);
+  const legacy = rows[0]!;
+  await pg.query("INSERT INTO environments(project_id, name) VALUES ($1, 'staging')", [legacy.id]);
+  const first = await publish(legacy, 1, 'Legacy');
+  const fresh = await bootstrap('fresh');
+  await publish(fresh, 1, 'New');
+  const freshPointer = objects.get(manifestKey(fresh));
+  await publish(legacy, 2, 'Legacy 2');
+  const rollback = await request(`/projects/${legacy.id}/releases/${first.id}/rollback`, {});
+  expect(rollback.status).toBe(200);
+  expect(JSON.parse(objects.get('v1/shop/staging/manifest.json')!)).toEqual(first.manifest);
+  expect(objects.get(manifestKey(fresh))).toBe(freshPointer);
+  const client = sdk(legacy);
+  await client.load();
+  expect(client.getRawTemplate('title')).toBe('Legacy');
+});
+
+it('rejects a foreign manifest identity or bundle URL before changing either pointer', async () => {
+  const a = await bootstrap('alpha');
+  const b = await bootstrap('beta');
+  const first = await publish(a, 1, 'Alpha');
+  const second = await publish(a, 2, 'Alpha 2');
+  const other = await publish(b, 1, 'Beta');
+  const before = new Map(objects);
+  put.mockClear();
+  for (const invalid of [
+    { ...first.manifest, project: b.deliveryKey },
+    { ...first.manifest, locales: other.manifest.locales },
+  ]) {
+    await pg.query('UPDATE releases SET manifest_json = $1::jsonb WHERE id = $2', [JSON.stringify(invalid), first.id]);
+    const response = await request(`/projects/${a.id}/releases/${first.id}/rollback`, {});
+    expect(response.status).toBe(409);
+    expect(await activeRelease(a)).toEqual([second.id]);
+    expect(put).not.toHaveBeenCalled();
+    expect(objects).toEqual(before);
+  }
+});
+
+it('preserves nested namespaces and rejects unsafe writes before creating a draft', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  for (const namespace of ['../other', 'checkout/../buttons', 'test?x', 'test%2F']) {
+    const edit = await request(base + '/strings', {
+      key: 'title', namespace, translations: { ko: 'Shop' },
+    }, undefined, 'PUT');
+    expect(edit.status).toBe(400);
+    expect((await request(base + '/import', { namespace, locale: 'ko', messages: { title: 'Shop' } })).status).toBe(400);
+  }
+  expect((await pg.query('SELECT name FROM namespaces')).rows).toEqual([{ name: 'common' }]);
+  expect((await request(base + '/import', {
+    namespace: 'checkout/buttons', locale: 'ko', messages: { title: 'Shop' },
+  })).status).toBe(200);
+  const release = await request(base + '/releases', { env: 'staging' });
+  expect(release.status).toBe(201);
+  const { release: { id } } = await release.json() as { release: { id: string } };
+  expect((await request(base + '/releases/' + id + '/rollback', {})).status).toBe(200);
+  expect([...objects.keys()].some(k => k.includes('/bundles/v1/ko.checkout/buttons.'))).toBe(true);
+});
+
+it('rejects unsafe legacy data before writing release objects', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  const edit = await request(base + '/strings', { key: 'title', translations: { ko: 'Shop' } }, undefined, 'PUT');
+  expect(edit.status).toBe(200);
+  await pg.exec("UPDATE namespaces SET name = 'checkout/../buttons'");
+  expect((await request(base + '/releases', { env: 'staging' })).status).toBe(422);
+  expect(put).not.toHaveBeenCalled();
+  expect((await pg.query('SELECT id FROM releases')).rows).toEqual([]);
+});

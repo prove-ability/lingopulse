@@ -26,6 +26,7 @@ import {
 } from '../lib/auth.js';
 import { checkedImport, validCheckedImport } from '../lib/checkedImport.js';
 import { createDb } from '../lib/db.js';
+import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
 import {
   maskSlackWebhookUrl,
   sendSlackNotification,
@@ -69,6 +70,7 @@ projectRoutes.get('/:projectId/overview', async (c) => {
       orgId: projects.orgId,
       name: projects.name,
       slug: projects.slug,
+      deliveryKey: projects.deliveryKey,
       defaultLocale: projects.defaultLocale,
       supportedLocales: projects.supportedLocales,
       allowedOrigins: projects.allowedOrigins,
@@ -107,6 +109,7 @@ projectRoutes.get('/:projectId/overview', async (c) => {
       orgId: project.orgId,
       name: project.name,
       slug: project.slug,
+      deliveryKey: project.deliveryKey,
       defaultLocale: project.defaultLocale,
       supportedLocales: project.supportedLocales,
       allowedOrigins: project.allowedOrigins,
@@ -170,6 +173,9 @@ projectRoutes.patch(
     if (!nextSupported.includes(nextDefaultLocale)) {
       nextSupported = [nextDefaultLocale, ...nextSupported];
     }
+    if (!nextSupported.every(validBundlePart)) {
+      return c.json({ ok: false, error: 'Invalid locale for CDN delivery' }, 400);
+    }
 
     const nextOrigins = Array.isArray(body.allowedOrigins)
       ? Array.from(
@@ -205,6 +211,7 @@ projectRoutes.patch(
         orgId: projects.orgId,
         name: projects.name,
         slug: projects.slug,
+        deliveryKey: projects.deliveryKey,
         defaultLocale: projects.defaultLocale,
         supportedLocales: projects.supportedLocales,
         allowedOrigins: projects.allowedOrigins,
@@ -221,6 +228,7 @@ projectRoutes.patch(
         orgId: updated.orgId,
         name: updated.name,
         slug: updated.slug,
+        deliveryKey: updated.deliveryKey,
         defaultLocale: updated.defaultLocale,
         supportedLocales: updated.supportedLocales,
         allowedOrigins: updated.allowedOrigins,
@@ -567,6 +575,9 @@ projectRoutes.put(
   if (!body?.key || !body.translations || Object.keys(body.translations).length === 0) {
     return c.json({ ok: false, error: 'key and translations map are required' }, 400);
   }
+  if (!validBundleNamespace(body.namespace ?? 'common') || !Object.keys(body.translations).every(validBundlePart)) {
+    return c.json({ ok: false, error: 'Invalid locale or namespace for CDN delivery' }, 400);
+  }
 
   const db = createDb(c.env.DATABASE_URL);
   const [project] = await db
@@ -717,6 +728,9 @@ projectRoutes.post(
   const body = await c.req.json<ImportBody>().catch(() => null);
   if (!body?.locale || !body.messages || typeof body.messages !== 'object') {
     return c.json({ ok: false, error: 'locale and messages object are required' }, 400);
+  }
+  if (!validBundleNamespace(body.namespace ?? 'common') || !validBundlePart(body.locale)) {
+    return c.json({ ok: false, error: 'Invalid locale or namespace for CDN delivery' }, 400);
   }
 
   const db = createDb(c.env.DATABASE_URL);
