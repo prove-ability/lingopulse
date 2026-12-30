@@ -1,0 +1,105 @@
+# @lingopulse/cli
+
+Sync local JSON files with an existing LingoPulse project. Requires Node.js 22 or newer.
+The CLI works with the dashboard's **current editable translations**, including drafts.
+It never publishes, rolls back, deletes, or chooses a deployment environment. Review changes
+before the next release, which can include unapproved translations.
+
+## Try the release candidate
+
+Build from the repository root with `pnpm build` and run
+`pnpm --filter @lingopulse/cli pack --pack-destination ./artifacts`.
+Install that tarball as a dev dependency of a test project. For a local checkout,
+you can also run `node /path/to/lingopulse/packages/cli/dist/bin.js` from the
+directory containing your translations.
+
+In the dashboard's **Locales · Releases · Keys** tab, copy the project UUID and
+create a project secret. Supply it via `LINGOPULSE_SECRET_KEY` in a trusted shell or CI
+secret store. This is a full-project credential, even for a read-only CLI operation.
+Keep it out of client code, flags, version control, and untrusted PR builds.
+The CLI does not load dotenv files or accept a custom API URL.
+
+```sh
+# Replace the sample UUID or set LINGOPULSE_PROJECT_ID and omit --project-id.
+npx lingopulse init --project-id 11111111-2222-4333-8444-555555555555
+npx lingopulse push --locale ko --dry-run
+npx lingopulse push --locale ko
+# After an editor adds English translations in the dashboard
+npx lingopulse pull --locale en --dry-run
+npx lingopulse pull --locale en
+git diff -- locales/
+```
+
+**Server compatibility** — push requires the checked import route in this branch.
+Deploy and verify the API before distributing the CLI. Older servers fail closed.
+Do not use pull as an automatic source for production fallback files. It can
+include copy that has never been published.
+
+## Configuration
+
+Run commands from the directory containing `lingopulse.config.json`. Init validates
+the project and creates this file once, with the supported locales and existing namespaces.
+It uses `common` when the project has no namespaces. Commit the configuration with your app.
+
+```json
+{
+  "version": 1,
+  "projectId": "11111111-2222-4333-8444-555555555555",
+  "format": "nested",
+  "path": "./locales/{locale}/{namespace}.json",
+  "locales": ["ko", "en"],
+  "namespaces": ["common"]
+}
+```
+
+Use `init --dir ./translations --format flat` to change defaults.
+Paths use forward slashes and must stay inside this directory. Include both placeholders
+once, e.g. `./locales/{locale}.{namespace}.json`. Symlinks, duplicate destinations, and
+nonportable namespace names are rejected. Use letters A–Z, numbers, underscores, dots
+and hyphens in namespace names, starting with a letter, number or underscore.
+
+| Format | Example JSON |
+| --- | --- |
+| nested | `{"checkout":{"pay":"Pay {price}"}}` |
+| flat | `{"checkout.pay":"Pay {price}"}` |
+
+Use UTF-8, unique keys and string leaves. An empty string is a value. Use flat for
+literal dotted paths. Mixing dotted keys and nested input is rejected. The nested
+format cannot represent both `a` and `a.b`. Changed files use sorted keys and two spaces.
+
+## Sync and CI
+
+- `--locale` and `--namespace` each narrow the configured selection to one value.
+  Without filters, every configured combination is included. Push requires each
+  selected input file and processes the project's default locale first.
+- Missing values on the receiving side are added. Destination-only keys are kept.
+  Different values stop the operation. Review the keys in `--dry-run`, then scope
+  `--overwrite` carefully. It uses the incoming value for **every** difference
+  in the selection. Each invocation compares again. There is no saved merge base.
+- Push checks source text, required variables and i18next syntax for affected keys
+  across locales. Server release checks still apply. The server rejects a value
+  changed since the comparison or an archived key (HTTP 409), even with overwrite.
+  Archived keys are invisible in previews. A new namespace can be created by push.
+  Keep i18next variable syntax consistent across languages. For example, the current
+  release check can reject `{{price, number}}` when the source uses `{{price}}`.
+- Each upload is atomic for one file. On failure, earlier files can remain applied.
+  Inspect `files[].status` for applied, failed, unchanged, or pending files.
+  Recheck after an interrupted write. Avoid editing local files during pull.
+- `--dry-run` previews changes and conflicts. `--check` exits 2 for a directional
+  difference, including conflicts. Both modes leave translations and files unchanged.
+  The server can still record secret usage. A QA or input error takes priority.
+- `--json` emits one JSON object with command, mode, counts, files, errors, and code.
+  Counts describe planned differences. The report includes key names and paths,
+  without translations or credentials.
+
+```sh
+# CI step in a trusted checkout after installation, with the secret injected
+npx --no-install lingopulse pull --locale en --check --json
+```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Success, valid preview, or check with no changes |
+| 1 | Usage, configuration, data, QA, auth, network, or I/O error |
+| 2 | Differences detected by check |
+| 3 | Conflicting values on apply, concurrent change, or archived key |

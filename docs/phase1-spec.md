@@ -115,7 +115,7 @@ erDiagram
   "namespace": "common",
   "version": 42,
   "messages": {
-    "checkout.cta": "{planName} {planName|으로/로} 시작하기",
+    "checkout.cta": "{planName}{planName|으로/로} 시작하기",
     "nav.pricing": "요금제",
     "greeting": "안녕하세요, {name}님!"
   }
@@ -128,8 +128,9 @@ erDiagram
 | 메서드 & 경로 | 인증 | 용도 | Phase |
 |---|---|---|---|
 | `POST /api/v1/sdk/telemetry` | `pk_*` + Origin 체크 | QA 메타(`lastSeen`, 오버플로우 샘플) · 활성 실험 노출/전환 배치 수신 | 1~4 |
-| `POST /api/v1/cli/import` | `sk_*` | JSON/`i18next` 네임스페이스 일괄 임포트 | 1 |
-| `GET /api/v1/cli/export` | `sk_*` | 현재 환경 번들 JSON 익스포트 (CI/빌드타임 fallback용) | 1 |
+| `POST /api/v1/projects/:id/import` | 세션 / `sk_*` | 대시보드 JSON 일괄 임포트 | 1 |
+| `GET /api/v1/projects/:id/export` | 세션 / `sk_*` | 현재 편집 중인 번역 JSON 조회 (미배포 문구 포함) | 1 |
+| `POST /api/v1/projects/:id/import/checked` | 세션 / `sk_*` | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
 | `POST /api/v1/projects/:id/releases` | 세션 / `sk_*` | 변수 검증 후 Immutable 번들 업로드 + 매니페스트 갱신 | 1 |
 | `POST /api/v1/projects/:id/releases/:rid/rollback` | 세션 | `active_release_id` 포인터를 이전 릴리스로 복귀 | 1 |
 | `POST /api/v1/edit-sessions` | 세션 | 인컨텍스트 편집용 단기 서명 토큰(TTL 30m) 발급 | 3 |
