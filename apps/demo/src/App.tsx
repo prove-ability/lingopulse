@@ -10,7 +10,7 @@ const FALLBACK_MESSAGES: FallbackTree = {
   ko: {
     common: {
       'nav.pricing': '요금제 (로컬 폴백)',
-      'hero.title': '배포 없이 1초 만에 문구를 바꾸세요',
+      'hero.title': '재배포 없이 문구를 바꾸세요',
       'checkout.cta': '{planName} {planName|으로/로} 시작하기',
       greeting: '안녕하세요, {name}님!',
     },
@@ -18,7 +18,7 @@ const FALLBACK_MESSAGES: FallbackTree = {
   en: {
     common: {
       'nav.pricing': 'Pricing (Local Fallback)',
-      'hero.title': 'Update copy in 1 second without redeploying',
+      'hero.title': 'Update copy without redeploying',
       'checkout.cta': 'Start with {planName}',
       greeting: 'Hello, {name}!',
     },
@@ -108,7 +108,7 @@ export function App() {
         <h1 className="text-xl font-bold text-white">LingoPulse SDK 실시간 OTA 체험 앱</h1>
         <p className="text-xs text-slate-400">
           대시보드(`127.0.0.1:5173`)에서 문구를 수정·배포한 뒤 아래 `CDN 새로고침`을 누르면
-          재배포 없이 즉시 반영됩니다.
+          재배포 없이 새 문구를 가져옵니다. 화면 반영 시점은 캐시와 적용 방식에 따라 달라집니다.
         </p>
       </header>
 

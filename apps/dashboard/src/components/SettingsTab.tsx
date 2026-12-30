@@ -45,7 +45,7 @@ interface SettingsTabProps {
 }
 
 /**
- * Release history (instant pointer rollback), team members & RBAC, API keys, and SDK snippets.
+ * Release history (manifest pointer rollback), team members & RBAC, API keys, and SDK snippets.
  */
 export function SettingsTab({
   project,
@@ -218,10 +218,10 @@ export function SettingsTab({
           title={
             <>
               Slack 웹훅 알림 (실시간 팀 알림)
-              <InfoTooltip text="보안상 공식 Slack Incoming Webhook(https://hooks.slack.com/services/...)만 허용됩니다. OTA 배포, 즉시 롤백, 신규 DOM 잘림 QA 감지, A/B 승자 승격 시 자동으로 알림이 전송됩니다." />
+              <InfoTooltip text="보안상 공식 Slack Incoming Webhook(https://hooks.slack.com/services/...)만 허용됩니다. OTA 배포, 롤백, 신규 DOM 잘림 QA 감지, A/B 승자 승격 시 자동으로 알림이 전송됩니다." />
             </>
           }
-          description="배포 · 1초 롤백 · 신규 DOM 잘림 QA · A/B 승자 승격 이벤트를 팀 슬랙 채널로 자동 발송합니다."
+          description="배포 · 롤백 · 신규 DOM 잘림 QA · A/B 승자 승격 이벤트를 팀 슬랙 채널로 자동 발송합니다."
           action={
             <Badge tone={project.slackWebhookMasked ? 'success' : 'neutral'}>
               {project.slackWebhookMasked ? '연결됨' : '미연결'}
@@ -275,7 +275,7 @@ export function SettingsTab({
           title={
             <>
               릴리스 이력 &amp; 원클릭 롤백 ({env})
-              <InfoTooltip text="모든 릴리스는 Immutable JSON 파일로 R2에 보존됩니다. 롤백 시 manifest.json 포인터만 이전 버전으로 교체되어 1초 내 복구됩니다." />
+              <InfoTooltip text="모든 릴리스는 Immutable JSON 파일로 R2에 보존됩니다. 롤백 시 manifest.json 포인터가 이전 버전을 가리킵니다. 화면 반영 시점은 캐시와 SDK 적용 방식에 따라 달라집니다." />
             </>
           }
         />

@@ -9,7 +9,7 @@
 
 > **Live Dashboard, Playground & Free Client-side JSON QA Checker (No Signup):** https://lingopulse.proveailab.dev/
 
-배포 없이 1초 만에 다국어 문구를 수정·롤백하고, 변수 누락·한국어 조사·글로벌 복수형/RTL·실제 화면 DOM 잘림 QA·카피 A/B 테스트까지 SDK 한 줄로 끝내는 오픈소스 i18n 플랫폼입니다.
+앱 재배포 없이 다국어 문구를 수정·롤백하고, 변수 누락·한국어 조사·글로벌 복수형/RTL·실제 화면 DOM 잘림 QA·카피 A/B 테스트까지 SDK 한 줄로 끝내는 오픈소스 i18n 플랫폼입니다.
 
 ---
 
@@ -17,7 +17,7 @@
 
 | Pillar | What you get out of the box |
 |---|---|
-| **A. 1-Second OTA & Rollback** | Immutable content-hashed JSON bundles on **Cloudflare R2 Edge CDN** + short-TTL `manifest.json` pointer. Instant 1s rollback, offline-safe bundled `fallback`, and SSR-safe hydration (`ssrSafe: true` default in React). |
+| **A. OTA Delivery & Rollback** | Immutable content-hashed JSON bundles on **Cloudflare R2 Edge CDN** + short-TTL `manifest.json` pointer. Rollback by switching the manifest pointer (client visibility depends on caching and SDK apply mode), offline-safe bundled `fallback`, and SSR-safe hydration (`ssrSafe: true` default in React). |
 | **B. Zero-Cost Rule & Visual QA** | Release-blocking `{placeholder}` validation (`HTTP 422`), glossary enforcement, zero-dep **BCP 47 regional fallback** (`zh-TW → zh-Hant → zh`, `en-US → en`), native **`Intl.PluralRules`** pluralization, automatic **RTL** detection, deterministic **Korean particle (조사)** engine (`{planName\|으로/로}` including `ㄹ` batchim), production **DOM overflow** (`scrollWidth > clientWidth`) telemetry, **HMAC in-context live editor**, and **Slack webhook alerts**. |
 | **C. Copy A/B Testing** | Deterministic **FNV-1a** traffic bucketing, daily aggregated telemetry, **two-proportion Z-test** significance evaluation, and 1-click winner promotion. |
 | **Unlimited Seats ($0)** | Invite engineers, PMs, designers, and translators with multi-tenant RBAC (`owner` / `admin` / `editor` / `viewer`) and zero per-seat surcharges. |

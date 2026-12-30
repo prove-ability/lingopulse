@@ -345,7 +345,7 @@ releaseRoutes.post(
 });
 
 /**
- * Instant rollback: re-points active_release_id and manifest.json to an immutable prior release.
+ * Manifest-pointer rollback: re-points active_release_id and manifest.json to an immutable prior release.
  */
 releaseRoutes.post(
   '/:projectId/releases/:releaseId/rollback',
@@ -394,7 +394,7 @@ releaseRoutes.post(
   if (project.slackWebhookUrl) {
     c.executionCtx.waitUntil(
       sendSlackNotification(project.slackWebhookUrl, {
-        title: `⏪ [LingoPulse] ${project.name} (${envRow.name}) v${targetRelease.versionNumber} 즉시 롤백`,
+        title: `⏪ [LingoPulse] ${project.name} (${envRow.name}) v${targetRelease.versionNumber} 롤백`,
         body: `Edge CDN manifest 포인터가 이전 Immutable 릴리스(*v${targetRelease.versionNumber}*)로 복구되었습니다.`,
         fields: [
           { label: 'Project', value: `\`${project.slug}\`` },
