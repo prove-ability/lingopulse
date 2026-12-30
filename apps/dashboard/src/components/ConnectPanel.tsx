@@ -3,6 +3,7 @@ import { GLOBAL_LOCALE_PRESETS, getLocaleDirection } from '@lingopulse/core';
 import type { AuthUser, BootstrapResponse, ProjectSummary } from '../lib/api';
 import { AUTH_UI_COPY } from '../lib/landingMessages';
 import type { UiLocale } from '../lib/uiLocale';
+import { uiError } from '../lib/dashboardMessages';
 import { Badge, Banner, Button, Card, Input, Select, ThemeToggle, UiLocaleSelect } from './ui';
 
 interface ConnectPanelProps {
@@ -121,7 +122,7 @@ export function ConnectPanel({
       }
     } catch (err) {
       setLocalError(
-        err instanceof Error ? err.message : isKo ? '인증에 실패했습니다.' : 'Authentication failed.'
+        uiError(err, uiLocale, isKo ? '인증에 실패했습니다.' : 'Authentication failed.')
       );
     }
   }
@@ -130,14 +131,14 @@ export function ConnectPanel({
     e.preventDefault();
     setLocalError(null);
     if (!tokenInput.trim()) {
-      setLocalError('ADMIN_BOOTSTRAP_TOKEN을 입력해 주세요.');
+      setLocalError(isKo ? 'ADMIN_BOOTSTRAP_TOKEN을 입력해 주세요.' : 'Enter your ADMIN_BOOTSTRAP_TOKEN.');
       return;
     }
     try {
       await onConnectAdminToken(tokenInput.trim(), baseUrlInput.trim());
     } catch (err) {
       setLocalError(
-        err instanceof Error ? err.message : isKo ? '연결에 실패했습니다.' : 'Connection failed.'
+        uiError(err, uiLocale, isKo ? '연결에 실패했습니다.' : 'Connection failed.')
       );
     }
   }
@@ -156,11 +157,7 @@ export function ConnectPanel({
       setIssuedKeys(res.keys);
     } catch (err) {
       setLocalError(
-        err instanceof Error
-          ? err.message
-          : isKo
-            ? '프로젝트 생성에 실패했습니다.'
-            : 'Failed to create project.'
+        uiError(err, uiLocale, isKo ? '프로젝트 생성에 실패했습니다.' : 'Failed to create project.')
       );
     }
   }
@@ -179,7 +176,7 @@ export function ConnectPanel({
         </div>
         <div className="flex items-center gap-1.5">
           <UiLocaleSelect value={uiLocale} onChange={onSwitchUiLocale} />
-          <ThemeToggle compact />
+          <ThemeToggle compact locale={uiLocale} />
         </div>
       </header>
 

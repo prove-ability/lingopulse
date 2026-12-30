@@ -1,0 +1,140 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { extractPlaceholders, runTranslationQa } from '@lingopulse/core';
+import { CopyProvider } from '@lingopulse/react';
+import { LingoPulseApiError, type StringItem } from '../../lib/api.js';
+import { APP_COPY, formatQaFinding, uiError, useDashboardCopy } from '../../lib/dashboardMessages.js';
+import { OnboardingCoachmark } from '../OnboardingCoachmark.js';
+import { StringsTab } from '../StringsTab.js';
+import { QaTab } from '../QaTab.js';
+import { ExperimentsTab } from '../ExperimentsTab.js';
+import { GlossaryTab } from '../GlossaryTab.js';
+import { SettingsTab } from '../SettingsTab.js';
+import { UiLocaleSelect } from '../ui/UiLocaleSelect.js';
+
+const findings = runTranslationQa({
+  sourceText: 'Welcome, {name}',
+  expectedPlaceholders: ['name'],
+  targetLocale: 'en',
+  targetText: 'Welcome',
+  maxLength: 5,
+  glossary: [{ sourceTerm: 'Welcome', targetTerm: 'Hello', doNotTranslate: false }],
+});
+
+const item: StringItem = {
+  id: 'id',
+  namespace: 'common',
+  key: 'welcome',
+  contextNote: null,
+  maxLength: 5,
+  placeholders: ['name'],
+  lastSeenAt: null,
+  updatedAt: '',
+  translations: { en: { value: 'Welcome', version: 1, status: 'draft' } },
+  qa: { findings: { en: findings }, missingPlaceholders: { en: ['name'] } },
+};
+
+const project = {
+  id: '11111111-2222-4333-8444-555555555555',
+  orgId: 'org',
+  name: 'Example',
+  slug: 'example',
+  defaultLocale: 'en',
+  supportedLocales: ['en', 'ar'],
+  createdAt: '',
+};
+
+// Rendering must never call project APIs.
+async function noRequest(): Promise<never> {
+  throw new Error('Unexpected request');
+}
+
+function Screens() {
+  const { t, locale } = useDashboardCopy();
+  const common = { busy: false, locales: project.supportedLocales };
+  return (
+    <div lang={locale}>
+      <UiLocaleSelect value={locale} dashboard onChange={() => {}} />
+      <button>{t('app.publish', { env: 'staging' })}</button>
+      <p>{t('app.imported', { count: 1, locale: 'en', namespace: 'common' })}</p>
+      <OnboardingCoachmark
+        hasStrings={false} hasExperiments={false} hasReleases={false} hasGlossary={false}
+        onNavigate={() => {}} onDismiss={() => {}}
+      />
+      <StringsTab
+        {...common} items={[item]} onSaveString={noRequest} onArchiveString={noRequest}
+        onImportJson={noRequest} onSeedSample={noRequest}
+      />
+      <QaTab
+        {...common} items={[item]} persistedIssues={[]}
+        onLaunchInContext={noRequest} onUpdateIssueStatus={noRequest}
+      />
+      <ExperimentsTab
+        busy={false} env="staging" defaultLocale="en" strings={[item]} experiments={[]}
+        onCreate={noRequest} onStatusChange={noRequest} onPromote={noRequest}
+      />
+      <GlossaryTab
+        {...common} terms={[]} defaultLocale="en"
+        onCreateTerm={noRequest} onDeleteTerm={noRequest} onAiTranslate={noRequest}
+      />
+      <SettingsTab
+        project={project} busy={false} env="staging" releases={[]} keys={[]} members={[]}
+        onRollback={noRequest} onCreateKey={noRequest} onRevokeKey={noRequest}
+        onInviteMember={noRequest} onUpdateMemberRole={noRequest} onRemoveMember={noRequest}
+        onUpdateProject={noRequest} onTestSlackWebhook={noRequest}
+      />
+    </div>
+  );
+}
+
+function render(locale: string) {
+  return renderToStaticMarkup(
+    <CopyProvider
+      project="test" publishableKey="pk_test" locale={locale} defaultLocale="en"
+      fallback={APP_COPY} namespaces={['landing', 'dashboard']} seenSampleRate={0}
+    >
+      <Screens />
+    </CopyProvider>
+  );
+}
+
+describe('LingoPulse project dashboard', () => {
+  it('keeps placeholder names in sync across the bundled editor catalogs', () => {
+    const en = APP_COPY.en!.dashboard!;
+    const ko = APP_COPY.ko!.dashboard!;
+    expect(Object.keys(en).sort()).toEqual(Object.keys(ko).sort());
+    for (const [key, message] of Object.entries(en)) {
+      expect(extractPlaceholders(ko[key]!).sort(), key).toEqual(extractPlaceholders(message).sort());
+    }
+  });
+
+  it.each(['en', 'ja', 'zh-Hans', 'es', 'de'])('renders all five tabs in English for %s', (locale) => {
+    const html = render(locale);
+    for (const label of [
+      'lang="en"', 'Publish to staging', 'Getting started', 'Import i18next JSON', 'Imported 1 key for en',
+      'Missing placeholders: name', 'New A/B test (staging)', 'Brand glossary',
+      'Project ID', project.id, 'LINGOPULSE_SECRET_KEY', 'Secret (sk_*',
+    ]) expect(html).toContain(label);
+    // Keep Korean examples and locale names, but never leak Korean dashboard chrome.
+    expect(html).toContain('lang="ko"');
+    expect(html).toContain('dir="rtl"');
+    expect(html).not.toMatch(/시작 가이드|배포 차단|필수 변수|용어집|프로젝트 ID|키 발급|실험 생성/);
+  });
+
+  it('renders Korean onboarding, project controls and server QA findings', () => {
+    const html = render('ko');
+    for (const label of [
+      'staging 배포', '시작 가이드', '샘플 5개 채우기', '필수 변수 누락: name',
+      '새 카피 A/B 실험 만들기 (staging)', '브랜드 용어집', '프로젝트 ID',
+    ]) expect(html).toContain(label);
+  });
+
+  it('translates diagnostics without changing user-entered terms', () => {
+    const messages = findings.map((finding) => formatQaFinding(finding, 'en'));
+    expect(messages).toContain('Use “Hello” for “Welcome”.');
+    expect(messages).toContain('Translation exceeds the limit (7/5 characters).');
+    const err = new LingoPulseApiError('이메일 또는 비밀번호가 올바르지 않습니다.', 401);
+    expect(uiError(err, 'en', 'Failed')).toBe('Incorrect email or password.');
+    expect(uiError(err, 'ko', 'Failed')).toBe(err.message);
+  });
+});

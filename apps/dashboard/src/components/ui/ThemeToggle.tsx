@@ -25,7 +25,8 @@ function applyPreferenceToMeta(pref: ThemePreference): void {
  * Three-state theme switcher (`System / Light / Dark`) powered by `<meta name="color-scheme">`.
  * Syncs across browser tabs via the `storage` event and never pins System against future OS changes.
  */
-export function ThemeToggle({ compact = false }: { compact?: boolean }) {
+export function ThemeToggle({ compact = false, locale = 'ko' }: { compact?: boolean; locale?: string }) {
+  const isKo = locale === 'ko';
   const [pref, setPref] = useState<ThemePreference>(() =>
     typeof window !== 'undefined' ? readStoredPreference() : 'system'
   );
@@ -60,16 +61,16 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
     }
   }
 
-  const options: Array<{ id: ThemePreference; label: string; short: string }> = [
-    { id: 'system', label: '시스템', short: 'Auto' },
-    { id: 'light', label: '라이트', short: 'Light' },
-    { id: 'dark', label: '다크', short: 'Dark' },
+  const options: Array<{ id: ThemePreference; label: string }> = [
+    { id: 'system', label: isKo ? '시스템' : compact ? 'Auto' : 'System' },
+    { id: 'light', label: isKo ? '라이트' : 'Light' },
+    { id: 'dark', label: isKo ? '다크' : 'Dark' },
   ];
 
   return (
     <div
       role="group"
-      aria-label="테마 선택"
+      aria-label={isKo ? '테마 선택' : 'Theme'}
       className="inline-flex rounded-lg border border-line bg-elevated p-0.5 text-[11px]"
     >
       {options.map((opt) => (
@@ -84,7 +85,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
               : 'text-ink-muted hover:text-ink'
           }`}
         >
-          {compact ? opt.short : opt.label}
+          {opt.label}
         </button>
       ))}
     </div>

@@ -33,7 +33,7 @@ export const LANDING_COPY: FallbackTree = {
       'metric.seatsVal': '무제한',
       'playground.title': '한국어 조사 자동 처리 & 실시간 QA 체험',
       'playground.desc':
-        '해외 i18n 툴(Lokalise · Crowdin)에 없는 한국어 조사 엔진과 변수 누락 차단을 브라우저에서 바로 테스트해 보세요.',
+        '변수 값을 바꿔 ‘으로’와 ‘로’가 어떻게 달라지는지 확인하세요. 템플릿에서 변수를 지우면 배포 차단 경고도 볼 수 있어요.',
       'features.eyebrow': 'Unified Workflow',
       'features.title': '번역 배포부터 전환율 실험까지 하나의 파이프라인',
       'features.subtitle':

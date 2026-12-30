@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   getLocaleDirection,
   getLocaleFallbackChain,
   interpolate,
   runTranslationQa,
 } from '@lingopulse/core';
-import { CopyProvider, useT } from '@lingopulse/react';
+import { useT } from '@lingopulse/react';
 import { FreeJsonQaTool } from './FreeJsonQaTool';
 import type { LegalDocKind } from './LegalView';
-import { LANDING_COPY } from '../lib/landingMessages';
+import { formatQaFinding } from '../lib/dashboardMessages';
 import type { UiLocale } from '../lib/uiLocale';
 import { Badge, Button, Card, Input, ThemeToggle, UiLocaleSelect } from './ui';
 
@@ -19,55 +19,12 @@ interface LandingViewProps {
   onOpenLegal: (kind: LegalDocKind) => void;
 }
 
-type LandingLocale = UiLocale;
-
-const offlineNoopFetch: typeof fetch = async () =>
-  new Response(null, { status: 304 });
-
 export function LandingView({
   locale,
   onSwitchLocale,
   onStartAuth,
   onOpenLegal,
 }: LandingViewProps) {
-  return (
-    <CopyProvider
-      project="lingopulse-landing"
-      publishableKey="pk_live_dogfood"
-      locale={locale}
-      defaultLocale="en"
-      namespaces={['landing']}
-      fallback={LANDING_COPY}
-      seenSampleRate={0}
-      fetchImpl={offlineNoopFetch}
-    >
-      <LandingContent
-        locale={locale}
-        onSwitchLocale={onSwitchLocale}
-        onStartAuth={onStartAuth}
-        onOpenLegal={onOpenLegal}
-      />
-    </CopyProvider>
-  );
-}
-
-interface LandingContentProps {
-  locale: LandingLocale;
-  onSwitchLocale: (next: LandingLocale) => void;
-  onStartAuth: () => void;
-  onOpenLegal: (kind: LegalDocKind) => void;
-}
-
-/**
- * High-converting Developer-Grade SaaS Landing Page (Linear / Resend / Stripe aesthetic).
- * Self-dogfoods `@lingopulse/react` for instant KO/EN switching and uses strict semantic tokens.
- */
-function LandingContent({
-  locale,
-  onSwitchLocale,
-  onStartAuth,
-  onOpenLegal,
-}: LandingContentProps) {
   const { t } = useT('landing');
   const isKo = locale === 'ko';
 
@@ -84,10 +41,6 @@ function LandingContent({
   const [heroRelease, setHeroRelease] = useState<'v12' | 'v11'>('v12');
   const [sdkTab, setSdkTab] = useState<'react' | 'i18next'>('react');
   const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    document.documentElement.lang = locale;
-  }, [locale]);
 
   const heroBrokenCopy = `${heroWord}으로 지금 시작하기`;
   const heroFixedCopy = interpolate(
@@ -164,11 +117,11 @@ i18next
               LP
             </div>
             <span className="text-base font-bold tracking-tight text-ink">LingoPulse</span>
-            <Badge tone="brand">v0.1 Beta</Badge>
+            <Badge tone="brand">Early Access</Badge>
           </div>
 
           <nav
-            aria-label="Primary navigation"
+            aria-label={isKo ? '주요 메뉴' : 'Primary'}
             className="hidden items-center gap-5 text-xs font-medium text-ink-muted lg:flex"
           >
             <a href="#playground" className="transition-colors hover:text-ink">
@@ -188,10 +141,10 @@ i18next
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Self-dogfooded 6-language global switcher (KO / EN / JA / 简体中文 / ES / DE) */}
             <UiLocaleSelect value={locale} onChange={onSwitchLocale} />
-            <ThemeToggle />
+            <ThemeToggle locale={locale} />
             <Button size="sm" onClick={onStartAuth}>
               {t('nav.cta')}
             </Button>
@@ -377,7 +330,7 @@ i18next
           </section>
 
           {/* Proof-Through-Code Split Playground */}
-          <section id="playground" className="scroll-mt-24 grid gap-6 lg:grid-cols-12">
+          <section id="playground" className="scroll-mt-24 grid grid-cols-1 gap-6 lg:grid-cols-12">
             <Card as="div" className="flex flex-col justify-between lg:col-span-6">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -385,6 +338,7 @@ i18next
                   <div className="inline-flex rounded-lg border border-line bg-elevated p-0.5 text-[11px]">
                     <button
                       type="button"
+                      aria-pressed={playgroundTab === 'josa'}
                       onClick={() => setPlaygroundTab('josa')}
                       className={`cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors ${
                         playgroundTab === 'josa'
@@ -396,6 +350,7 @@ i18next
                     </button>
                     <button
                       type="button"
+                      aria-pressed={playgroundTab === 'global'}
                       onClick={() => setPlaygroundTab('global')}
                       className={`cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors ${
                         playgroundTab === 'global'
@@ -459,6 +414,7 @@ i18next
                         <button
                           key={preset}
                           type="button"
+                          aria-pressed={sampleWord === preset}
                           onClick={() => setSampleWord(preset)}
                           className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
                             sampleWord === preset
@@ -478,6 +434,7 @@ i18next
                         <button
                           key={loc}
                           type="button"
+                          aria-pressed={sampleGlobalLocale === loc}
                           onClick={() => setSampleGlobalLocale(loc)}
                           className={`cursor-pointer rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
                             sampleGlobalLocale === loc
@@ -494,6 +451,7 @@ i18next
                           <button
                             key={n}
                             type="button"
+                            aria-pressed={sampleCount === n}
                             onClick={() => setSampleCount(n)}
                             className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-[11px] ${
                               sampleCount === n
@@ -516,7 +474,7 @@ i18next
                     <span>{isKo ? '실시간 렌더링 결과' : 'Live rendered output'}</span>
                     <span className="font-mono">checkout.cta</span>
                   </div>
-                  <div className="text-lg font-semibold text-ink">{liveRendered}</div>
+                  <div lang="ko" className="text-lg font-semibold text-ink">{liveRendered}</div>
                   {liveQa.length === 0 ? (
                     <div className="flex items-center gap-1.5 text-xs font-medium text-success">
                       <span>✓</span>
@@ -529,8 +487,10 @@ i18next
                   ) : (
                     <div className="space-y-1">
                       {liveQa.map((f, i) => (
-                        <div key={i} className="text-xs text-danger">
-                          ✕ {isKo ? '배포 차단' : 'Blocked'}: {f.message}
+                        <div key={i} className={f.severity === 'error' ? 'text-xs text-danger' : 'text-xs text-warning'}>
+                          {f.severity === 'error'
+                            ? (isKo ? '✕ 배포 차단' : '✕ Blocked')
+                            : (isKo ? '⚠ 경고' : '⚠ Warning')} · {formatQaFinding(f, locale)}
                         </div>
                       ))}
                     </div>
@@ -545,6 +505,7 @@ i18next
                     </Badge>
                   </div>
                   <div
+                    lang={sampleGlobalLocale.startsWith('ar') ? 'ar' : 'en'}
                     dir={globalDir}
                     className="text-lg font-semibold text-ink"
                   >
@@ -560,7 +521,7 @@ i18next
             </Card>
 
             {/* Dark Code Surface (Stripe / Resend signature) */}
-            <div className="lp-code-surface flex flex-col justify-between rounded-xl p-5 lg:col-span-6">
+            <div className="lp-code-surface flex min-w-0 flex-col justify-between rounded-xl p-5 lg:col-span-6">
               <div>
                 <div className="flex items-center justify-between border-b border-white/10 pb-3">
                   <div className="flex items-center gap-2">
@@ -579,8 +540,8 @@ i18next
                     {copied ? (isKo ? '✓ 복사됨' : '✓ Copied') : isKo ? '코드 복사' : 'Copy'}
                   </button>
                 </div>
-                <pre className="mt-4 overflow-x-auto font-mono text-xs leading-relaxed text-zinc-200">
-                  {activeSnippet}
+                <pre role="region" tabIndex={0} aria-label={sdkTab === 'react' ? 'App.tsx' : 'i18n.ts'} className="mt-4 overflow-x-auto font-mono text-xs leading-relaxed text-zinc-200">
+                  <code>{activeSnippet}</code>
                 </pre>
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3 text-[11px] text-zinc-400">
