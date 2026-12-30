@@ -1,0 +1,68 @@
+# AGENTS.md — LingoPulse
+
+This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, translation QA, and copy A/B testing platform with $0 per-seat pricing.
+
+## Live URLs & Published Packages
+
+- **Dashboard & Free JSON QA Checker:** https://lingopulse.proveailab.dev/
+- **API (Cloudflare Workers):** https://lingopulse-api.proveailab.dev
+- **Edge CDN (Cloudflare R2):** https://lingopulse-cdn.proveailab.dev
+- **Repository:** https://github.com/prove-ability/lingopulse (`main` branch)
+- **npm packages (currently `v0.2.0`, MIT):**
+  - `@lingopulse/core`
+  - `@lingopulse/react`
+  - `@lingopulse/i18next-adapter`
+- **Disquiet product page:** https://disquiet.io/products/lingopulse
+
+## Monorepo Layout
+
+- `packages/core` — `@lingopulse/core`: zero-dependency runtime (BCP 47 fallback chains, `Intl.PluralRules`, RTL detection, Korean particle/조사 engine, QA rules, FNV-1a bucketing, two-proportion Z-test).
+- `packages/react` — `@lingopulse/react`: `CopyProvider` (`ssrSafe: true` by default), `useT`, `<T />` (`checkOverflow`, `trackClick`), `InContextOverlay`.
+- `packages/i18next-adapter` — `@lingopulse/i18next-adapter`: drop-in `i18next` backend plugin.
+- `packages/db` — Drizzle ORM schema & `schema.sql` for Neon PostgreSQL (16 tables).
+- `apps/api` — Hono API on Cloudflare Workers (`wrangler.toml`, R2 binding `BUNDLES` → `lingopulse-bundles`, Neon Postgres via `@neondatabase/serverless`).
+- `apps/dashboard` — Vite + React 19 + Tailwind CSS v4 SPA (`wrangler.jsonc`, static assets deployed to `lingopulse-dashboard`), self-dogfooding `@lingopulse/react` with 6-language UI + 32 regional locale presets.
+- `apps/demo` — Sample React consumer app.
+- `docs/` — Reference specs (`product-plan.md`, `phase1-spec.md`, `design-system.md`, `launch-kit.md`, `marketing-automation.md`).
+
+## Tooling, Build, Test & Deploy Commands
+
+- **Toolchain:** Node `>=22.0.0`, `pnpm@12.30.1`, TypeScript `7.1.2` (Go-native `tsc` with `--emitDeclarationOnly` for SDK packages), Vitest `5.1.2`, Husky pre-push hook (`pnpm typecheck && pnpm test`).
+- **Standard verification order** (build packages first so workspace declarations are fresh):
+  ```bash
+  pnpm build
+  pnpm typecheck
+  pnpm test
+  ```
+- **Local dev:**
+  - API: `pnpm --filter @lingopulse/api dev`
+  - Dashboard: `pnpm --filter @lingopulse/dashboard dev`
+- **Deploy:**
+  - API Worker: `pnpm --filter @lingopulse/api deploy`
+  - Dashboard SPA: `pnpm --filter @lingopulse/dashboard build` then `wrangler deploy` in `apps/dashboard`
+  - Publish SDKs to npm: `pnpm publish:sdk` (bump versions in `packages/core`, `packages/react`, `packages/i18next-adapter` first)
+
+## Engineering Rules & Invariants
+
+1. **Zero runtime deps in `@lingopulse/core`:** Keep `packages/core` dependency-free, Node `>=18` compatible, dual ESM + CJS via `tsup` + native `tsc --emitDeclarationOnly`.
+2. **Next.js App Router safety in `@lingopulse/react`:** Preserve `'use client'` banners in bundled outputs and keep `ssrSafe: true` as the default to prevent hydration mismatches.
+3. **Immutable OTA rollback model:** Never mutate published content-hashed JSON bundles in R2; rollbacks must only update `manifest.json`.
+4. **Release-blocking QA:** Preserve `HTTP 422` validation when required `{placeholder}` variables are missing across locales.
+5. **Secrets hygiene:** Never read, print, or commit `.env.local` or `apps/api/.dev.vars`.
+6. **Before pushing:** Husky runs `pnpm typecheck && pnpm test` on `pre-push`. Always run `pnpm build && pnpm typecheck && pnpm test` after cross-package changes.
+
+## Current Project Handoff State (as of 2026-12-30)
+
+### Already Completed
+- Full MVP deployed (Cloudflare Workers API, R2 CDN, Neon Postgres, Cloudflare Workers static dashboard).
+- SDK `v0.2.0` published to npm (`@lingopulse/core`, `@lingopulse/react`, `@lingopulse/i18next-adapter`).
+- 6-language global UI, 32 regional locale presets, SEO/OG/favicons/webmanifest, accessibility improvements, Husky pre-push hook, and TypeScript `7.1.2` upgrade all merged on `main`.
+
+### Active Launch & Product Priorities
+- **Launch milestones:**
+  - Disquiet (`https://disquiet.io/products/lingopulse`): still `승인 대기중` as of 2026-12-30; once approved, publish the first Makerlog.
+  - **2027-01-02 (Sat):** GeekNews (`https://news.hada.io/write`) 7-day new-account posting restriction lifts → Show GN + Show HN + Reddit launch day. *(Note: when posting Show HN, update the older limitation note — the dashboard now has 6-language UI rather than Korean-only.)*
+- **Next engineering roadmap candidates:**
+  1. **`v0.3` CLI (`@lingopulse/cli`):** `init` / `pull` / `push` for syncing local i18n JSON files and CI/CD workflows (most requested developer workflow for Show HN).
+  2. **Monetization (`Polar.sh`):** Plan gating & billing integration (intentionally disabled during Early Access).
+  3. **Launch polish / feedback fixes:** Rapid bugfixes and DX improvements from Early Access users after the 2027-01-02 launch.
