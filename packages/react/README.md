@@ -17,7 +17,7 @@ export function App() {
       applyMode="next-load"
       cdnBaseUrl="https://lingopulse-cdn.proveailab.dev"
       apiBaseUrl="https://lingopulse-api.proveailab.dev"
-      fallback={{ ko: { common: { 'checkout.cta': '{planName} {planName|으로/로} 시작하기' } } }}
+      fallback={{ ko: { common: { 'checkout.cta': '{planName}{planName|으로/로} 시작하기' } } }}
     >
       <button>
         <T id="checkout.cta" values={{ planName: '프로' }} trackClick checkOverflow />

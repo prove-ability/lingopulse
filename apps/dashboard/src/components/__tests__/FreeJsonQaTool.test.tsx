@@ -3,6 +3,20 @@ import { describe, expect, it } from 'vitest';
 import { FreeJsonQaTool } from '../FreeJsonQaTool.js';
 
 describe('FreeJsonQaTool sample', () => {
+  it.each([
+    ['zh-Hans', '免费工具', '目标语言', '3 个键', '2 个错误', '1 条警告', '占位符缺失', '复制'],
+    ['zh-Hant', '免費工具', '目標語言', '3 個鍵', '2 個錯誤', '1 則警告', '缺少預留位置', '複製'],
+  ] as const)('renders Chinese controls, counts and diagnostics in %s', (locale, ...labels) => {
+    const html = renderToStaticMarkup(<FreeJsonQaTool locale={locale} onStartAuth={() => {}} />);
+    for (const label of labels) expect(html).toContain(label);
+    expect(html).toContain(`lang="${locale}"`);
+    expect(html).toContain('>zh-Hans</button>');
+    expect(html).toContain('>zh-Hant</button>');
+    expect(html).toContain('{amount}');
+    expect(html).toContain('{planName}{planName|으로/로}');
+    expect(html).not.toMatch(/Missing or changed|Reset sample|필수 변수/);
+  });
+
   it.each(['en', 'ko'] as const)('renders the three expected findings in %s', (locale) => {
     const html = renderToStaticMarkup(<FreeJsonQaTool locale={locale} onStartAuth={() => {}} />);
     const summary =

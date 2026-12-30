@@ -1,0 +1,27 @@
+{
+  "name": "@lingopulse/cli",
+  "version": "0.3.0",
+  "description": "Sync local translation JSON with LingoPulse projects",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/prove-ability/lingopulse.git",
+    "directory": "packages/cli"
+  },
+  "type": "module",
+  "engines": { "node": ">=22.0.0" },
+  "bin": { "lingopulse": "./dist/bin.js" },
+  "files": ["dist", "README.md"],
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/bin.js', 0o755)\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@lingopulse/core": "workspace:^",
+    "jsonc-parser": "^3.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}

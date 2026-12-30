@@ -24,6 +24,7 @@ import {
   requireProjectSecret,
   type AuthVariables,
 } from '../lib/auth.js';
+import { checkedImport, validCheckedImport } from '../lib/checkedImport.js';
 import { createDb } from '../lib/db.js';
 import {
   maskSlackWebhookUrl,
@@ -662,6 +663,42 @@ projectRoutes.delete(
   if (!archived) return c.json({ ok: false, error: 'String key not found' }, 404);
   return c.json({ ok: true, archivedId: archived.id });
 });
+
+/** Conditional, file-atomic import for CLI users. Never falls back to the dashboard upsert. */
+projectRoutes.post(
+  '/:projectId/import/checked',
+  requireProjectRole('owner', 'admin', 'editor'),
+  async (c) => {
+    const body = await c.req.json<unknown>().catch(() => null);
+    if (!validCheckedImport(body)) {
+      return c.json({ ok: false, error: 'Invalid locale, namespace or changes' }, 400);
+    }
+    try {
+      const result = await checkedImport(
+        createDb(c.env.DATABASE_URL), c.req.param('projectId'), body,
+        c.get('authUser')?.userId ?? null
+      );
+      if (!result) return c.json({ ok: false, error: 'Project not found' }, 404);
+      if (!result.supported) return c.json({ ok: false, error: 'Unsupported locale' }, 400);
+      const { conflicts, invalid, created, updated } = result;
+      if (conflicts.length) {
+        return c.json({ ok: false, error: 'Archived or changed keys', conflicts }, 409);
+      }
+      if (invalid.length) {
+        return c.json({ ok: false, error: 'Missing source or required placeholders', keys: invalid }, 422);
+      }
+      return c.json({ ok: true, created, updated });
+    } catch (error) {
+      // Never echo database diagnostics, which may include translation contents.
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      if (code === '23505' || code === '40001' || code === '40P01') {
+        return c.json({ ok: false, error: 'Concurrent change, refresh and retry', conflicts: [] }, 409);
+      }
+      if (code === '54000') return c.json({ ok: false, error: 'Key too large' }, 400);
+      return c.json({ ok: false, error: 'Failed to import translations' }, 500);
+    }
+  }
+);
 
 interface ImportBody {
   locale: string;

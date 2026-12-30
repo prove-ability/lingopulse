@@ -1,7 +1,27 @@
 import { useState } from 'react';
+import { formatQaFinding, useDashboardCopy } from '../lib/dashboardMessages';
 import type { QaFinding } from '@lingopulse/core';
 import type { QaIssueRecord, StringItem } from '../lib/api';
 import { Badge, Button, Card, CardHeader, Input } from './ui';
+
+const QA_LABELS = {
+  ko: {
+    placeholder_mismatch: '변수 누락', glossary_violation: '용어집 위반',
+    length_overflow: '길이 초과', korean_josa: '한국어 조사',
+  },
+  en: {
+    placeholder_mismatch: 'Missing placeholder', glossary_violation: 'Glossary',
+    length_overflow: 'Text length', korean_josa: 'Korean particle',
+  },
+  'zh-Hans': {
+    placeholder_mismatch: '缺少占位符', glossary_violation: '术语不一致',
+    length_overflow: '文本过长', korean_josa: '韩语助词',
+  },
+  'zh-Hant': {
+    placeholder_mismatch: '缺少預留位置', glossary_violation: '術語不一致',
+    length_overflow: '文字過長', korean_josa: '韓語助詞',
+  },
+};
 
 interface QaTabProps {
   items: StringItem[];
@@ -33,6 +53,7 @@ export function QaTab({
   onLaunchInContext,
   onUpdateIssueStatus,
 }: QaTabProps) {
+  const { t, locale } = useDashboardCopy();
   const [targetUrl, setTargetUrl] = useState('');
 
   const allFindings: FlattenedFinding[] = items.flatMap((item) =>
@@ -65,14 +86,15 @@ export function QaTab({
     <div className="space-y-6">
       <Card tone="brand">
         <CardHeader
-          title="웹 인컨텍스트 라이브 편집 세션 열기"
-          description="30분 만료 HMAC 서명 토큰을 발급해 대상 웹 화면 위에서 <T /> 문구를 클릭해 바로 수정합니다."
+          title={t('qa.title')}
+          description={t('qa.description')}
         />
         <div className="mt-4 flex flex-wrap gap-2">
           <Input
             value={targetUrl}
             onChange={(e) => setTargetUrl(e.target.value)}
-            placeholder="https://your-app.com/ 또는 http://127.0.0.1:5174/"
+            aria-label={t('qa.url')}
+            placeholder={t('qa.url')}
             className="flex-1 font-mono text-xs"
           />
           <Button
@@ -80,19 +102,19 @@ export function QaTab({
             disabled={busy || !targetUrl.trim()}
             onClick={() => void onLaunchInContext(targetUrl.trim())}
           >
-            라이브 편집 열기 ↗
+            {t('qa.open')}
           </Button>
         </div>
       </Card>
 
       <Card>
         <CardHeader
-          title={`1. 실제 화면 DOM 잘림 (dom_overflow) 리포트 (${persistedIssues.length}건)`}
-          description="SDK checkOverflow가 수집한 실제 브라우저 텍스트 넘침 이슈입니다."
+          title={t('qa.overflow', { count: persistedIssues.length })}
+          description={t('qa.overflowDescription')}
         />
         {persistedIssues.length === 0 ? (
           <p className="mt-3 text-sm text-success">
-            ✓ SDK에서 보고된 미해결 DOM 잘림 이슈가 없습니다.
+            {t('qa.noOverflow')}
           </p>
         ) : (
           <div className="mt-4 space-y-2">
@@ -107,7 +129,7 @@ export function QaTab({
                   </span>
                   {typeof issue.metadata?.occurrences === 'number' &&
                     issue.metadata.occurrences > 1 && (
-                      <Badge tone="warning">×{issue.metadata.occurrences}회</Badge>
+                      <Badge tone="warning">×{issue.metadata.occurrences}</Badge>
                     )}
                   <span className="text-ink">
                     scrollWidth {String(issue.metadata?.scrollWidth ?? '?')}px &gt; clientWidth{' '}
@@ -124,17 +146,19 @@ export function QaTab({
                     size="xs"
                     variant="success"
                     disabled={busy}
+                    aria-label={`${t('qa.resolve')} · ${issue.namespace}:${issue.key} (${issue.locale})`}
                     onClick={() => void onUpdateIssueStatus(issue.id, 'resolved')}
                   >
-                    해결
+                    {t('qa.resolve')}
                   </Button>
                   <Button
                     size="xs"
                     variant="secondary"
                     disabled={busy}
+                    aria-label={`${t('qa.ignore')} · ${issue.namespace}:${issue.key} (${issue.locale})`}
                     onClick={() => void onUpdateIssueStatus(issue.id, 'ignored')}
                   >
-                    무시
+                    {t('qa.ignore')}
                   </Button>
                 </div>
               </div>
@@ -145,11 +169,11 @@ export function QaTab({
 
       <Card>
         <CardHeader
-          title={`2. 배포 차단 이슈 — 변수(Placeholder) 누락 (${blockingErrors.length}건)`}
+          title={t('qa.blocking', { count: blockingErrors.length })}
         />
         {blockingErrors.length === 0 ? (
           <p className="mt-3 text-sm text-success">
-            ✓ 모든 번역의 필수 변수가 정상 유지되고 있습니다.
+            {t('qa.noBlocking')}
           </p>
         ) : (
           <ul className="mt-4 space-y-2 text-xs text-danger">
@@ -158,7 +182,7 @@ export function QaTab({
                 key={entry.id}
                 className="rounded-lg border border-danger/30 bg-rose-500/10 px-3 py-2 font-mono"
               >
-                {entry.key} ({entry.locale}) — {entry.finding.message}
+                {entry.key} ({entry.locale}) — {formatQaFinding(entry.finding, locale)}
               </li>
             ))}
           </ul>
@@ -167,11 +191,11 @@ export function QaTab({
 
       <Card>
         <CardHeader
-          title={`3. 품질 경고 — 용어집 · 길이 초과 · 한국어 조사 (${warnings.length}건)`}
+          title={t('qa.warnings', { count: warnings.length })}
         />
         {warnings.length === 0 ? (
           <p className="mt-3 text-sm text-success">
-            ✓ 용어집 위반, 길이 초과, 한국어 조사 경고가 없습니다.
+            {t('qa.noWarnings')}
           </p>
         ) : (
           <ul className="mt-4 space-y-2 text-xs">
@@ -184,10 +208,10 @@ export function QaTab({
                   <span className="font-mono font-semibold text-warning">
                     {entry.key} ({entry.locale})
                   </span>
-                  <span className="ml-2 text-ink">{entry.finding.message}</span>
+                  <span className="ml-2 text-ink">{formatQaFinding(entry.finding, locale)}</span>
                 </div>
                 <Badge tone="warning" className="font-mono text-[10px]">
-                  {entry.finding.type}
+                  {QA_LABELS[locale][entry.finding.type]}
                 </Badge>
               </li>
             ))}
@@ -197,7 +221,7 @@ export function QaTab({
 
       <Card>
         <CardHeader
-          title={`4. 미번역 로케일 (${missingTranslations.length}건) & SDK 미관측 키 (${unseenKeys.length}건)`}
+          title={t('qa.missing', { missing: missingTranslations.length, unseen: unseenKeys.length })}
         />
         {missingTranslations.length > 0 && (
           <ul className="mt-4 space-y-1.5 text-xs text-warning">
@@ -206,7 +230,7 @@ export function QaTab({
                 key={m.id}
                 className="rounded-lg border border-warning/25 bg-amber-500/10 px-3 py-1.5 font-mono"
               >
-                {m.key} → `{m.locale}` 번역 비어 있음
+                {m.key} → {m.locale} · {t('qa.untranslated')}
               </li>
             ))}
           </ul>

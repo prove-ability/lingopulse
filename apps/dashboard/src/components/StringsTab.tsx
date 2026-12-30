@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { uiError, useDashboardCopy } from '../lib/dashboardMessages';
 import { getLocaleDirection, interpolate } from '@lingopulse/core';
 import type { StringItem } from '../lib/api';
 import { Badge, Button, Card, Input, Select, TextArea } from './ui';
@@ -24,6 +25,13 @@ interface StringsTabProps {
 
 type FilterMode = 'all' | 'untranslated' | 'qa';
 
+const IMPORT_COPY = {
+  ko: { example: '{planName}{planName|으로/로} 시작하기', failed: '문구를 가져오지 못했습니다.' },
+  en: { example: 'Start with {planName}', failed: 'Could not import strings.' },
+  'zh-Hans': { example: '开始使用 {planName}', failed: '无法导入文案。' },
+  'zh-Hant': { example: '開始使用 {planName}', failed: '無法匯入文案。' },
+};
+
 /**
  * Live Neon DB string editor with search, untranslated/QA filtering, 1-click starter seeder,
  * Korean josa live preview, and RTL-aware locale inputs.
@@ -37,6 +45,7 @@ export function StringsTab({
   onImportJson,
   onSeedSample,
 }: StringsTabProps) {
+  const { t, locale } = useDashboardCopy();
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [newNs, setNewNs] = useState('common');
   const [newKey, setNewKey] = useState('');
@@ -49,9 +58,7 @@ export function StringsTab({
   const [showImport, setShowImport] = useState(false);
   const [importLocale, setImportLocale] = useState(locales[0] ?? 'ko');
   const [importNs, setImportNs] = useState('common');
-  const [importText, setImportText] = useState(
-    '{\n  "checkout": {\n    "cta": "{planName}{planName|으로/로} 시작하기"\n  },\n  "nav": {\n    "pricing": "요금제"\n  }\n}'
-  );
+  const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [samplePlan, setSamplePlan] = useState('프로');
 
@@ -114,7 +121,8 @@ export function StringsTab({
     try {
       const parsed = JSON.parse(importText) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('JSON 최상위는 객체({ ... })여야 합니다.');
+        setImportError(t('strings.jsonObject'));
+        return;
       }
       await onImportJson({
         locale: importLocale,
@@ -123,7 +131,7 @@ export function StringsTab({
       });
       setShowImport(false);
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'JSON 파싱 실패');
+      setImportError(err instanceof SyntaxError ? t('strings.invalidJson') : uiError(err, locale, IMPORT_COPY[locale].failed));
     }
   }
 
@@ -149,36 +157,39 @@ export function StringsTab({
     });
   }, [items, locales, searchQuery, filterMode]);
 
-  const firstKo = items[0]
-    ? getDraftValue(items[0], 'ko') || '{planName}{planName|으로/로} 시작하기'
-    : '{planName}{planName|으로/로} 시작하기';
+  const previewItem = items.find((item) => getDraftValue(item, 'ko').includes('{planName|'));
+  const previewTemplate = previewItem
+    ? getDraftValue(previewItem, 'ko')
+    : IMPORT_COPY.ko.example;
 
   return (
     <section className="space-y-5">
       <Card className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs text-ink-muted">
-            한국어 조사 미리보기 (
+          <label htmlFor="sample-plan" className="text-xs text-ink-muted">
+            {t('strings.preview')} (
             <code className="rounded bg-elevated px-1 py-0.5 font-mono text-[11px] text-ink">
               planName
             </code>
             ):
-          </span>
+          </label>
           <Input
+            id="sample-plan"
+            lang="ko"
             value={samplePlan}
             onChange={(e) => setSamplePlan(e.target.value)}
             className="w-28 py-1 text-xs"
           />
-          <span className="text-xs font-semibold text-brand">
-            → {interpolate(firstKo, { planName: samplePlan }, 'ko')}
+          <span lang="ko" className="text-xs font-semibold text-brand">
+            → {interpolate(previewTemplate, { planName: samplePlan }, 'ko')}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="xs" disabled={busy} onClick={() => void onSeedSample()}>
-            샘플 5개 채우기
+            {t('strings.seed')}
           </Button>
-          <Button variant="secondary" size="xs" onClick={() => setShowImport((v) => !v)}>
-            {showImport ? 'JSON 임포트 닫기' : 'i18next JSON 일괄 임포트'}
+          <Button variant="secondary" size="xs" aria-expanded={showImport} onClick={() => setShowImport((v) => !v)}>
+            {showImport ? t('strings.closeImport') : t('strings.openImport')}
           </Button>
         </div>
       </Card>
@@ -186,8 +197,9 @@ export function StringsTab({
       {showImport && (
         <Card tone="brand">
           <form onSubmit={handleImportSubmit} className="space-y-3">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Select
+                aria-label={t('strings.locale')}
                 value={importLocale}
                 onChange={(e) => setImportLocale(e.target.value)}
                 className="w-32 py-1.5 text-xs"
@@ -201,19 +213,22 @@ export function StringsTab({
               <Input
                 value={importNs}
                 onChange={(e) => setImportNs(e.target.value)}
-                placeholder="namespace (예: common)"
+                aria-label={t('strings.namespace')}
+                placeholder={t('strings.namespace')}
                 className="w-40 py-1.5 text-xs"
               />
             </div>
             <TextArea
               rows={7}
+              aria-label={t('strings.json')}
+              placeholder={JSON.stringify({ checkout: { cta: IMPORT_COPY[locale].example } })}
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               className="font-mono text-xs"
             />
-            {importError && <p className="text-xs text-danger">{importError}</p>}
-            <Button type="submit" size="sm" disabled={busy}>
-              Neon DB에 일괄 임포트
+            {importError && <p role="alert" className="text-xs text-danger">{importError}</p>}
+            <Button type="submit" size="sm" disabled={busy || !importText.trim()}>
+              {t('strings.import')}
             </Button>
           </form>
         </Card>
@@ -222,15 +237,17 @@ export function StringsTab({
       <Card className="p-4">
         <form onSubmit={handleAddSubmit} className="grid gap-2 md:grid-cols-12">
           <Input
+            aria-label={t('strings.namespace')}
             value={newNs}
             onChange={(e) => setNewNs(e.target.value)}
-            placeholder="ns"
+            placeholder={t('strings.namespace')}
             className="py-1.5 text-xs md:col-span-2"
           />
           <Input
             value={newKey}
             onChange={(e) => setNewKey(e.target.value)}
-            placeholder="새 키 (예: hero.title)"
+            aria-label={t('strings.newKey')}
+            placeholder={t('strings.newKey')}
             className="py-1.5 font-mono text-xs md:col-span-3"
             required
           />
@@ -238,9 +255,11 @@ export function StringsTab({
             <Input
               key={loc}
               dir={getLocaleDirection(loc)}
+              lang={loc}
               value={newValues[loc] ?? ''}
               onChange={(e) => setNewValues((p) => ({ ...p, [loc]: e.target.value }))}
-              placeholder={`${loc} 문구`}
+              aria-label={t('strings.copy', { locale: loc })}
+              placeholder={t('strings.copy', { locale: loc })}
               className="py-1.5 text-xs md:col-span-3"
             />
           ))}
@@ -251,12 +270,13 @@ export function StringsTab({
             disabled={busy}
             className="md:col-span-1"
           >
-            추가
+            {t('strings.add')}
           </Button>
           <Input
             value={newContext}
             onChange={(e) => setNewContext(e.target.value)}
-            placeholder="선택: 맥락 메모 (예: 결제 메인 버튼, 최대 12자)"
+            aria-label={t('strings.context')}
+            placeholder={t('strings.context')}
             className="py-1 text-xs md:col-span-12"
           />
         </form>
@@ -267,20 +287,22 @@ export function StringsTab({
         <Input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="키 이름, 네임스페이스, 번역 문구 검색..."
+          aria-label={t('strings.search')}
+          placeholder={t('strings.search')}
           className="max-w-sm py-1.5 text-xs"
         />
         <div className="inline-flex rounded-lg border border-line bg-elevated p-0.5 text-xs">
           {(
             [
-              { id: 'all', label: `전체 (${items.length})` },
-              { id: 'untranslated', label: '미번역만' },
-              { id: 'qa', label: 'QA 이슈만' },
+              { id: 'all', label: t('strings.all', { count: items.length }) },
+              { id: 'untranslated', label: t('strings.untranslated') },
+              { id: 'qa', label: t('strings.qa') },
             ] as const
           ).map((f) => (
             <button
               key={f.id}
               type="button"
+              aria-pressed={filterMode === f.id}
               onClick={() => setFilterMode(f.id)}
               className={`cursor-pointer rounded-md px-3 py-1 font-medium transition-colors ${
                 filterMode === f.id
@@ -296,11 +318,11 @@ export function StringsTab({
 
       <Card as="div" padded={false} className="overflow-x-auto">
         <table className="w-full text-left text-sm">
-          <caption className="sr-only">프로젝트 다국어 문구 목록</caption>
+          <caption className="sr-only">{t('strings.caption')}</caption>
           <thead className="border-b border-line bg-elevated text-[11px] uppercase tracking-wider text-ink-muted">
             <tr>
               <th scope="col" className="px-4 py-3 font-medium">
-                Key / 맥락
+                {t('strings.key')}
               </th>
               {locales.map((loc) => (
                 <th scope="col" key={loc} className="px-4 py-3 font-medium">
@@ -313,7 +335,7 @@ export function StringsTab({
                 </th>
               ))}
               <th scope="col" className="px-4 py-3 text-right font-medium">
-                작업
+                {t('strings.actions')}
               </th>
             </tr>
           </thead>
@@ -324,15 +346,14 @@ export function StringsTab({
                   {items.length === 0 ? (
                     <div className="space-y-3">
                       <p className="text-sm text-ink-muted">
-                        아직 등록된 문구가 없습니다. 다국어 샘플 5개로 10초 만에 OTA 배포와 QA를
-                        체험해 보세요!
+                        {t('strings.empty')}
                       </p>
                       <Button size="sm" disabled={busy} onClick={() => void onSeedSample()}>
-                        샘플 문구 5개 1클릭 채우기 →
+                        {t('strings.seedLink')}
                       </Button>
                     </div>
                   ) : (
-                    <p className="text-sm text-ink-faint">검색/필터 조건에 맞는 문구가 없습니다.</p>
+                    <p className="text-sm text-ink-faint">{t('strings.noResults')}</p>
                   )}
                 </td>
               </tr>
@@ -365,13 +386,15 @@ export function StringsTab({
                         <td key={loc} className="px-4 py-3 align-top">
                           <Input
                             dir={getLocaleDirection(loc)}
+                            lang={loc}
+                            aria-label={`${item.namespace}:${item.key} (${loc})`}
                             value={getDraftValue(item, loc)}
                             onChange={(e) => setDraftValue(item.id, loc, e.target.value)}
                             className={`min-w-44 py-1.5 text-sm ${missing ? 'border-danger' : ''}`}
                           />
                           {missing && (
                             <div className="mt-1 text-[11px] font-medium text-danger">
-                              누락 변수: {missing.join(', ')}
+                              {t('strings.missing')}: {missing.join(', ')}
                             </div>
                           )}
                         </td>
@@ -382,17 +405,19 @@ export function StringsTab({
                         <Button
                           size="xs"
                           disabled={busy || !isDirty}
+                          aria-label={`${t('strings.save')} · ${item.namespace}:${item.key}`}
                           onClick={() => void handleRowSave(item)}
                         >
-                          저장
+                          {t('strings.save')}
                         </Button>
                         <Button
                           size="xs"
                           variant="danger"
                           disabled={busy}
+                          aria-label={`${t('strings.archive')} · ${item.namespace}:${item.key}`}
                           onClick={() => void onArchiveString(item.id)}
                         >
-                          삭제
+                          {t('strings.archive')}
                         </Button>
                       </div>
                     </td>

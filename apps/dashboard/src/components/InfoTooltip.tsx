@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDashboardCopy } from '../lib/dashboardMessages';
 
 interface InfoTooltipProps {
   text: string;
@@ -11,7 +12,8 @@ interface InfoTooltipProps {
  * Satisfies WCAG 1.4.13 (Escape-dismissible, hoverable, persistent) and syncs `aria-expanded`
  * from the popover's `toggle` event.
  */
-export function InfoTooltip({ text, label = '자세한 설명 보기' }: InfoTooltipProps) {
+export function InfoTooltip({ text, label }: InfoTooltipProps) {
+  const { t } = useDashboardCopy();
   const id = useId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -41,14 +43,12 @@ export function InfoTooltip({ text, label = '자세한 설명 보기' }: InfoToo
     <span className="relative inline-flex items-center align-middle">
       <button
         type="button"
-        aria-label={label}
+        aria-label={label ? `${t('app.help')} · ${label}` : t('app.help')}
         aria-expanded={expanded}
         aria-controls={id}
-        {...({
-          popovertarget: id,
-          popovertargetaction: 'toggle',
-          interestfor: id,
-        } as Record<string, string>)}
+        popoverTarget={id}
+        popoverTargetAction="show"
+        {...({ interestfor: id } as Record<string, string>)}
         className="ml-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-line-strong text-[10px] font-bold text-ink-muted transition-colors hover:border-brand hover:text-brand cursor-pointer"
       >
         ?

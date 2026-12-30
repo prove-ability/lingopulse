@@ -18,11 +18,11 @@ const client = new LingoPulseClient({
   cdnBaseUrl: 'https://lingopulse-cdn.proveailab.dev',
   apiBaseUrl: 'https://lingopulse-api.proveailab.dev',
   fallback: {
-    ko: { common: { 'checkout.cta': '{planName} {planName|으로/로} 시작하기' } },
+    ko: { common: { 'checkout.cta': '{planName}{planName|으로/로} 시작하기' } },
   },
 });
 
 await client.load();
-client.t('checkout.cta', { planName: '프로' }); // "프로 로 시작하기"
-client.t('checkout.cta', { planName: '팀플랜' }); // "팀플랜 으로 시작하기"
+client.t('checkout.cta', { planName: '프로' }); // "프로로 시작하기"
+client.t('checkout.cta', { planName: '팀플랜' }); // "팀플랜으로 시작하기"
 ```

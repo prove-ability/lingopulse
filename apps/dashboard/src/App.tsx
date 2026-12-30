@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CopyProvider } from '@lingopulse/react';
+import { APP_COPY, uiError, useDashboardCopy } from './lib/dashboardMessages';
 import type { EnvironmentName } from '@lingopulse/core';
 import { ConnectPanel } from './components/ConnectPanel';
 import { ExperimentsTab } from './components/ExperimentsTab';
@@ -37,20 +39,40 @@ const SESSION_BASE_KEY = 'lp_dashboard_base_url';
 const DEFAULT_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
 
-const NAV_ITEMS: Array<{ id: Tab; ko: string; en: string }> = [
-  { id: 'strings', ko: '문구 & 번역 (A)', en: 'Strings & Copy (A)' },
-  { id: 'qa', ko: 'QA 센터 (B)', en: 'QA Center (B)' },
-  { id: 'experiments', ko: '실험실 (C)', en: 'Experiments (C)' },
-  { id: 'glossary', ko: '용어집 & AI 규칙', en: 'Glossary & AI' },
-  { id: 'settings', ko: '언어 · 릴리스 · 키', en: 'Locales · Releases · Keys' },
-];
+const NAV_ITEMS = ['strings', 'qa', 'experiments', 'glossary', 'settings'] as const;
+const offlineNoopFetch: typeof fetch = async () => new Response(null, { status: 304 });
 
 export function App() {
   const [uiLocale, setUiLocale] = useState<UiLocale>(() => detectInitialUiLocale());
-  const isKo = uiLocale === 'ko';
+
+  return (
+    <CopyProvider
+      project="lingopulse-landing"
+      publishableKey="pk_live_dogfood"
+      locale={uiLocale}
+      defaultLocale="en"
+      namespaces={['landing', 'dashboard']}
+      fallback={APP_COPY}
+      seenSampleRate={0}
+      fetchImpl={offlineNoopFetch}
+    >
+      <AppContent uiLocale={uiLocale} setUiLocale={setUiLocale} />
+    </CopyProvider>
+  );
+}
+
+function AppContent({
+  uiLocale,
+  setUiLocale,
+}: {
+  uiLocale: UiLocale;
+  setUiLocale: (locale: UiLocale) => void;
+}) {
+  const { t, locale } = useDashboardCopy();
 
   function handleSwitchUiLocale(next: UiLocale) {
     setUiLocale(next);
+    setBanner((current) => current && 'loadError' in current ? current : null);
     saveUiLocale(next);
   }
 
@@ -86,7 +108,9 @@ export function App() {
   const [experiments, setExperiments] = useState<ExperimentRecord[]>([]);
   const [members, setMembers] = useState<OrgMemberRecord[]>([]);
   const [busy, setBusy] = useState(false);
-  const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [banner, setBanner] = useState<
+    { kind: 'ok' | 'err'; text: string } | { kind: 'err'; loadError: unknown } | null
+  >(null);
 
   const client = useMemo(
     () => new LingoPulseApiClient({ token, baseUrl: apiBaseUrl }),
@@ -97,6 +121,11 @@ export function App() {
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
   );
+
+  const pageLanguage = legalDoc ? 'ko' : connected && selectedProject ? locale : uiLocale;
+  useEffect(() => {
+    document.documentElement.lang = pageLanguage;
+  }, [pageLanguage]);
 
   const activeRelease = useMemo(
     () => releases.find((r) => r.isActive) ?? null,
@@ -135,11 +164,10 @@ export function App() {
         setQaIssues(q);
         setExperiments(exps);
         setMembers(mems);
+        setBanner((current) => current && 'loadError' in current ? null : current);
       } catch (err) {
-        setBanner({
-          kind: 'err',
-          text: err instanceof Error ? err.message : '프로젝트 데이터 로드 실패',
-        });
+        // Localize at render time. Changing language must not refetch the entire project.
+        setBanner({ kind: 'err', loadError: err });
       } finally {
         setBusy(false);
       }
@@ -283,9 +311,7 @@ export function App() {
       setProjects(list);
       setBanner({
         kind: 'ok',
-        text: isKo
-          ? `프로젝트 '${res.project.slug}' 생성 완료!`
-          : `Project '${res.project.slug}' created!`,
+        text: t('app.projectCreated', { slug: res.project.slug }),
       });
       return res;
     } finally {
@@ -301,19 +327,19 @@ export function App() {
       const res = await client.publishRelease(selectedProject.id, env);
       setBanner({
         kind: 'ok',
-        text: `${env} v${res.manifest.releaseVersion} 배포 완료! (R2 manifest 갱신됨)`,
+        text: t('app.published', { env, version: res.manifest.releaseVersion }),
       });
       await refreshProjectData(selectedProject.id, env);
     } catch (err) {
       if (err instanceof LingoPulseApiError && err.status === 422) {
         setBanner({
           kind: 'err',
-          text: `배포 차단 (422): 변수(placeholder) 누락 항목을 QA 센터에서 확인하세요.`,
+          text: t('app.blocked'),
         });
       } else {
         setBanner({
           kind: 'err',
-          text: err instanceof Error ? err.message : '배포 실패',
+          text: uiError(err, locale, t('app.publishFailed')),
         });
       }
     } finally {
@@ -403,8 +429,8 @@ export function App() {
   }
 
   return (
-    <div className="flex min-h-screen bg-canvas text-ink">
-      <aside className="flex w-64 shrink-0 flex-col justify-between border-r border-line bg-surface p-4">
+    <div className="flex min-h-screen flex-col lg:flex-row bg-canvas text-ink">
+      <aside className="flex w-full lg:w-64 shrink-0 flex-col justify-between border-r border-line bg-surface p-4">
         <div>
           <div className="mb-5 flex items-start justify-between">
             <div>
@@ -417,7 +443,7 @@ export function App() {
               <div className="mt-2 text-xs font-medium text-ink">{selectedProject.name}</div>
               <div className="font-mono text-[11px] text-ink-faint">
                 {selectedProject.slug} · {env} ·{' '}
-                {activeRelease ? `v${activeRelease.versionNumber}` : '미배포'}
+                {activeRelease ? `v${activeRelease.versionNumber}` : t('app.unpublished')}
               </div>
             </div>
           </div>
@@ -428,6 +454,7 @@ export function App() {
                 key={eName}
                 type="button"
                 onClick={() => setEnv(eName)}
+                aria-pressed={env === eName}
                 className={`flex-1 rounded-md py-1 font-medium transition cursor-pointer ${
                   env === eName
                     ? 'bg-surface text-ink shadow-xs'
@@ -439,20 +466,21 @@ export function App() {
             ))}
           </div>
 
-          <nav aria-label="Dashboard navigation" className="space-y-1">
+          <nav aria-label={t('app.navigation')} className="flex flex-wrap gap-1 lg:block lg:space-y-1">
             {NAV_ITEMS.map((item) => (
               <button
-                key={item.id}
+                key={item}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
-                  activeTab === item.id
+                onClick={() => setActiveTab(item)}
+                aria-current={activeTab === item ? 'page' : undefined}
+                className={`flex lg:w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
+                  activeTab === item
                     ? 'bg-brand-soft font-medium text-brand'
                     : 'text-ink-muted hover:bg-elevated hover:text-ink'
                 }`}
               >
-                <span>{isKo ? item.ko : item.en}</span>
-                {item.id === 'qa' && qaErrorCount > 0 && (
+                <span>{t(`nav.${item}`)}</span>
+                {item === 'qa' && qaErrorCount > 0 && (
                   <Badge tone="danger">{qaErrorCount}</Badge>
                 )}
               </button>
@@ -460,14 +488,14 @@ export function App() {
           </nav>
         </div>
 
-        <div className="space-y-2.5 border-t border-line pt-4">
+        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:block lg:space-y-2.5 border-t border-line pt-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-ink-faint">{isKo ? '언어' : 'UI'}</span>
-            <UiLocaleSelect value={uiLocale} onChange={handleSwitchUiLocale} />
+            <span className="text-[11px] text-ink-faint">{t('nav.language')}</span>
+            <UiLocaleSelect value={locale} dashboard onChange={handleSwitchUiLocale} />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-ink-faint">{isKo ? '테마' : 'Theme'}</span>
-            <ThemeToggle compact />
+            <span className="text-[11px] text-ink-faint">{t('nav.theme')}</span>
+            <ThemeToggle compact locale={locale} />
           </div>
           {currentUser && (
             <div className="truncate px-1 text-[11px] text-ink-muted">
@@ -483,7 +511,7 @@ export function App() {
               setShowGuide(true);
             }}
           >
-            ? 시작 가이드 보기
+            {t('app.guide')}
           </Button>
           <Button
             variant="ghost"
@@ -491,38 +519,35 @@ export function App() {
             className="w-full"
             onClick={() => setSelectedProjectId(null)}
           >
-            {isKo ? '← 프로젝트 전환' : '← Switch project'}
+            {t('nav.switch')}
           </Button>
           <Button variant="danger" size="xs" className="w-full" onClick={handleLogout}>
-            {isKo ? '로그아웃' : 'Log out'}
+            {t('nav.logout')}
           </Button>
         </div>
       </aside>
 
-      <main className="flex-1 overflow-x-hidden p-8">
+      <main className="min-w-0 flex-1 p-4 sm:p-8">
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-ink">
-              {(() => {
-                const activeNav = NAV_ITEMS.find((i) => i.id === activeTab);
-                return activeNav ? (isKo ? activeNav.ko : activeNav.en) : '';
-              })()}
+              {t(`nav.${activeTab}`)}
             </h1>
             <p className="mt-1 text-xs text-ink-muted">
               Neon PostgreSQL · Cloudflare R2 Edge CDN · Hono Workers API
             </p>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Button
               variant="secondary"
               size="sm"
               disabled={busy}
               onClick={() => void refreshProjectData(selectedProject.id, env)}
             >
-              새로고침
+              {t('app.refresh')}
             </Button>
             <Button size="sm" disabled={busy} onClick={() => void handlePublish()}>
-              {env} 배포 ({activeRelease ? `v${activeRelease.versionNumber + 1}` : 'v1'})
+              {t('app.publish', { env })}
             </Button>
           </div>
         </header>
@@ -543,7 +568,11 @@ export function App() {
 
         {banner && (
           <div className="mb-5">
-            <Banner kind={banner.kind}>{banner.text}</Banner>
+            <Banner kind={banner.kind}>
+              {'loadError' in banner
+                ? uiError(banner.loadError, locale, t('app.loadFailed'))
+                : banner.text}
+            </Banner>
           </div>
         )}
 
@@ -556,12 +585,12 @@ export function App() {
               setBusy(true);
               try {
                 await client.upsertString(selectedProject.id, input);
-                setBanner({ kind: 'ok', text: `저장됨: ${input.namespace}:${input.key}` });
+                setBanner({ kind: 'ok', text: t('app.saved', { key: `${input.namespace}:${input.key}` }) });
                 await refreshProjectData(selectedProject.id, env);
               } catch (err) {
                 setBanner({
                   kind: 'err',
-                  text: err instanceof Error ? err.message : '저장 실패',
+                  text: uiError(err, locale, t('app.saveFailed')),
                 });
               } finally {
                 setBusy(false);
@@ -571,7 +600,7 @@ export function App() {
               setBusy(true);
               try {
                 await client.archiveString(selectedProject.id, keyId);
-                setBanner({ kind: 'ok', text: '키가 아카이브되었습니다.' });
+                setBanner({ kind: 'ok', text: t('app.archived') });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -583,7 +612,7 @@ export function App() {
                 const res = await client.importJson(selectedProject.id, input);
                 setBanner({
                   kind: 'ok',
-                  text: `${input.locale} (${input.namespace}) ${res.imported}개 키 임포트 완료!`,
+                  text: t('app.imported', { locale: input.locale, namespace: input.namespace, count: res.imported }),
                 });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
@@ -596,9 +625,7 @@ export function App() {
                 const res = await client.seedSampleStrings(selectedProject.id);
                 setBanner({
                   kind: 'ok',
-                  text: isKo
-                    ? `다국어 샘플 ${res.seededCount}개가 추가되었습니다! 바로 우측 상단 배포 버튼을 눌러보세요.`
-                    : `Seeded ${res.seededCount} multi-locale starter keys! Try publishing from the top-right button.`,
+                  text: t('app.seeded', { count: res.seededCount }),
                 });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
@@ -625,12 +652,12 @@ export function App() {
                 window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
                 setBanner({
                   kind: 'ok',
-                  text: `라이브 편집 세션 발급 완료 (만료: ${new Date(session.expiresAt).toLocaleTimeString()})`,
+                  text: t('app.session', { time: new Date(session.expiresAt).toLocaleTimeString(locale) }),
                 });
               } catch (err) {
                 setBanner({
                   kind: 'err',
-                  text: err instanceof Error ? err.message : '편집 세션 발급 실패',
+                  text: uiError(err, locale, t('app.sessionFailed')),
                 });
               } finally {
                 setBusy(false);
@@ -642,7 +669,7 @@ export function App() {
                 await client.updateQaIssueStatus(selectedProject.id, issueId, status);
                 setBanner({
                   kind: 'ok',
-                  text: status === 'resolved' ? 'QA 이슈를 해결 처리했습니다.' : 'QA 이슈를 무시 처리했습니다.',
+                  text: status === 'resolved' ? t('app.resolved') : t('app.ignored'),
                 });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
@@ -663,7 +690,7 @@ export function App() {
               setBusy(true);
               try {
                 await client.createExperiment(selectedProject.id, input);
-                setBanner({ kind: 'ok', text: `실험 '${input.name}' 생성 완료!` });
+                setBanner({ kind: 'ok', text: t('app.created', { name: input.name }) });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -675,7 +702,7 @@ export function App() {
                 await client.updateExperimentStatus(selectedProject.id, expId, status);
                 setBanner({
                   kind: 'ok',
-                  text: `실험 상태가 '${status}'로 변경되었습니다. (${env} 배포를 눌러 CDN에 반영하세요)`,
+                  text: t('app.status', { status, env }),
                 });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
@@ -688,7 +715,7 @@ export function App() {
                 await client.promoteExperimentWinner(selectedProject.id, expId, variantKey);
                 setBanner({
                   kind: 'ok',
-                  text: `'${variantKey}' 문구가 승인 반영되었습니다. ${env} 배포를 누르면 라이브에 적용됩니다.`,
+                  text: t('app.promoted', { key: variantKey, env }),
                 });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
@@ -708,7 +735,7 @@ export function App() {
               setBusy(true);
               try {
                 await client.createGlossaryTerm(selectedProject.id, input);
-                setBanner({ kind: 'ok', text: `용어집 규칙 '${input.sourceTerm}' 추가됨` });
+                setBanner({ kind: 'ok', text: t('app.termAdded', { term: input.sourceTerm }) });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -718,7 +745,7 @@ export function App() {
               setBusy(true);
               try {
                 await client.deleteGlossaryTerm(selectedProject.id, termId);
-                setBanner({ kind: 'ok', text: '용어집 규칙이 삭제되었습니다.' });
+                setBanner({ kind: 'ok', text: t('app.termRemoved') });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -751,7 +778,7 @@ export function App() {
               setBusy(true);
               try {
                 const res = await client.rollbackRelease(selectedProject.id, releaseId);
-                setBanner({ kind: 'ok', text: `v${res.rolledBackTo} 릴리스로 롤백 완료!` });
+                setBanner({ kind: 'ok', text: t('app.rolledBack', { version: res.rolledBackTo }) });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -761,7 +788,7 @@ export function App() {
               setBusy(true);
               try {
                 const res = await client.createKey(selectedProject.id, input);
-                setBanner({ kind: 'ok', text: `새 ${input.keyType} 키가 발급되었습니다.` });
+                setBanner({ kind: 'ok', text: t('app.issued', { type: input.keyType }) });
                 await refreshProjectData(selectedProject.id, env);
                 return res.rawKey;
               } finally {
@@ -772,7 +799,7 @@ export function App() {
               setBusy(true);
               try {
                 await client.revokeKey(selectedProject.id, keyId);
-                setBanner({ kind: 'ok', text: 'API 키가 폐기되었습니다.' });
+                setBanner({ kind: 'ok', text: t('app.revoked') });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -785,8 +812,8 @@ export function App() {
                 setBanner({
                   kind: 'ok',
                   text: res.pendingSignup
-                    ? `${input.email} 초대 완료! (가입/구글 로그인 시 자동 합류)`
-                    : `${input.email} 팀원이 조직에 추가되었습니다.`,
+                    ? t('app.invited', { email: input.email })
+                    : t('app.added', { email: input.email }),
                 });
                 await refreshProjectData(selectedProject.id, env);
                 return { pendingSignup: res.pendingSignup };
@@ -798,7 +825,7 @@ export function App() {
               setBusy(true);
               try {
                 await client.updateMemberRole(selectedProject.id, memberId, role);
-                setBanner({ kind: 'ok', text: `권한이 ${role}로 변경되었습니다.` });
+                setBanner({ kind: 'ok', text: t('app.role', { role }) });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -808,7 +835,7 @@ export function App() {
               setBusy(true);
               try {
                 await client.removeMember(selectedProject.id, memberId);
-                setBanner({ kind: 'ok', text: '팀원이 조직에서 제거되었습니다.' });
+                setBanner({ kind: 'ok', text: t('app.removed') });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);
@@ -821,24 +848,15 @@ export function App() {
                 setProjects((prev) =>
                   prev.map((p) => (p.id === updated.id ? updated : p))
                 );
-                const msg =
-                  input.slackWebhookUrl !== undefined
-                    ? input.slackWebhookUrl
-                      ? isKo
-                        ? 'Slack 웹훅이 저장되었습니다. 테스트 알림을 보내 확인해 보세요!'
-                        : 'Slack webhook saved! Click Send Test Alert to verify.'
-                      : isKo
-                        ? 'Slack 웹훅 연결이 해제되었습니다.'
-                        : 'Slack webhook disconnected.'
-                    : isKo
-                      ? `지원 언어가 업데이트되었습니다 (${updated.supportedLocales.join(', ')})`
-                      : `Supported locales updated (${updated.supportedLocales.join(', ')})`;
+                const msg = input.slackWebhookUrl !== undefined
+                  ? t(input.slackWebhookUrl ? 'app.slackSaved' : 'app.slackDisconnected')
+                  : t('app.localesUpdated', { locales: updated.supportedLocales.join(', ') });
                 setBanner({ kind: 'ok', text: msg });
                 await refreshProjectData(selectedProject.id, env);
               } catch (err) {
                 setBanner({
                   kind: 'err',
-                  text: err instanceof Error ? err.message : '프로젝트 설정 저장 실패',
+                  text: uiError(err, locale, t('app.projectFailed')),
                 });
               } finally {
                 setBusy(false);
@@ -850,14 +868,12 @@ export function App() {
                 await client.testSlackWebhook(selectedProject.id);
                 setBanner({
                   kind: 'ok',
-                  text: isKo
-                    ? '✅ Slack 채널로 테스트 알림을 전송했습니다!'
-                    : '✅ Test alert sent to your Slack channel!',
+                  text: t('app.slackSent'),
                 });
               } catch (err) {
                 setBanner({
                   kind: 'err',
-                  text: err instanceof Error ? err.message : 'Slack 테스트 발송 실패',
+                  text: uiError(err, locale, t('app.slackFailed')),
                 });
               } finally {
                 setBusy(false);

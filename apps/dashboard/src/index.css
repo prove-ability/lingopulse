@@ -152,7 +152,7 @@
 
 /* Accessible native popover tooltip styling with anchor positioning + safe fallback */
 .lp-tooltip-popover {
-  margin: 0;
+  margin: auto;
   padding: 0.55rem 0.75rem;
   max-width: 17rem;
   border-radius: 0.625rem;
@@ -169,6 +169,7 @@
     inset: auto;
     position-area: block-start;
     position-try-fallbacks: flip-block;
+    margin: 0;
     margin-bottom: 0.4rem;
   }
 }

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useDashboardCopy } from '../lib/dashboardMessages';
 import type { EnvironmentName } from '@lingopulse/core';
 import type { ExperimentRecord, StringItem } from '../lib/api';
 import { InfoTooltip } from './InfoTooltip';
@@ -40,6 +41,13 @@ const STATUS_TONE: Record<
   completed: 'brand',
 };
 
+const EXPERIMENT_LABELS = {
+  ko: { draft: '초안', running: '진행 중', paused: '일시정지', completed: '완료', control: '대조군' },
+  en: { draft: 'Draft', running: 'Running', paused: 'Paused', completed: 'Completed', control: 'control' },
+  'zh-Hans': { draft: '草稿', running: '进行中', paused: '已暂停', completed: '已完成', control: '对照组' },
+  'zh-Hant': { draft: '草稿', running: '進行中', paused: '已暫停', completed: '已完成', control: '對照組' },
+};
+
 /**
  * Copy A/B Experiments tab (Phase 4) built with semantic design tokens and UI primitives.
  */
@@ -53,8 +61,11 @@ export function ExperimentsTab({
   onStatusChange,
   onPromote,
 }: ExperimentsTabProps) {
+  const { t, locale } = useDashboardCopy();
+  const labels = EXPERIMENT_LABELS[locale];
   const [stringKeyId, setStringKeyId] = useState(strings[0]?.id ?? '');
-  const [name, setName] = useState('결제 CTA 카피 실험');
+  const [draftName, setName] = useState<string>();
+  const name = draftName ?? t('exp.sampleName');
   const [trafficPercent, setTrafficPercent] = useState(100);
   const [minSample, setMinSample] = useState(500);
   const [controlCopy, setControlCopy] = useState('');
@@ -96,20 +107,21 @@ export function ExperimentsTab({
         <CardHeader
           title={
             <>
-              새 카피 A/B 실험 만들기 ({env})
-              <InfoTooltip text="실험을 running으로 변경한 뒤 배포하면 manifest.json의 activeExperiments에 자동 반영되어 방문자가 50:50으로 분배됩니다." />
+              {t('exp.title', { env })}
+              <InfoTooltip label={t('exp.title', { env })} text={t('exp.help')} />
             </>
           }
-          description="표본이 최소 기준에 도달하기 전에는 섣부른 승자 추천을 차단합니다."
+          description={t('exp.desc')}
         />
 
         {strings.length === 0 ? (
           <p className="mt-4 text-sm text-warning">
-            먼저 `문구 &amp; 번역 (A)` 탭에서 실험할 키를 1개 이상 추가하세요.
+            {t('exp.addFirst')}
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="mt-4 grid gap-2.5 sm:grid-cols-12">
             <Select
+              aria-label={t('exp.key')}
               value={stringKeyId || strings[0]?.id}
               onChange={(e) => {
                 const nextId = e.target.value;
@@ -129,7 +141,8 @@ export function ExperimentsTab({
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="실험 이름"
+              aria-label={t('exp.name')}
+              placeholder={t('exp.name')}
               className="text-xs sm:col-span-4"
               required
             />
@@ -139,7 +152,7 @@ export function ExperimentsTab({
               max={100}
               value={trafficPercent}
               onChange={(e) => setTrafficPercent(Number(e.target.value))}
-              title="트래픽 비율 (%)"
+              aria-label={t('exp.traffic')}
               className="text-xs sm:col-span-2"
             />
             <Input
@@ -147,25 +160,29 @@ export function ExperimentsTab({
               min={10}
               value={minSample}
               onChange={(e) => setMinSample(Number(e.target.value))}
-              title="변형당 최소 표본 수"
+              aria-label={t('exp.min')}
               className="text-xs sm:col-span-2"
             />
             <Input
+              lang={defaultLocale}
               value={controlCopy}
               onChange={(e) => setControlCopy(e.target.value)}
-              placeholder={`Control (A) 문구 (${defaultLocale})`}
+              aria-label={t('exp.control', { locale: defaultLocale })}
+              placeholder={t('exp.control', { locale: defaultLocale })}
               className="text-xs sm:col-span-5"
               required
             />
             <Input
+              lang={defaultLocale}
               value={treatmentCopy}
               onChange={(e) => setTreatmentCopy(e.target.value)}
-              placeholder={`Treatment (B) 문구 (${defaultLocale})`}
+              aria-label={t('exp.treatment', { locale: defaultLocale })}
+              placeholder={t('exp.treatment', { locale: defaultLocale })}
               className="text-xs sm:col-span-5"
               required
             />
             <Button type="submit" size="sm" disabled={busy} className="sm:col-span-2">
-              실험 생성
+              {t('exp.create')}
             </Button>
           </form>
         )}
@@ -174,7 +191,7 @@ export function ExperimentsTab({
       <div className="space-y-4">
         {experiments.length === 0 ? (
           <Card className="text-sm text-ink-faint">
-            이 환경({env})에 등록된 A/B 실험이 없습니다.
+            {t('exp.empty', { env })}
           </Card>
         ) : (
           experiments.map((exp) => (
@@ -184,15 +201,15 @@ export function ExperimentsTab({
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-ink">{exp.name}</span>
                     <Badge tone={STATUS_TONE[exp.status]} className="uppercase">
-                      {exp.status}
+                      {labels[exp.status]}
                     </Badge>
                     {exp.winningVariantKey && (
-                      <Badge tone="success">승자 확정: {exp.winningVariantKey}</Badge>
+                      <Badge tone="success">{t('exp.winner')}: {exp.winningVariantKey}</Badge>
                     )}
                   </div>
                   <div className="mt-1 font-mono text-xs text-ink-muted">
-                    {exp.namespace}:{exp.stringKey} · 트래픽 {exp.trafficPercent}% · 최소 표본{' '}
-                    {exp.minSamplePerVariant}회/변형
+                    {exp.namespace}:{exp.stringKey} ·{' '}
+                    {t('exp.settings', { traffic: exp.trafficPercent, sample: exp.minSamplePerVariant })}
                   </div>
                 </div>
 
@@ -203,18 +220,20 @@ export function ExperimentsTab({
                         size="xs"
                         variant="success"
                         disabled={busy}
+                        aria-label={`${t('exp.start')} · ${exp.name}`}
                         onClick={() => void onStatusChange(exp.id, 'running')}
                       >
-                        실험 시작
+                        {t('exp.start')}
                       </Button>
                     ) : (
                       <Button
                         size="xs"
                         variant="secondary"
                         disabled={busy}
+                        aria-label={`${t('exp.pause')} · ${exp.name}`}
                         onClick={() => void onStatusChange(exp.id, 'paused')}
                       >
-                        일시정지
+                        {t('exp.pause')}
                       </Button>
                     )}
                   </div>
@@ -223,8 +242,7 @@ export function ExperimentsTab({
 
               {!exp.evaluation.isSampleSufficient && exp.status !== 'completed' && (
                 <Banner kind="warn">
-                  통계 유의성 주의: 아직 모든 변형이 최소 표본({exp.minSamplePerVariant}회 노출)에
-                  도달하지 않았습니다.
+                  {t('exp.insufficient', { min: exp.minSamplePerVariant })}
                 </Banner>
               )}
 
@@ -232,13 +250,13 @@ export function ExperimentsTab({
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-line bg-elevated text-ink-muted">
                     <tr>
-                      <th className="px-3 py-2 font-medium">변형</th>
-                      <th className="px-3 py-2 font-medium">문구 ({defaultLocale})</th>
-                      <th className="px-3 py-2 text-right font-medium">노출</th>
-                      <th className="px-3 py-2 text-right font-medium">전환</th>
-                      <th className="px-3 py-2 text-right font-medium">전환율</th>
-                      <th className="px-3 py-2 text-right font-medium">신뢰도</th>
-                      <th className="px-3 py-2 text-right font-medium">승자 적용</th>
+                      <th scope="col" className="px-3 py-2 font-medium">{t('exp.variant')}</th>
+                      <th scope="col" className="px-3 py-2 font-medium">{t('exp.copy', { defaultLocale })}</th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.exposures')}</th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.conversions')}</th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.rate')}</th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.confidence')}</th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.promote')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line bg-canvas/50">
@@ -250,11 +268,11 @@ export function ExperimentsTab({
                           <td className="px-3 py-2.5 font-mono text-brand">
                             {v.variantKey}
                             {v.isControl && (
-                              <span className="ml-1 text-[10px] text-ink-faint">(control)</span>
+                              <span className="ml-1 text-[10px] text-ink-faint">({labels.control})</span>
                             )}
                             {isRecommended && (
                               <Badge tone="success" className="ml-1.5 text-[10px]">
-                                추천 승자
+                                {t('exp.recommended')}
                               </Badge>
                             )}
                           </td>
@@ -278,9 +296,10 @@ export function ExperimentsTab({
                               <Button
                                 size="xs"
                                 disabled={busy}
+                                aria-label={`${t('exp.confirm')} · ${exp.name} (${v.variantKey})`}
                                 onClick={() => void onPromote(exp.id, v.variantKey)}
                               >
-                                승자 확정
+                                {t('exp.confirm')}
                               </Button>
                             )}
                           </td>
