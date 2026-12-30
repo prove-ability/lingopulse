@@ -19,6 +19,7 @@ describe('LingoPulseApiClient', () => {
             orgId: 'org_1',
             name: 'My SaaS',
             slug: 'my-saas',
+            deliveryKey: 'lp-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
             defaultLocale: 'ko',
             supportedLocales: ['ko', 'en'],
             createdAt: '2026-12-24T00:00:00Z',
@@ -36,6 +37,7 @@ describe('LingoPulseApiClient', () => {
     const projects = await client.listProjects();
     expect(projects).toHaveLength(1);
     expect(projects[0]?.slug).toBe('my-saas');
+    expect(projects[0]?.deliveryKey).toBe('lp-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
 
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe('http://127.0.0.1:8787/api/v1/admin/projects');

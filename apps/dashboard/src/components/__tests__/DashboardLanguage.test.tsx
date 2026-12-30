@@ -49,7 +49,7 @@ async function noRequest(): Promise<never> {
   throw new Error('Unexpected request');
 }
 
-function Screens() {
+function Screens({ deliveryKey }: { deliveryKey?: string }) {
   const { t, locale } = useDashboardCopy();
   const common = { busy: false, locales: project.supportedLocales };
   return (
@@ -78,7 +78,7 @@ function Screens() {
         onCreateTerm={noRequest} onDeleteTerm={noRequest} onAiTranslate={noRequest}
       />
       <SettingsTab
-        project={project} busy={false} env="staging" releases={[]} keys={[]} members={[]}
+        project={{ ...project, deliveryKey }} busy={false} env="staging" releases={[]} keys={[]} members={[]}
         onRollback={noRequest} onCreateKey={noRequest} onRevokeKey={noRequest}
         onInviteMember={noRequest} onUpdateMemberRole={noRequest} onRemoveMember={noRequest}
         onUpdateProject={noRequest} onTestSlackWebhook={noRequest}
@@ -87,18 +87,39 @@ function Screens() {
   );
 }
 
-function render(locale: string) {
+function render(locale: string, deliveryKey?: string) {
   return renderToStaticMarkup(
     <CopyProvider
       project="test" publishableKey="pk_test" locale={locale} defaultLocale="en"
       fallback={APP_COPY} namespaces={['landing', 'dashboard']} seenSampleRate={0}
     >
-      <Screens />
+      <Screens deliveryKey={deliveryKey} />
     </CopyProvider>
   );
 }
 
 describe('LingoPulse project dashboard', () => {
+  it.each([
+    ['ko', '프로젝트 별칭(슬러그)'],
+    ['en', 'project slug'],
+    ['zh-Hans', '项目别名（slug）'],
+    ['zh-Hant', '專案別名（slug）'],
+  ])('uses the delivery key for the %s SDK example and keeps the CLI project UUID', (locale, hint) => {
+    const deliveryKey = 'lp-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const html = render(locale, deliveryKey);
+    expect(html).toContain(hint);
+    expect(html).toContain(`>${deliveryKey}</code>`);
+    expect(html).toContain(`project=&quot;${deliveryKey}&quot;`);
+    expect(html).not.toContain(`project=&quot;${project.slug}&quot;`);
+    expect(html).toContain(`>${project.id}</code>`);
+  });
+
+  it('uses the slug for the SDK on older APIs without a delivery key', () => {
+    const html = render('en');
+    expect(html).toContain(`>${project.slug}</code>`);
+    expect(html).toContain(`project=&quot;${project.slug}&quot;`);
+  });
+
   it.each(['ko', 'zh-Hans', 'zh-Hant'])('keeps %s editor keys and placeholders in sync', (lang) => {
     const en = APP_COPY.en!.dashboard!;
     const translated = APP_COPY[lang]!.dashboard!;

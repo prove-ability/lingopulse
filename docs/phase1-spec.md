@@ -77,7 +77,9 @@ erDiagram
 
 ### 4-1. Edge CDN 정적 번들 규격 (읽기 경로 — 무장애)
 
-**포인터 매니페스트** (`GET https://cdn.lingopulse.app/v1/{projectSlug}/{env}/manifest.json`)
+대시보드 설정에서 SDK용 `project` 값(`deliveryKey`)을 복사합니다. 새 프로젝트의 값은 `lp-`로 시작하는 고유 식별자입니다. 아래 `my-saas`는 기존 주소를 유지한 프로젝트의 예입니다. [기존 DB 전환 절차](./cdn-delivery.md)를 참고하세요.
+
+**포인터 매니페스트** (`GET https://lingopulse-cdn.proveailab.dev/v1/{deliveryKey}/{env}/manifest.json`)
 - 헤더: `Cache-Control: public, max-age=15, stale-while-revalidate=60`
 ```json
 {
@@ -90,15 +92,15 @@ erDiagram
   "locales": {
     "ko": {
       "common": {
-        "url": "https://cdn.lingopulse.app/v1/my-saas/prod/bundles/v42/ko.common.a1b2c3d4.json",
+        "url": "https://lingopulse-cdn.proveailab.dev/v1/my-saas/prod/bundles/v42/ko.common.a1b2c3d4.json",
         "hash": "a1b2c3d4",
         "bytes": 1840
       }
     },
     "en": {
       "common": {
-        "url": "https://cdn.lingopulse.app/v1/my-saas/prod/bundles/v42/en.common.e5f6g7h8.json",
-        "hash": "e5f6g7h8",
+        "url": "https://lingopulse-cdn.proveailab.dev/v1/my-saas/prod/bundles/v42/en.common.e5f6a7b8.json",
+        "hash": "e5f6a7b8",
         "bytes": 2110
       }
     }
@@ -183,7 +185,7 @@ i18next
       project: 'my-saas',
       env: 'prod',
       publishableKey: 'pk_live_xxxx',
-      cdnBaseUrl: 'https://cdn.lingopulse.app',
+      cdnBaseUrl: 'https://lingopulse-cdn.proveailab.dev',
     })
   )
   .init({ lng: 'ko', fallbackLng: 'ko', ns: ['common'] });
@@ -196,5 +198,5 @@ i18next
 - [x] 작업명(`LingoPulse`) 및 저비용 모노레포 스택 확정
 - [x] DB 스키마 + CDN 매니페스트 + SDK API 스펙 작성
 - [x] `lingopulse` 모노레포 Phase 1 초기 구조 세팅
-- [ ] 로컬 PC에 Node.js 20+ / pnpm 설치 확인 후 `pnpm install && pnpm build` 검증
+- [ ] 로컬 PC에 Node.js 22+ / pnpm 설치 확인 후 `pnpm install && pnpm build` 검증
 - [ ] Supabase/Neon + Cloudflare R2 무료 프로젝트 생성 후 첫 Dogfooding 연동

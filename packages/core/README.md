@@ -7,11 +7,14 @@ Zero-dependency TypeScript runtime engine for **LingoPulse** — dynamic i18n OT
 
 ## Quick Start
 
+Copy the public `project` value from the dashboard's **Locales · Releases · Keys** tab
+(`project.deliveryKey` in the API). Existing projects keep their original value.
+
 ```ts
 import { LingoPulseClient } from '@lingopulse/core';
 
 const client = new LingoPulseClient({
-  project: 'my-saas',
+  project: 'YOUR_DELIVERY_KEY',
   env: 'prod',
   publishableKey: 'pk_live_xxxx',
   locale: 'ko',

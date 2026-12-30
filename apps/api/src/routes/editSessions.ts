@@ -8,6 +8,7 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
 import {
   signEditSessionToken,
   verifyEditSessionToken,
@@ -105,6 +106,9 @@ publicEditSessionRoutes.put('/strings', async (c) => {
   }
 
   const nsName = body.namespace?.trim() || 'common';
+  if (!validBundleNamespace(nsName) || !validBundlePart(body.locale)) {
+    return c.json({ ok: false, error: 'Invalid locale or namespace for CDN delivery' }, 400);
+  }
   let [ns] = await db
     .select()
     .from(namespaces)

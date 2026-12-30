@@ -39,6 +39,7 @@ CREATE TABLE projects (
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   slug TEXT NOT NULL,
+  delivery_key TEXT NOT NULL UNIQUE CHECK (delivery_key ~ '^[A-Za-z0-9_-]+$'),
   default_locale TEXT NOT NULL DEFAULT 'ko',
   supported_locales TEXT[] NOT NULL DEFAULT ARRAY['ko', 'en'],
   allowed_origins TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],

@@ -20,6 +20,7 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import { validBundlePart } from '../lib/delivery.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -267,6 +268,9 @@ experimentRoutes.post(
     )
     .limit(1);
   if (!variant) return c.json({ ok: false, error: 'Variant not found' }, 404);
+  if (!Object.keys(variant.messages ?? {}).every(validBundlePart)) {
+    return c.json({ ok: false, error: 'Invalid locale for CDN delivery' }, 400);
+  }
 
   for (const [locale, value] of Object.entries(variant.messages ?? {})) {
     if (!value) continue;

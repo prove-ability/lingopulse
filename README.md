@@ -5,6 +5,7 @@
 [![npm @lingopulse/core](https://img.shields.io/npm/v/@lingopulse/core?label=%40lingopulse%2Fcore&color=6366f1)](https://www.npmjs.com/package/@lingopulse/core)
 [![npm @lingopulse/react](https://img.shields.io/npm/v/@lingopulse/react?label=%40lingopulse%2Freact&color=6366f1)](https://www.npmjs.com/package/@lingopulse/react)
 [![npm @lingopulse/i18next-adapter](https://img.shields.io/npm/v/@lingopulse/i18next-adapter?label=%40lingopulse%2Fi18next-adapter&color=6366f1)](https://www.npmjs.com/package/@lingopulse/i18next-adapter)
+[![npm @lingopulse/cli](https://img.shields.io/npm/v/@lingopulse/cli?label=%40lingopulse%2Fcli&color=6366f1)](https://www.npmjs.com/package/@lingopulse/cli)
 [![License: MIT](https://img.shields.io/badge/license-MIT-emerald.svg)](./packages/core/package.json)
 
 > **Live Dashboard, Playground & Free Client-side JSON QA Checker (No Signup):** https://lingopulse.proveailab.dev/
@@ -26,6 +27,13 @@
 
 ## 5-Minute Quickstart
 
+Copy the SDK `project` value from **Locales · Releases · Keys** into the examples below.
+The API returns it as `project.deliveryKey`. It is a public CDN identifier. New projects
+get a unique `lp-…` value even when two organizations pick the same slug. Existing
+integrations keep their original address. The CLI uses the separate project UUID.
+
+Self-hosting an existing database? Follow the [CDN migration instructions](./docs/cdn-delivery.md) before upgrading the API.
+
 ### Option 1: React / Next.js (`@lingopulse/react`)
 
 ```bash
@@ -38,7 +46,7 @@ import { CopyProvider, T } from '@lingopulse/react';
 export function App() {
   return (
     <CopyProvider
-      project="my-saas"
+      project="YOUR_DELIVERY_KEY"
       env="prod"
       publishableKey="pk_live_xxxx"
       locale="ko"
@@ -78,7 +86,7 @@ import { createLingoPulseBackend } from '@lingopulse/i18next-adapter';
 i18next
   .use(
     createLingoPulseBackend({
-      project: 'my-saas',
+      project: 'YOUR_DELIVERY_KEY',
       env: 'prod',
       publishableKey: 'pk_live_xxxx',
     })
@@ -97,7 +105,25 @@ i18next
 
 ## Local JSON and CI
 
-The [CLI release candidate](./packages/cli/README.md) connects a local JSON directory to an existing project. Preview a push, pull translations for review, or check for differences in CI. Sync uses the editable project data. Publishing remains a separate dashboard action. The checked import API must be deployed before enabling writes.
+Install [`@lingopulse/cli` v0.3.0](https://www.npmjs.com/package/@lingopulse/cli) with Node.js 22+. In a trusted shell, set `LINGOPULSE_PROJECT_ID` to the project UUID and `LINGOPULSE_SECRET_KEY` to a project secret (`sk_*`) from **Locales · Releases · Keys**. Keep the secret out of client code and Git.
+
+```sh
+npm install --save-dev @lingopulse/cli@0.3.0
+npx lingopulse init
+```
+
+`init` creates only `lingopulse.config.json`. For a project with Korean as the default locale and English enabled, create `locales/ko/common.json` with `{"checkout":{"pay":"결제하기"}}` or use your existing source file. Check that `common` is in the configuration.
+
+```sh
+npx lingopulse push --locale ko --namespace common --dry-run
+npx lingopulse push --locale ko --namespace common
+# After adding the English translation in the dashboard
+npx lingopulse pull --locale en --namespace common
+```
+
+Sync reads and writes editable translations, including drafts. Review them in the dashboard and publish a release separately to update your users' apps. See the [CLI guide](./packages/cli/README.md) for conflict handling and CI checks.
+
+## Dashboard languages
 
 The editor uses `@lingopulse/react` with bundled Korean, English, Simplified Chinese and Traditional Chinese translations. On first visit, Chinese browser preferences select the script by region (CN/SG → zh-Hans, TW/HK/MO → zh-Hant) unless a script is specified. A saved selection takes precedence. Other interface languages fall back to English in the editor. [Watch the 14-second playground demo](./docs/media/LingoPulse-playground.gif) for Korean particles and Arabic plurals.
 

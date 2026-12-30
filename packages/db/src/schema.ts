@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   date,
   integer,
   jsonb,
@@ -53,6 +55,7 @@ export const projects = pgTable(
       .references(() => organizations.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     slug: text('slug').notNull(),
+    deliveryKey: text('delivery_key').notNull().unique(),
     defaultLocale: text('default_locale').notNull().default('ko'),
     supportedLocales: text('supported_locales').array().notNull().default(['ko', 'en']),
     allowedOrigins: text('allowed_origins').array().notNull().default([]),
@@ -61,7 +64,10 @@ export const projects = pgTable(
     byokKeyEncrypted: text('byok_key_encrypted'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [unique().on(t.orgId, t.slug)]
+  (t) => [
+    unique().on(t.orgId, t.slug),
+    check('projects_delivery_key_check', sql`${t.deliveryKey} ~ '^[A-Za-z0-9_-]+$'`),
+  ]
 );
 
 export const environments = pgTable(

@@ -16,6 +16,7 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { createDb } from '../lib/db.js';
+import { validBundlePart } from '../lib/delivery.js';
 import type { Env } from '../types.js';
 
 export const aiRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -43,8 +44,8 @@ aiRoutes.post(
   async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<AiTranslateBody>().catch(() => null);
-  if (!body?.targetLocale?.trim()) {
-    return c.json({ ok: false, error: 'targetLocale is required' }, 400);
+  if (!validBundlePart(body?.targetLocale)) {
+    return c.json({ ok: false, error: 'Valid targetLocale is required' }, 400);
   }
 
   const provider: AiProviderName = body.provider ?? 'gemini';

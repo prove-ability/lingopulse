@@ -8,10 +8,11 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 - **API (Cloudflare Workers):** https://lingopulse-api.proveailab.dev
 - **Edge CDN (Cloudflare R2):** https://lingopulse-cdn.proveailab.dev
 - **Repository:** https://github.com/prove-ability/lingopulse (`main` branch)
-- **npm packages (currently `v0.2.0`, MIT):**
+- **npm SDKs (`v0.2.0`, MIT):**
   - `@lingopulse/core`
   - `@lingopulse/react`
   - `@lingopulse/i18next-adapter`
+- **npm CLI (`v0.3.0`, MIT, Node 22+):** [`@lingopulse/cli`](https://www.npmjs.com/package/@lingopulse/cli)
 - **Disquiet product page:** https://disquiet.io/products/lingopulse
 
 ## Monorepo Layout
@@ -42,12 +43,14 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
   - API Worker: `pnpm --filter @lingopulse/api deploy`
   - Dashboard SPA: set `VITE_API_BASE_URL=https://lingopulse-api.proveailab.dev` for the production build, then `pnpm --filter @lingopulse/dashboard build` and `pnpm --filter @lingopulse/api exec wrangler deploy --config ../dashboard/wrangler.jsonc --keep-vars`.
   - Publish SDKs to npm: `pnpm publish:sdk` (bump versions in `packages/core`, `packages/react`, `packages/i18next-adapter` first)
+  - The CLI has its own release cycle. `pnpm publish:sdk` covers only the three SDKs.
 
 ## Engineering Rules & Invariants
 
 1. **Zero runtime deps in `@lingopulse/core`:** Keep `packages/core` dependency-free, Node `>=18` compatible, dual ESM + CJS via `tsup` + native `tsc --emitDeclarationOnly`.
 2. **Next.js App Router safety in `@lingopulse/react`:** Preserve `'use client'` banners in bundled outputs and keep `ssrSafe: true` as the default to prevent hydration mismatches.
 3. **Immutable OTA rollback model:** Never mutate published content-hashed JSON bundles in R2; rollbacks must only update `manifest.json`.
+   Use `projects.deliveryKey` for all CDN paths and SDK configuration. Slugs are organization-scoped. See [the migration and rollout guide](./docs/cdn-delivery.md).
 4. **Release-blocking QA:** Preserve `HTTP 422` validation when required `{placeholder}` variables are missing across locales.
 5. **Secrets hygiene:** Never read, print, or commit `.env.local` or `apps/api/.dev.vars`.
 6. **Before pushing:** Husky runs `pnpm typecheck && pnpm test` on `pre-push`. Always run `pnpm build && pnpm typecheck && pnpm test` after cross-package changes.
@@ -57,6 +60,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 ### Already Completed
 - Full MVP deployed (Cloudflare Workers API, R2 CDN, Neon Postgres, Cloudflare Workers static dashboard).
 - SDK `v0.2.0` published to npm (`@lingopulse/core`, `@lingopulse/react`, `@lingopulse/i18next-adapter`).
+- `@lingopulse/cli@0.3.0` published under npm's `latest` tag. Checked import was verified against a staging project. `init` creates only the config. `push` and `pull` sync editable translations. Publishing is a separate dashboard action.
 - 32 regional locale presets, SEO/OG/favicons/webmanifest, accessibility improvements, Husky pre-push hook, and TypeScript `7.1.2` upgrade all merged on `main`.
 
 ### Active Launch & Product Priorities
@@ -64,6 +68,5 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
   - Disquiet (`https://disquiet.io/products/lingopulse`): still `승인 대기중` as of 2026-12-30; once approved, publish the first Makerlog.
   - **2027-01-02 (Sat):** GeekNews (`https://news.hada.io/write`) 7-day new-account posting restriction lifts → Show GN + Show HN + Reddit launch day. Check the deployed language coverage against `docs/launch-kit.md` before posting.
 - **Next engineering roadmap candidates:**
-  1. **`v0.3` CLI (`@lingopulse/cli`):** Release candidate. Verify checked import with a staging project before publishing the CLI separately. `pnpm publish:sdk` only covers the original three SDKs.
-  2. **Monetization (`Polar.sh`):** Plan gating & billing integration (intentionally disabled during Early Access).
-  3. **Launch polish / feedback fixes:** Rapid bugfixes and DX improvements from Early Access users after the 2027-01-02 launch.
+  1. **Monetization (`Polar.sh`):** Plan gating & billing integration (intentionally disabled during Early Access).
+  2. **Launch polish / feedback fixes:** Rapid bugfixes and DX improvements from Early Access users after the 2027-01-02 launch.
