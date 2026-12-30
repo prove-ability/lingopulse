@@ -241,7 +241,7 @@ i18next
               </div>
             </div>
 
-            {/* Right: Instant Visual Proof — Before/After Josa + 1s OTA Rollback + DOM Overflow Slack */}
+            {/* Right: Instant Visual Proof — Before/After Josa + OTA Rollback + DOM Overflow Slack */}
             <div className="lg:col-span-6">
               <div className="overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-xl">
                 {/* Window Chrome */}
@@ -265,7 +265,7 @@ i18next
                     >
                       {heroRelease === 'v12'
                         ? isKo
-                          ? '⏪ v11 1초 롤백'
+                          ? '⏪ v11 롤백'
                           : '⏪ Rollback v11'
                         : isKo
                           ? '↻ v12 복원'
@@ -609,11 +609,11 @@ i18next
                   badge: 'PHASE A · OTA DELIVERY',
                   tone: 'brand' as const,
                   title: isKo
-                    ? '1초 OTA 배포 & 즉시 롤백'
-                    : '1-Second OTA & Instant Rollback',
+                    ? 'OTA 배포 & 롤백'
+                    : 'OTA Delivery & Rollback',
                   desc: isKo
-                    ? 'Immutable JSON 번들을 Cloudflare R2 전 세계 엣지에 배포합니다. 장애가 나도 포인터 1개만 되돌려 1초 내 복구되며, 오프라인 시 앱 내장 fallback으로 안전합니다.'
-                    : 'Immutable JSON bundles served globally from Cloudflare R2. Roll back any mistake in 1 second via a single manifest pointer while keeping bundled fallback safety.',
+                    ? 'Immutable JSON 번들을 Cloudflare R2 전 세계 엣지에 배포합니다. 이전 릴리스로 매니페스트 포인터를 되돌릴 수 있습니다. 화면 반영 시점은 캐시와 SDK 적용 방식에 따라 달라지며, 오프라인 시 앱 내장 fallback을 사용합니다.'
+                    : 'Immutable JSON bundles served globally from Cloudflare R2. Roll back to a prior release by switching a single manifest pointer. Client visibility depends on caching and SDK apply mode, with bundled fallback for offline use.',
                 },
                 {
                   badge: 'PHASE B · VISUAL & RULE QA',
@@ -714,12 +714,12 @@ i18next
                   features: isKo
                     ? [
                         '프로젝트 1개 · 팀원 인원 무제한',
-                        'Edge CDN OTA 배포 & 1초 롤백',
+                        'Edge CDN OTA 배포 & 롤백',
                         '0원 규칙 QA (변수·한국어 조사·용어집)',
                       ]
                     : [
                         '1 project · Unlimited team seats',
-                        'Edge CDN OTA delivery & 1s rollback',
+                        'Edge CDN OTA delivery & rollback',
                         'Zero-cost rule QA (placeholders, josa, glossary)',
                       ],
                 },

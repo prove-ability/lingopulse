@@ -11,7 +11,7 @@
   2. 글로벌 진출을 막 시작한 한국 스타트업 (이미 `i18next`를 쓰지만 번역 배포·한국어 조사·UI 깨짐에 시달리는 팀)
 - **핵심 카피 (Hook):**
   - 한국어: *"오타 하나 고치려고 배포하지 마세요. i18n OTA 배포 · 한국어 조사 자동 처리 · 화면 잘림 QA · 카피 A/B 테스트를 한 줄로."*
-  - 영어: *"Ship copy changes in 1 second without redeploying — plus DOM overflow QA & copy A/B tests with unlimited seats."*
+  - 영어: *"Ship copy changes without redeploying — plus DOM overflow QA & copy A/B tests with unlimited seats."*
 - **바이럴 트리거 2가지:**
   1. **인원 무제한(Unlimited Seats):** 개발자가 붙인 뒤 PM·마케터를 초대할 때 추가 요금이 없어서 팀 내 확산이 빠름
   2. **한국어 조사(`{planName|으로/로}`) 0원 처리:** 해외 툴(Lokalise/Crowdin)에 없는 뾰족한 차별점 → 한국 개발자 커뮤니티(디스콰이엇, 긱뉴스, X, Velog)에서 바로 공유됨

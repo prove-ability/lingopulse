@@ -1,7 +1,7 @@
 {
   "name": "LingoPulse — Dynamic i18n OTA, QA & Copy A/B Testing",
   "short_name": "LingoPulse",
-  "description": "Ship copy changes in 1s without redeploying — with automated translation QA, DOM overflow reports, Slack alerts, and copy A/B testing.",
+  "description": "Ship copy changes without redeploying — with automated translation QA, DOM overflow reports, Slack alerts, and copy A/B testing.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090b",

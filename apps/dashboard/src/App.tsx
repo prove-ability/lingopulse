@@ -751,7 +751,7 @@ export function App() {
               setBusy(true);
               try {
                 const res = await client.rollbackRelease(selectedProject.id, releaseId);
-                setBanner({ kind: 'ok', text: `v${res.rolledBackTo}로 즉시 롤백 완료!` });
+                setBanner({ kind: 'ok', text: `v${res.rolledBackTo} 릴리스로 롤백 완료!` });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
                 setBusy(false);

@@ -259,7 +259,7 @@ projectRoutes.post(
 
     const res = await sendSlackNotification(project.slackWebhookUrl, {
       title: `✅ [LingoPulse] ${project.name} Slack 알림 연결 테스트`,
-      body: 'Slack 웹훅이 정상 연결되었습니다! 앞으로 OTA 배포, 1초 롤백, 신규 DOM 잘림 QA, A/B 승자 승격 알림이 이 채널로 자동 전송됩니다.',
+      body: 'Slack 웹훅이 정상 연결되었습니다! 앞으로 OTA 배포, 롤백, 신규 DOM 잘림 QA, A/B 승자 승격 알림이 이 채널로 자동 전송됩니다.',
       fields: [
         { label: 'Project', value: `\`${project.slug}\`` },
         { label: 'Events', value: 'Release · Rollback · DOM Overflow QA · A/B Winner' },
@@ -350,16 +350,16 @@ projectRoutes.post(
         maxLength: 64,
         placeholders: [],
         samples: {
-          ko: '배포 없이 1초 만에 문구를 바꾸세요',
-          en: 'Ship copy updates in 1 second without redeploying',
-          ja: '再デプロイなしで1秒で文言を更新',
-          'zh-Hans': '无需重新部署，1秒更新文案',
-          'zh-Hant': '無需重新部署，1秒更新文案',
-          es: 'Actualiza textos en 1 segundo sin redesplegar',
-          fr: 'Mettez à jour vos textes en 1 seconde sans redéployer',
-          de: 'Texte in 1 Sekunde ohne Redeploy aktualisieren',
-          'pt-BR': 'Atualize textos em 1 segundo sem novo deploy',
-          ar: 'حدّث النصوص في ثانية واحدة دون إعادة النشر',
+          ko: '재배포 없이 문구를 바꾸세요',
+          en: 'Ship copy updates without redeploying',
+          ja: '再デプロイなしで文言を更新',
+          'zh-Hans': '无需重新部署即可更新文案',
+          'zh-Hant': '無需重新部署即可更新文案',
+          es: 'Actualiza textos sin redesplegar',
+          fr: 'Mettez à jour vos textes sans redéployer',
+          de: 'Texte ohne Redeploy aktualisieren',
+          'pt-BR': 'Atualize textos sem novo deploy',
+          ar: 'حدّث النصوص دون إعادة النشر',
         },
       },
       {

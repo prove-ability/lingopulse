@@ -1,6 +1,6 @@
 # @lingopulse/i18next-adapter
 
-Drop-in `i18next` backend plugin for **LingoPulse** immutable Edge CDN bundles. Keep your existing `t()` calls untouched while gaining instant OTA updates and 1-second rollbacks.
+Drop-in `i18next` backend plugin for **LingoPulse** immutable Edge CDN bundles. Keep your existing `t()` calls untouched while gaining OTA updates and manifest-pointer rollbacks without an app redeploy.
 
 ## Quick Start
 

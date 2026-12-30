@@ -12,11 +12,11 @@
   <text x="142" y="99" fill="#f4f4f5" font-family="Inter, sans-serif" font-size="28" font-weight="700">LingoPulse</text>
   <rect x="310" y="74" width="110" height="32" rx="16" fill="#6366f1" fill-opacity="0.18" stroke="#6366f1" stroke-opacity="0.4" />
   <text x="365" y="95" text-anchor="middle" fill="#818cf8" font-family="Inter, sans-serif" font-size="14" font-weight="600">Edge i18n SDK</text>
-  <text x="72" y="235" fill="#f4f4f5" font-family="Inter, sans-serif" font-size="56" font-weight="700">Ship copy changes in 1s</text>
+  <text x="72" y="235" fill="#f4f4f5" font-family="Inter, sans-serif" font-size="56" font-weight="700">Ship copy changes</text>
   <text x="72" y="308" fill="#818cf8" font-family="Inter, sans-serif" font-size="56" font-weight="700">without redeploying.</text>
   <text x="72" y="376" fill="#a1a1aa" font-family="Inter, sans-serif" font-size="24">Dynamic i18n OTA · Automated QA &amp; Korean Josa · Copy A/B Testing · Unlimited Seats</text>
   <rect x="72" y="446" width="320" height="96" rx="16" fill="#111114" stroke="#ffffff" stroke-opacity="0.1" />
-  <text x="100" y="486" fill="#34d399" font-family="JetBrains Mono, monospace" font-size="24" font-weight="700">1s Rollback</text>
+  <text x="100" y="486" fill="#34d399" font-family="JetBrains Mono, monospace" font-size="24" font-weight="700">Pointer Rollback</text>
   <text x="100" y="518" fill="#a1a1aa" font-family="Inter, sans-serif" font-size="16">Immutable R2 CDN bundles</text>
   <rect x="424" y="446" width="320" height="96" rx="16" fill="#111114" stroke="#ffffff" stroke-opacity="0.1" />
   <text x="452" y="486" fill="#818cf8" font-family="JetBrains Mono, monospace" font-size="24" font-weight="700">$0 Seat Tax</text>
