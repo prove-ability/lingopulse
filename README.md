@@ -95,11 +95,18 @@ i18next
 - **Dashboard (`apps/dashboard`):** Vite + React 19 + Tailwind CSS v4 semantic Light/Dark design system, self-dogfooding `@lingopulse/react`.
 - **Zero Runtime AI Costs:** Static Edge JSON serving at runtime; context-aware AI batch translation (Gemini / OpenAI) runs design-time only with BYOK support.
 
+## Local JSON and CI
+
+The [CLI release candidate](./packages/cli/README.md) connects a local JSON directory to an existing project. Preview a push, pull translations for review, or check for differences in CI. Sync uses the editable project data. Publishing remains a separate dashboard action. The checked import API must be deployed before enabling writes.
+
+The project editor uses `@lingopulse/react` with bundled Korean and English translations. Other interface languages fall back to English in the editor. [Watch the 14-second playground demo](./docs/media/LingoPulse-playground.gif) for Korean particles and Arabic plurals.
+
 ## Monorepo Structure
 
 ```text
 lingopulse/
 ├── packages/
+│   ├── cli/               # @lingopulse/cli — JSON sync and CI checks (Node 22+)
 │   ├── core/              # @lingopulse/core — zero-dep runtime, BCP 47 fallback, Intl.PluralRules, Korean josa, QA, FNV-1a, Z-test
 │   ├── react/             # @lingopulse/react — CopyProvider (SSR-safe), useT (with dir), <T />, InContextOverlay
 │   ├── i18next-adapter/   # @lingopulse/i18next-adapter — drop-in i18next backend plugin
@@ -115,9 +122,9 @@ lingopulse/
 
 ```bash
 pnpm install
+pnpm build
 pnpm typecheck
 pnpm test
-pnpm build
 ```
 
 ## License

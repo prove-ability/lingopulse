@@ -20,8 +20,9 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 - `packages/react` — `@lingopulse/react`: `CopyProvider` (`ssrSafe: true` by default), `useT`, `<T />` (`checkOverflow`, `trackClick`), `InContextOverlay`.
 - `packages/i18next-adapter` — `@lingopulse/i18next-adapter`: drop-in `i18next` backend plugin.
 - `packages/db` — Drizzle ORM schema & `schema.sql` for Neon PostgreSQL (16 tables).
+- `packages/cli` — Node 22+ JSON sync CLI. See `packages/cli/README.md`. Push must use `/import/checked` with expected values and never retry via the dashboard's legacy import.
 - `apps/api` — Hono API on Cloudflare Workers (`wrangler.toml`, R2 binding `BUNDLES` → `lingopulse-bundles`, Neon Postgres via `@neondatabase/serverless`).
-- `apps/dashboard` — Vite + React 19 + Tailwind CSS v4 SPA (`wrangler.jsonc`, static assets deployed to `lingopulse-dashboard`), self-dogfooding `@lingopulse/react` with 6-language UI + 32 regional locale presets.
+- `apps/dashboard` — Vite + React 19 + Tailwind CSS v4 SPA (`wrangler.jsonc`, static assets deployed to `lingopulse-dashboard`). Six language options on landing and sign-in, bundled KO/EN project editor with `@lingopulse/react`, 32 regional locale presets.
 - `apps/demo` — Sample React consumer app.
 - `docs/` — Reference specs (`product-plan.md`, `phase1-spec.md`, `design-system.md`, `launch-kit.md`, `marketing-automation.md`).
 
@@ -61,8 +62,8 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 ### Active Launch & Product Priorities
 - **Launch milestones:**
   - Disquiet (`https://disquiet.io/products/lingopulse`): still `승인 대기중` as of 2026-12-30; once approved, publish the first Makerlog.
-  - **2027-01-02 (Sat):** GeekNews (`https://news.hada.io/write`) 7-day new-account posting restriction lifts → Show GN + Show HN + Reddit launch day. *(Note: when posting Show HN, update the older limitation note — the dashboard now has 6-language UI rather than Korean-only.)*
+  - **2027-01-02 (Sat):** GeekNews (`https://news.hada.io/write`) 7-day new-account posting restriction lifts → Show GN + Show HN + Reddit launch day. Check the deployed language coverage against `docs/launch-kit.md` before posting.
 - **Next engineering roadmap candidates:**
-  1. **`v0.3` CLI (`@lingopulse/cli`):** `init` / `pull` / `push` for syncing local i18n JSON files and CI/CD workflows (most requested developer workflow for Show HN).
+  1. **`v0.3` CLI (`@lingopulse/cli`):** Release candidate. Verify checked import with a staging project before publishing the CLI separately. `pnpm publish:sdk` only covers the original three SDKs.
   2. **Monetization (`Polar.sh`):** Plan gating & billing integration (intentionally disabled during Early Access).
   3. **Launch polish / feedback fixes:** Rapid bugfixes and DX improvements from Early Access users after the 2027-01-02 launch.
