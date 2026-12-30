@@ -99,16 +99,28 @@ function render(locale: string) {
 }
 
 describe('LingoPulse project dashboard', () => {
-  it('keeps placeholder names in sync across the bundled editor catalogs', () => {
+  it.each(['ko', 'zh-Hans', 'zh-Hant'])('keeps %s editor keys and placeholders in sync', (lang) => {
     const en = APP_COPY.en!.dashboard!;
-    const ko = APP_COPY.ko!.dashboard!;
-    expect(Object.keys(en).sort()).toEqual(Object.keys(ko).sort());
+    const translated = APP_COPY[lang]!.dashboard!;
+    expect(Object.keys(en).sort()).toEqual(Object.keys(translated).sort());
     for (const [key, message] of Object.entries(en)) {
-      expect(extractPlaceholders(ko[key]!).sort(), key).toEqual(extractPlaceholders(message).sort());
+      expect(extractPlaceholders(translated[key]!).sort(), key).toEqual(extractPlaceholders(message).sort());
     }
   });
 
-  it.each(['en', 'ja', 'zh-Hans', 'es', 'de'])('renders all five tabs in English for %s', (locale) => {
+  it.each([
+    ['zh-Hans', '发布到 staging', '入门指南', '导入 i18next JSON', '新建 A/B 测试', '品牌术语表', '项目 ID', '缺少必需的占位符：name'],
+    ['zh-Hant', '發布至 staging', '入門指南', '匯入 i18next JSON', '建立 A/B 測試', '品牌術語表', '專案 ID', '缺少必要的預留位置：name'],
+  ])('renders editor controls and diagnostics in %s', (lang, ...labels) => {
+    const html = render(lang);
+    expect(html).toContain('<div lang="' + lang + '">');
+    for (const label of labels) expect(html).toContain(label);
+    expect(html).not.toMatch(/Missing placeholders|필수 변수 누락|Getting started|Project ID/);
+    expect(html).toContain('LINGOPULSE_SECRET_KEY');
+    expect(html).toContain('Welcome');
+  });
+
+  it.each(['en', 'ja', 'es', 'de'])('renders all five tabs in English for %s', (locale) => {
     const html = render(locale);
     for (const label of [
       'lang="en"', 'Publish to staging', 'Getting started', 'Import i18next JSON', 'Imported 1 key for en',
@@ -136,5 +148,7 @@ describe('LingoPulse project dashboard', () => {
     const err = new LingoPulseApiError('이메일 또는 비밀번호가 올바르지 않습니다.', 401);
     expect(uiError(err, 'en', 'Failed')).toBe('Incorrect email or password.');
     expect(uiError(err, 'ko', 'Failed')).toBe(err.message);
+    expect(uiError(err, 'zh-Hant', 'Failed')).toBe('電子郵件或密碼錯誤。');
+    expect(uiError(err, 'zh-Hans', 'Failed')).toBe('邮箱或密码错误。');
   });
 });

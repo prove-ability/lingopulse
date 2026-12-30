@@ -3,7 +3,7 @@ import { GLOBAL_LOCALE_PRESETS, getLocaleDirection } from '@lingopulse/core';
 import type { AuthUser, BootstrapResponse, ProjectSummary } from '../lib/api';
 import { AUTH_UI_COPY } from '../lib/landingMessages';
 import type { UiLocale } from '../lib/uiLocale';
-import { uiError } from '../lib/dashboardMessages';
+import { uiError, useDashboardCopy } from '../lib/dashboardMessages';
 import { Badge, Banner, Button, Card, Input, Select, ThemeToggle, UiLocaleSelect } from './ui';
 
 interface ConnectPanelProps {
@@ -48,7 +48,7 @@ function generateDefaultOrgSlug(email?: string): string {
 }
 
 /**
- * Bilingual (KO/EN) Sign In / Sign Up screen with Google OAuth, unique orgSlug generator,
+ * Sign In / Sign Up screen with Google OAuth, unique orgSlug generator,
  * regional locale preset picker, and collapsible Admin Token fallback.
  */
 export function ConnectPanel({
@@ -70,6 +70,7 @@ export function ConnectPanel({
   onSelectProject,
   onBootstrap,
 }: ConnectPanelProps) {
+  const { t } = useDashboardCopy();
   const isKo = uiLocale === 'ko';
   const copy = AUTH_UI_COPY[uiLocale];
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
@@ -122,7 +123,7 @@ export function ConnectPanel({
       }
     } catch (err) {
       setLocalError(
-        uiError(err, uiLocale, isKo ? '인증에 실패했습니다.' : 'Authentication failed.')
+        uiError(err, uiLocale, t('auth.failed'))
       );
     }
   }
@@ -131,14 +132,14 @@ export function ConnectPanel({
     e.preventDefault();
     setLocalError(null);
     if (!tokenInput.trim()) {
-      setLocalError(isKo ? 'ADMIN_BOOTSTRAP_TOKEN을 입력해 주세요.' : 'Enter your ADMIN_BOOTSTRAP_TOKEN.');
+      setLocalError(t('auth.token'));
       return;
     }
     try {
       await onConnectAdminToken(tokenInput.trim(), baseUrlInput.trim());
     } catch (err) {
       setLocalError(
-        uiError(err, uiLocale, isKo ? '연결에 실패했습니다.' : 'Connection failed.')
+        uiError(err, uiLocale, t('auth.connection'))
       );
     }
   }
@@ -157,7 +158,7 @@ export function ConnectPanel({
       setIssuedKeys(res.keys);
     } catch (err) {
       setLocalError(
-        uiError(err, uiLocale, isKo ? '프로젝트 생성에 실패했습니다.' : 'Failed to create project.')
+        uiError(err, uiLocale, t('auth.projectFailed'))
       );
     }
   }
@@ -171,7 +172,11 @@ export function ConnectPanel({
           </div>
           <div>
             <h1 className="text-lg font-bold tracking-tight text-ink">LingoPulse</h1>
-            <p className="text-xs text-ink-muted">OTA i18n · Translation QA · Copy A/B</p>
+            <p className="text-xs text-ink-muted">
+              {uiLocale === 'zh-Hans' ? 'OTA 多语言 · 翻译质检 · 文案 A/B 测试'
+                : uiLocale === 'zh-Hant' ? 'OTA 多語系 · 翻譯品管 · 文案 A/B 測試'
+                : 'OTA i18n · Translation QA · Copy A/B'}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
@@ -187,11 +192,7 @@ export function ConnectPanel({
             disabled={loading}
             onClick={() => {
               if (!googleEnabled) {
-                setLocalError(
-                  isKo
-                    ? '서버에 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET 시크릿을 등록하면 바로 활성화됩니다.'
-                    : 'Configure GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET on the API server to enable Google login.'
-                );
+                setLocalError(t('auth.configure'));
                 return;
               }
               onGoogleLogin(baseUrlInput.trim());
@@ -218,7 +219,7 @@ export function ConnectPanel({
             </svg>
             <span>{copy.googleCta}</span>
             {!googleEnabled && (
-              <Badge tone="neutral">{isKo ? '키 미설정' : 'Not configured'}</Badge>
+              <Badge tone="neutral">{t('auth.disabled')}</Badge>
             )}
           </button>
 
@@ -269,7 +270,7 @@ export function ConnectPanel({
                   id="auth-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={isKo ? '홍길동' : 'Alex Kim'}
+                  placeholder={t('auth.name')}
                 />
               </div>
             )}
@@ -322,22 +323,20 @@ export function ConnectPanel({
                 <Input
                   value={baseUrlInput}
                   onChange={(e) => setBaseUrlInput(e.target.value)}
-                  placeholder={
-                    isKo
-                      ? 'API Base URL (비워두면 기본값 사용)'
-                      : 'API Base URL (leave empty for default)'
-                  }
+                  aria-label={t('auth.url')}
+                  placeholder={t('auth.url')}
                   className="text-xs"
                 />
                 <Input
                   type="password"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
+                  aria-label="ADMIN_BOOTSTRAP_TOKEN"
                   placeholder="ADMIN_BOOTSTRAP_TOKEN (lp_admin_...)"
                   className="font-mono text-xs"
                 />
                 <Button type="submit" variant="secondary" size="sm" disabled={loading}>
-                  {isKo ? 'Admin Token으로 연결' : 'Connect with Admin Token'}
+                  {t('auth.connect')}
                 </Button>
               </form>
             )}
@@ -349,9 +348,7 @@ export function ConnectPanel({
             <span className="font-semibold text-ink">
               {currentUser
                 ? `${currentUser.name} (${currentUser.email})`
-                : isKo
-                  ? 'Admin Token 연결됨'
-                  : 'Connected via Admin Token'}
+                : t('auth.connected')}
             </span>
             <Button variant="secondary" size="xs" onClick={onLogout}>
               {copy.logOut}
@@ -459,13 +456,14 @@ export function ConnectPanel({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {GLOBAL_LOCALE_PRESETS.slice(0, 16).map((preset) => {
+                  {GLOBAL_LOCALE_PRESETS.map((preset) => {
                     const active = selectedLocales.includes(preset.code);
                     const isDef = preset.code === defaultLocale;
                     return (
                       <button
                         key={preset.code}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => toggleLocale(preset.code)}
                         className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] transition-colors ${
                           active
@@ -474,7 +472,7 @@ export function ConnectPanel({
                         }`}
                       >
                         <span className="font-mono">{preset.code}</span>{' '}
-                        <span className="opacity-80">{preset.label}</span>
+                        <span lang={preset.code} className="opacity-80">{preset.label}</span>
                         {isDef && ' ★'}
                         {getLocaleDirection(preset.code) === 'rtl' && ' RTL'}
                       </button>
@@ -492,9 +490,7 @@ export function ConnectPanel({
           {issuedKeys && (
             <div className="space-y-1.5 rounded-xl border border-warning/40 bg-amber-500/10 p-4 text-xs text-warning">
               <div className="font-semibold">
-                {isKo
-                  ? '최초 1회만 표시되는 키입니다. 안전한 곳에 복사해 두세요!'
-                  : 'Shown only once — copy and store these keys safely!'}
+                {t('auth.once')}
               </div>
               <div className="font-mono break-all text-ink">
                 Publishable: {issuedKeys.publishableKey}

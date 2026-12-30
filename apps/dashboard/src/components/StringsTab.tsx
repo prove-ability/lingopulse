@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { useDashboardCopy } from '../lib/dashboardMessages';
+import { uiError, useDashboardCopy } from '../lib/dashboardMessages';
 import { getLocaleDirection, interpolate } from '@lingopulse/core';
 import type { StringItem } from '../lib/api';
 import { Badge, Button, Card, Input, Select, TextArea } from './ui';
@@ -25,6 +25,13 @@ interface StringsTabProps {
 
 type FilterMode = 'all' | 'untranslated' | 'qa';
 
+const IMPORT_COPY = {
+  ko: { example: '{planName}{planName|으로/로} 시작하기', failed: '문구를 가져오지 못했습니다.' },
+  en: { example: 'Start with {planName}', failed: 'Could not import strings.' },
+  'zh-Hans': { example: '开始使用 {planName}', failed: '无法导入文案。' },
+  'zh-Hant': { example: '開始使用 {planName}', failed: '無法匯入文案。' },
+};
+
 /**
  * Live Neon DB string editor with search, untranslated/QA filtering, 1-click starter seeder,
  * Korean josa live preview, and RTL-aware locale inputs.
@@ -38,7 +45,7 @@ export function StringsTab({
   onImportJson,
   onSeedSample,
 }: StringsTabProps) {
-  const { t } = useDashboardCopy();
+  const { t, locale } = useDashboardCopy();
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [newNs, setNewNs] = useState('common');
   const [newKey, setNewKey] = useState('');
@@ -114,7 +121,8 @@ export function StringsTab({
     try {
       const parsed = JSON.parse(importText) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error(t('strings.jsonObject'));
+        setImportError(t('strings.jsonObject'));
+        return;
       }
       await onImportJson({
         locale: importLocale,
@@ -123,7 +131,7 @@ export function StringsTab({
       });
       setShowImport(false);
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : t('strings.invalidJson'));
+      setImportError(err instanceof SyntaxError ? t('strings.invalidJson') : uiError(err, locale, IMPORT_COPY[locale].failed));
     }
   }
 
@@ -152,7 +160,7 @@ export function StringsTab({
   const previewItem = items.find((item) => getDraftValue(item, 'ko').includes('{planName|'));
   const previewTemplate = previewItem
     ? getDraftValue(previewItem, 'ko')
-    : '{planName}{planName|으로/로} 시작하기';
+    : IMPORT_COPY.ko.example;
 
   return (
     <section className="space-y-5">
@@ -180,7 +188,7 @@ export function StringsTab({
           <Button variant="secondary" size="xs" disabled={busy} onClick={() => void onSeedSample()}>
             {t('strings.seed')}
           </Button>
-          <Button variant="secondary" size="xs" onClick={() => setShowImport((v) => !v)}>
+          <Button variant="secondary" size="xs" aria-expanded={showImport} onClick={() => setShowImport((v) => !v)}>
             {showImport ? t('strings.closeImport') : t('strings.openImport')}
           </Button>
         </div>
@@ -213,12 +221,12 @@ export function StringsTab({
             <TextArea
               rows={7}
               aria-label={t('strings.json')}
-              placeholder={'{"checkout": {"cta": "Start with {planName}"}}'}
+              placeholder={JSON.stringify({ checkout: { cta: IMPORT_COPY[locale].example } })}
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               className="font-mono text-xs"
             />
-            {importError && <p className="text-xs text-danger">{importError}</p>}
+            {importError && <p role="alert" className="text-xs text-danger">{importError}</p>}
             <Button type="submit" size="sm" disabled={busy || !importText.trim()}>
               {t('strings.import')}
             </Button>
@@ -232,7 +240,7 @@ export function StringsTab({
             aria-label={t('strings.namespace')}
             value={newNs}
             onChange={(e) => setNewNs(e.target.value)}
-            placeholder="ns"
+            placeholder={t('strings.namespace')}
             className="py-1.5 text-xs md:col-span-2"
           />
           <Input
@@ -294,6 +302,7 @@ export function StringsTab({
             <button
               key={f.id}
               type="button"
+              aria-pressed={filterMode === f.id}
               onClick={() => setFilterMode(f.id)}
               className={`cursor-pointer rounded-md px-3 py-1 font-medium transition-colors ${
                 filterMode === f.id
@@ -396,6 +405,7 @@ export function StringsTab({
                         <Button
                           size="xs"
                           disabled={busy || !isDirty}
+                          aria-label={`${t('strings.save')} · ${item.namespace}:${item.key}`}
                           onClick={() => void handleRowSave(item)}
                         >
                           {t('strings.save')}
@@ -404,6 +414,7 @@ export function StringsTab({
                           size="xs"
                           variant="danger"
                           disabled={busy}
+                          aria-label={`${t('strings.archive')} · ${item.namespace}:${item.key}`}
                           onClick={() => void onArchiveString(item.id)}
                         >
                           {t('strings.archive')}

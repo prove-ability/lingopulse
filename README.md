@@ -99,7 +99,7 @@ i18next
 
 The [CLI release candidate](./packages/cli/README.md) connects a local JSON directory to an existing project. Preview a push, pull translations for review, or check for differences in CI. Sync uses the editable project data. Publishing remains a separate dashboard action. The checked import API must be deployed before enabling writes.
 
-The project editor uses `@lingopulse/react` with bundled Korean and English translations. Other interface languages fall back to English in the editor. [Watch the 14-second playground demo](./docs/media/LingoPulse-playground.gif) for Korean particles and Arabic plurals.
+The editor uses `@lingopulse/react` with bundled Korean, English, Simplified Chinese and Traditional Chinese translations. On first visit, Chinese browser preferences select the script by region (CN/SG → zh-Hans, TW/HK/MO → zh-Hant) unless a script is specified. A saved selection takes precedence. Other interface languages fall back to English in the editor. [Watch the 14-second playground demo](./docs/media/LingoPulse-playground.gif) for Korean particles and Arabic plurals.
 
 ## Monorepo Structure
 

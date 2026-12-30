@@ -167,12 +167,13 @@ export function GlossaryTab({
                   ) : (
                     <span className="text-ink">{term.targetTerm ?? t('glossary.unspecified')}</span>
                   )}
-                  <Badge tone="neutral">{term.targetLocale ?? 'ALL'}</Badge>
+                  <Badge tone="neutral">{term.targetLocale ?? t('glossary.all')}</Badge>
                   {term.toneRule && <span className="text-ink-faint">({term.toneRule})</span>}
                 </div>
                 <Button
                   size="xs"
                   variant="danger"
+                  aria-label={`${t('glossary.delete')} · ${term.sourceTerm} (${term.targetLocale ?? t('glossary.all')})`}
                   disabled={busy}
                   onClick={() => void onDeleteTerm(term.id)}
                 >
@@ -189,7 +190,7 @@ export function GlossaryTab({
           title={
             <>
               {t('glossary.ai')}
-              <InfoTooltip text={t('glossary.help')} />
+              <InfoTooltip label={t('glossary.ai')} text={t('glossary.help')} />
             </>
           }
           description={t('glossary.details')}

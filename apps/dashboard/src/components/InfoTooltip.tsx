@@ -43,14 +43,12 @@ export function InfoTooltip({ text, label }: InfoTooltipProps) {
     <span className="relative inline-flex items-center align-middle">
       <button
         type="button"
-        aria-label={label ?? t('app.help')}
+        aria-label={label ? `${t('app.help')} · ${label}` : t('app.help')}
         aria-expanded={expanded}
         aria-controls={id}
-        {...({
-          popovertarget: id,
-          popovertargetaction: 'toggle',
-          interestfor: id,
-        } as Record<string, string>)}
+        popoverTarget={id}
+        popoverTargetAction="show"
+        {...({ interestfor: id } as Record<string, string>)}
         className="ml-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-line-strong text-[10px] font-bold text-ink-muted transition-colors hover:border-brand hover:text-brand cursor-pointer"
       >
         ?

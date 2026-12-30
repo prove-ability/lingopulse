@@ -1,12 +1,6 @@
-/**
- * Shared Dashboard UI language helper across 6 global developer markets:
- * Korean (`ko`), English (`en`), Japanese (`ja`), Simplified Chinese (`zh-Hans`),
- * Spanish (`es`), and German (`de`).
- *
- * Automatically detects the visitor's browser locale on first visit and persists
- * explicit selection in `localStorage` so Landing -> Auth -> Dashboard stay in sync.
- */
-export type UiLocale = 'ko' | 'en' | 'ja' | 'zh-Hans' | 'es' | 'de';
+import { getLocaleFallbackChain } from '@lingopulse/core';
+
+export type UiLocale = 'ko' | 'en' | 'ja' | 'zh-Hans' | 'zh-Hant' | 'es' | 'de';
 
 export interface UiLocaleOption {
   code: UiLocale;
@@ -18,10 +12,29 @@ export const UI_LOCALE_OPTIONS: readonly UiLocaleOption[] = [
   { code: 'ko', label: '한국어', short: 'KO' },
   { code: 'en', label: 'English', short: 'EN' },
   { code: 'ja', label: '日本語', short: '日本語' },
-  { code: 'zh-Hans', label: '简体中文', short: '中文' },
+  { code: 'zh-Hans', label: '简体中文', short: '简中' },
+  { code: 'zh-Hant', label: '繁體中文', short: '繁中' },
   { code: 'es', label: 'Español', short: 'ES' },
   { code: 'de', label: 'Deutsch', short: 'DE' },
 ];
+
+export type DashboardLocale = Extract<UiLocale, 'ko' | 'en' | 'zh-Hans' | 'zh-Hant'>;
+
+export function dashboardLocale(locale: string): DashboardLocale {
+  return locale === 'ko' || locale === 'zh-Hans' || locale === 'zh-Hant' ? locale : 'en';
+}
+
+export function browserLocale(languages: readonly string[]): UiLocale {
+  for (const tag of languages) {
+    // Strip extensions before resolving region aliases. An explicit script takes precedence.
+    const base = tag.split(/[-_][a-z0-9][-_]/i)[0]!;
+    for (const candidate of getLocaleFallbackChain(base)) {
+      if (VALID_LOCALES.has(candidate)) return candidate as UiLocale;
+      if (candidate === 'zh') return 'zh-Hans';
+    }
+  }
+  return 'en';
+}
 
 const VALID_LOCALES = new Set<string>(UI_LOCALE_OPTIONS.map((o) => o.code));
 const UI_LOCALE_STORAGE_KEY = 'lp_landing_locale';
@@ -38,15 +51,7 @@ export function detectInitialUiLocale(): UiLocale {
       navigator.language,
     ].filter(Boolean);
 
-    for (const raw of candidates) {
-      const lower = raw.toLowerCase();
-      if (lower.startsWith('ko')) return 'ko';
-      if (lower.startsWith('ja')) return 'ja';
-      if (lower.startsWith('zh')) return 'zh-Hans';
-      if (lower.startsWith('es')) return 'es';
-      if (lower.startsWith('de')) return 'de';
-      if (lower.startsWith('en')) return 'en';
-    }
+    return browserLocale(candidates);
   }
   return 'en';
 }

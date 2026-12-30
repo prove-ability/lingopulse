@@ -14,6 +14,31 @@ function check(source: string, target: string, lang: TargetLocale = 'ko') {
 
 describe('Free JSON QA', () => {
   it.each([
+    ['zh-Hans', '对象', '语法错误', '个字符', '译文中缺少', '占位符'],
+    ['zh-Hant', '物件', '語法錯誤', '個字元', '譯文中缺少', '預留位置'],
+  ] as const)('validates Chinese targets with %s diagnostics', (locale, obj, syntax, length, key, token) => {
+    const source = '{"a":"Save","b":"Hi {{name}}","c":"OK"}';
+    const target = JSON.stringify({ a: '文'.repeat(20), b: '你好' });
+    expect(analyzeJson(source, target, locale, locale)).toMatchObject({
+      errorCount: 2,
+      warningCount: 1,
+      rows: [
+        { code: 'length_overflow', message: expect.stringContaining(length) },
+        { code: 'placeholder_mismatch', message: expect.stringContaining(token) },
+        { code: 'missing_key', message: expect.stringContaining(key) },
+      ],
+    });
+    expect(analyzeJson('[]', '{}', locale, locale)).toMatchObject({
+      state: 'invalid', message: expect.stringContaining(obj),
+    });
+    expect(analyzeJson('{}', '{', locale, locale)).toMatchObject({
+      state: 'invalid', message: expect.stringContaining(syntax),
+    });
+    expect(analyzeJson('{"hi":"Hi {name}"}', '{"hi":"你好，{name}"}', locale, 'en'))
+      .toMatchObject({ state: 'checked', rows: [] });
+  });
+
+  it.each([
     ['Hello {{ name }}', '안녕하세요', 1],
     ['Hello {{name}}', '안녕하세요 {{ name }}', 0],
     ['Hello {{name}}', '안녕하세요 {name}', 1],

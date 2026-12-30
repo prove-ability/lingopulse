@@ -1,6 +1,8 @@
 import type { FallbackTree, QaFinding } from '@lingopulse/core';
 import { useT } from '@lingopulse/react';
 import { LingoPulseApiError } from './api';
+import { zhHans, zhHant } from './dashboardChinese';
+import { dashboardLocale } from './uiLocale';
 import { LANDING_COPY } from './landingMessages';
 
 const en = {
@@ -394,22 +396,155 @@ const ko: Record<DashboardKey, string> = {
   'strings.untranslated': '미번역만',
 };
 
-// Landing pages use six locales. The editor falls back to English for other languages.
+const shellEn = {
+  'nav.strings': 'Strings & Copy (A)',
+  'nav.qa': 'QA Center (B)',
+  'nav.experiments': 'Experiments (C)',
+  'nav.glossary': 'Glossary & AI',
+  'nav.settings': 'Locales · Releases · Keys',
+  'nav.language': 'UI',
+  'nav.theme': 'Theme',
+  'nav.switch': '← Switch project',
+  'nav.logout': 'Log out',
+  'app.projectCreated': 'Project “{slug}” created!',
+  'app.seeded': 'Added {count} sample keys. Try publishing from the top-right button.',
+  'app.slackSaved': 'Slack webhook saved! Click Send Test Alert to verify.',
+  'app.slackDisconnected': 'Slack webhook disconnected.',
+  'app.localesUpdated': 'Supported locales updated ({locales})',
+  'app.slackSent': '✅ Test alert sent to your Slack channel!',
+  'auth.failed': 'Authentication failed.',
+  'auth.token': 'Enter your ADMIN_BOOTSTRAP_TOKEN.',
+  'auth.connection': 'Connection failed.',
+  'auth.projectFailed': 'Failed to create project.',
+  'auth.configure': 'Configure GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET on the API server to enable Google login.',
+  'auth.disabled': 'Not configured',
+  'auth.name': 'Alex Kim',
+  'auth.url': 'API Base URL (leave empty for default)',
+  'auth.connect': 'Connect with Admin Token',
+  'auth.connected': 'Connected via Admin Token',
+  'auth.once': 'Shown only once. Copy and store these keys safely!',
+};
+type ShellCopy = Record<keyof typeof shellEn, string>;
+const shellKo: ShellCopy = {
+  'nav.strings': '문구 & 번역 (A)',
+  'nav.qa': 'QA 센터 (B)',
+  'nav.experiments': '실험실 (C)',
+  'nav.glossary': '용어집 & AI 규칙',
+  'nav.settings': '언어 · 릴리스 · 키',
+  'nav.language': '언어',
+  'nav.theme': '테마',
+  'nav.switch': '← 프로젝트 전환',
+  'nav.logout': '로그아웃',
+  'app.projectCreated': '프로젝트 ‘{slug}’ 생성 완료!',
+  'app.seeded': '다국어 샘플 {count}개가 추가되었습니다! 우측 상단 배포 버튼을 눌러보세요.',
+  'app.slackSaved': 'Slack 웹훅이 저장되었습니다. 테스트 알림을 보내 확인해 보세요!',
+  'app.slackDisconnected': 'Slack 웹훅 연결이 해제되었습니다.',
+  'app.localesUpdated': '지원 언어가 업데이트되었습니다 ({locales})',
+  'app.slackSent': '✅ Slack 채널로 테스트 알림을 전송했습니다!',
+  'auth.failed': '인증에 실패했습니다.',
+  'auth.token': 'ADMIN_BOOTSTRAP_TOKEN을 입력해 주세요.',
+  'auth.connection': '연결에 실패했습니다.',
+  'auth.projectFailed': '프로젝트 생성에 실패했습니다.',
+  'auth.configure': '서버에 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET 시크릿을 등록하면 바로 활성화됩니다.',
+  'auth.disabled': '키 미설정',
+  'auth.name': '홍길동',
+  'auth.url': 'API Base URL (비워두면 기본값 사용)',
+  'auth.connect': 'Admin Token으로 연결',
+  'auth.connected': 'Admin Token 연결됨',
+  'auth.once': '최초 1회만 표시되는 키입니다. 안전한 곳에 복사해 두세요!',
+};
+const shellHans: ShellCopy = {
+  'nav.strings': '文案与翻译 (A)',
+  'nav.qa': '质量检查 (B)',
+  'nav.experiments': '实验 (C)',
+  'nav.glossary': '术语表与 AI',
+  'nav.settings': '语言 · 发布 · 密钥',
+  'nav.language': '界面语言',
+  'nav.theme': '主题',
+  'nav.switch': '← 切换项目',
+  'nav.logout': '退出登录',
+  'app.projectCreated': '已创建项目“{slug}”。',
+  'app.seeded': '已添加 {count} 个示例键。点击右上角的发布按钮即可试用。',
+  'app.slackSaved': '已保存 Slack Webhook。发送测试通知以验证。',
+  'app.slackDisconnected': '已断开 Slack Webhook。',
+  'app.localesUpdated': '已更新支持的语言（{locales}）',
+  'app.slackSent': '✅ 测试通知已发送到 Slack 频道。',
+  'auth.failed': '身份验证失败。',
+  'auth.token': '请输入 ADMIN_BOOTSTRAP_TOKEN。',
+  'auth.connection': '连接失败。',
+  'auth.projectFailed': '创建项目失败。',
+  'auth.configure': '在 API 服务器上配置 GOOGLE_CLIENT_ID 和 GOOGLE_CLIENT_SECRET 即可启用 Google 登录。',
+  'auth.disabled': '未配置',
+  'auth.name': '张明',
+  'auth.url': 'API 基础网址（留空使用默认值）',
+  'auth.connect': '使用管理员令牌连接',
+  'auth.connected': '已使用管理员令牌连接',
+  'auth.once': '密钥仅显示一次，请复制并妥善保管。',
+};
+const shellHant: ShellCopy = {
+  'nav.strings': '文案與翻譯 (A)',
+  'nav.qa': '品質檢查 (B)',
+  'nav.experiments': '實驗 (C)',
+  'nav.glossary': '術語表與 AI',
+  'nav.settings': '語言 · 發布 · 金鑰',
+  'nav.language': '介面語言',
+  'nav.theme': '佈景主題',
+  'nav.switch': '← 切換專案',
+  'nav.logout': '登出',
+  'app.projectCreated': '已建立專案「{slug}」。',
+  'app.seeded': '已新增 {count} 個範例鍵。請按右上角的發布按鈕試用。',
+  'app.slackSaved': '已儲存 Slack Webhook。請傳送測試通知以驗證。',
+  'app.slackDisconnected': '已中斷 Slack Webhook 連線。',
+  'app.localesUpdated': '已更新支援的語言（{locales}）',
+  'app.slackSent': '✅ 已傳送測試通知至 Slack 頻道。',
+  'auth.failed': '驗證失敗。',
+  'auth.token': '請輸入 ADMIN_BOOTSTRAP_TOKEN。',
+  'auth.connection': '連線失敗。',
+  'auth.projectFailed': '建立專案失敗。',
+  'auth.configure': '請在 API 伺服器設定 GOOGLE_CLIENT_ID 和 GOOGLE_CLIENT_SECRET 以啟用 Google 登入。',
+  'auth.disabled': '尚未設定',
+  'auth.name': '陳小明',
+  'auth.url': 'API 基底網址（留空使用預設值）',
+  'auth.connect': '使用管理員權杖連線',
+  'auth.connected': '已使用管理員權杖連線',
+  'auth.once': '金鑰只會顯示一次，請複製並妥善保管。',
+};
+
+function editor(messages: Record<DashboardKey, string>, shell: ShellCopy) {
+  return { ...messages, ...shell };
+}
+
 export const APP_COPY: FallbackTree = {
   ...LANDING_COPY,
-  ko: { ...LANDING_COPY.ko, dashboard: ko },
-  en: { ...LANDING_COPY.en, dashboard: en },
+  ko: { ...LANDING_COPY.ko, dashboard: editor(ko, shellKo) },
+  en: { ...LANDING_COPY.en, dashboard: editor(en, shellEn) },
+  'zh-Hans': { ...LANDING_COPY['zh-Hans'], dashboard: editor(zhHans, shellHans) },
+  'zh-Hant': { ...LANDING_COPY['zh-Hant'], dashboard: editor(zhHant, shellHant) },
 };
 
 export function useDashboardCopy() {
   const { t, locale } = useT('dashboard');
-  const translate: (key: DashboardKey, values?: Record<string, string | number>) => string = t;
-  return { t: translate, locale: locale === 'ko' ? 'ko' : 'en' } as const;
+  const translate: (key: DashboardKey | keyof ShellCopy, values?: Record<string, string | number>) => string = t;
+  return { t: translate, locale: dashboardLocale(locale) } as const;
 }
 
 // Older Workers return localized prose rather than stable error codes.
 export function uiError(error: unknown, locale: string, fallback: string): string {
   if (!(error instanceof Error)) return fallback;
+  if (locale === 'zh-Hans' || locale === 'zh-Hant') {
+    const pick = (hans: string, hant: string) => locale === 'zh-Hant' ? hant : hans;
+    if (!(error instanceof LingoPulseApiError)) return fallback;
+    if (error.status === 403) return pick('你没有执行此操作的权限。', '您沒有執行這項操作的權限。');
+    if (error.status === 402) return pick('本月 AI 额度已用完，请输入自己的 API 密钥。', '本月 AI 額度已用完，請輸入自己的 API 金鑰。');
+    if (error.message.includes('비밀번호는 최소')) return pick('密码至少需要 8 个字符。', '密碼至少需要 8 個字元。');
+    if (error.message.includes('이미 가입된 이메일')) return pick('此邮箱已注册。', '此電子郵件已註冊。');
+    if (error.message.includes('이메일 또는 비밀번호')) return pick('邮箱或密码错误。', '電子郵件或密碼錯誤。');
+    if (error.message.includes('이메일 형식')) return pick('请输入有效的邮箱地址。', '請輸入有效的電子郵件地址。');
+    if (error.message.includes('조직 슬러그')) return pick('此组织标识已被使用。', '這個組織代稱已有人使用。');
+    if (error.message.includes('프로젝트 슬러그')) return pick('此项目标识已被使用。', '這個專案代稱已有人使用。');
+    if (error.message.includes('Slack')) return pick('请检查 Slack Webhook 网址。', '請檢查 Slack Webhook 網址。');
+    return fallback;
+  }
   if (locale === 'ko' || !/[가-힣]/.test(error.message)) return error.message;
   if (!(error instanceof LingoPulseApiError)) return fallback;
   if (error.status === 403) return 'You do not have permission to perform this action.';
@@ -429,6 +564,25 @@ export function uiError(error: unknown, locale: string, fallback: string): strin
 export function formatQaFinding(finding: QaFinding, locale: string): string {
   if (locale === 'ko') return finding.message;
   const meta = finding.metadata ?? {};
+  if (locale === 'zh-Hans' || locale === 'zh-Hant') {
+    const trad = locale === 'zh-Hant';
+    switch (finding.type) {
+      case 'placeholder_mismatch':
+        return (trad ? '缺少必要的預留位置' : '缺少必需的占位符') +
+          (Array.isArray(meta.missing) ? '：' + meta.missing.join('、') : '。');
+      case 'glossary_violation':
+        if (meta.doNotTranslate) return trad ? `請保留「${meta.sourceTerm}」原文。` : `请保留“${meta.sourceTerm}”原文。`;
+        return trad ? `請將「${meta.sourceTerm}」譯為「${meta.expectedTarget}」。` : `请将“${meta.sourceTerm}”译为“${meta.expectedTarget}”。`;
+      case 'length_overflow':
+        if (meta.maxLength != null) return trad
+          ? `譯文超出字數上限（${meta.targetLen}/${meta.maxLength} 個字元）。`
+          : `译文超出长度限制（${meta.targetLen}/${meta.maxLength} 个字符）。`;
+        return trad ? `譯文可能在介面上被截斷（${meta.sourceLen} → ${meta.targetLen} 個字元）。`
+          : `译文在界面上可能会被截断（${meta.sourceLen} → ${meta.targetLen} 个字符）。`;
+      case 'korean_josa':
+        return trad ? '韓語助詞寫死了，請改用 {name}{name|이/가}。' : '韩语助词已写死，请改用 {name}{name|이/가}。';
+    }
+  }
   switch (finding.type) {
     case 'placeholder_mismatch':
       return Array.isArray(meta.missing)

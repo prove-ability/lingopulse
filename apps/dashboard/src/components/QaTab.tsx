@@ -4,6 +4,25 @@ import type { QaFinding } from '@lingopulse/core';
 import type { QaIssueRecord, StringItem } from '../lib/api';
 import { Badge, Button, Card, CardHeader, Input } from './ui';
 
+const QA_LABELS = {
+  ko: {
+    placeholder_mismatch: '변수 누락', glossary_violation: '용어집 위반',
+    length_overflow: '길이 초과', korean_josa: '한국어 조사',
+  },
+  en: {
+    placeholder_mismatch: 'Missing placeholder', glossary_violation: 'Glossary',
+    length_overflow: 'Text length', korean_josa: 'Korean particle',
+  },
+  'zh-Hans': {
+    placeholder_mismatch: '缺少占位符', glossary_violation: '术语不一致',
+    length_overflow: '文本过长', korean_josa: '韩语助词',
+  },
+  'zh-Hant': {
+    placeholder_mismatch: '缺少預留位置', glossary_violation: '術語不一致',
+    length_overflow: '文字過長', korean_josa: '韓語助詞',
+  },
+};
+
 interface QaTabProps {
   items: StringItem[];
   locales: string[];
@@ -127,6 +146,7 @@ export function QaTab({
                     size="xs"
                     variant="success"
                     disabled={busy}
+                    aria-label={`${t('qa.resolve')} · ${issue.namespace}:${issue.key} (${issue.locale})`}
                     onClick={() => void onUpdateIssueStatus(issue.id, 'resolved')}
                   >
                     {t('qa.resolve')}
@@ -135,6 +155,7 @@ export function QaTab({
                     size="xs"
                     variant="secondary"
                     disabled={busy}
+                    aria-label={`${t('qa.ignore')} · ${issue.namespace}:${issue.key} (${issue.locale})`}
                     onClick={() => void onUpdateIssueStatus(issue.id, 'ignored')}
                   >
                     {t('qa.ignore')}
@@ -190,7 +211,7 @@ export function QaTab({
                   <span className="ml-2 text-ink">{formatQaFinding(entry.finding, locale)}</span>
                 </div>
                 <Badge tone="warning" className="font-mono text-[10px]">
-                  {entry.finding.type}
+                  {QA_LABELS[locale][entry.finding.type]}
                 </Badge>
               </li>
             ))}

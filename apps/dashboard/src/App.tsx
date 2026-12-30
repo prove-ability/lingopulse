@@ -39,13 +39,7 @@ const SESSION_BASE_KEY = 'lp_dashboard_base_url';
 const DEFAULT_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
 
-const NAV_ITEMS: Array<{ id: Tab; ko: string; en: string }> = [
-  { id: 'strings', ko: '문구 & 번역 (A)', en: 'Strings & Copy (A)' },
-  { id: 'qa', ko: 'QA 센터 (B)', en: 'QA Center (B)' },
-  { id: 'experiments', ko: '실험실 (C)', en: 'Experiments (C)' },
-  { id: 'glossary', ko: '용어집 & AI 규칙', en: 'Glossary & AI' },
-  { id: 'settings', ko: '언어 · 릴리스 · 키', en: 'Locales · Releases · Keys' },
-];
+const NAV_ITEMS = ['strings', 'qa', 'experiments', 'glossary', 'settings'] as const;
 const offlineNoopFetch: typeof fetch = async () => new Response(null, { status: 304 });
 
 export function App() {
@@ -75,7 +69,6 @@ function AppContent({
   setUiLocale: (locale: UiLocale) => void;
 }) {
   const { t, locale } = useDashboardCopy();
-  const isKo = uiLocale === 'ko';
 
   function handleSwitchUiLocale(next: UiLocale) {
     setUiLocale(next);
@@ -318,9 +311,7 @@ function AppContent({
       setProjects(list);
       setBanner({
         kind: 'ok',
-        text: isKo
-          ? `프로젝트 '${res.project.slug}' 생성 완료!`
-          : `Project '${res.project.slug}' created!`,
+        text: t('app.projectCreated', { slug: res.project.slug }),
       });
       return res;
     } finally {
@@ -478,18 +469,18 @@ function AppContent({
           <nav aria-label={t('app.navigation')} className="flex flex-wrap gap-1 lg:block lg:space-y-1">
             {NAV_ITEMS.map((item) => (
               <button
-                key={item.id}
+                key={item}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                aria-current={activeTab === item.id ? 'page' : undefined}
+                onClick={() => setActiveTab(item)}
+                aria-current={activeTab === item ? 'page' : undefined}
                 className={`flex lg:w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
-                  activeTab === item.id
+                  activeTab === item
                     ? 'bg-brand-soft font-medium text-brand'
                     : 'text-ink-muted hover:bg-elevated hover:text-ink'
                 }`}
               >
-                <span>{isKo ? item.ko : item.en}</span>
-                {item.id === 'qa' && qaErrorCount > 0 && (
+                <span>{t(`nav.${item}`)}</span>
+                {item === 'qa' && qaErrorCount > 0 && (
                   <Badge tone="danger">{qaErrorCount}</Badge>
                 )}
               </button>
@@ -499,11 +490,11 @@ function AppContent({
 
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:block lg:space-y-2.5 border-t border-line pt-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-ink-faint">{isKo ? '언어' : 'UI'}</span>
+            <span className="text-[11px] text-ink-faint">{t('nav.language')}</span>
             <UiLocaleSelect value={locale} dashboard onChange={handleSwitchUiLocale} />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-ink-faint">{isKo ? '테마' : 'Theme'}</span>
+            <span className="text-[11px] text-ink-faint">{t('nav.theme')}</span>
             <ThemeToggle compact locale={locale} />
           </div>
           {currentUser && (
@@ -528,10 +519,10 @@ function AppContent({
             className="w-full"
             onClick={() => setSelectedProjectId(null)}
           >
-            {isKo ? '← 프로젝트 전환' : '← Switch project'}
+            {t('nav.switch')}
           </Button>
           <Button variant="danger" size="xs" className="w-full" onClick={handleLogout}>
-            {isKo ? '로그아웃' : 'Log out'}
+            {t('nav.logout')}
           </Button>
         </div>
       </aside>
@@ -540,10 +531,7 @@ function AppContent({
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-ink">
-              {(() => {
-                const activeNav = NAV_ITEMS.find((i) => i.id === activeTab);
-                return activeNav ? (isKo ? activeNav.ko : activeNav.en) : '';
-              })()}
+              {t(`nav.${activeTab}`)}
             </h1>
             <p className="mt-1 text-xs text-ink-muted">
               Neon PostgreSQL · Cloudflare R2 Edge CDN · Hono Workers API
@@ -637,9 +625,7 @@ function AppContent({
                 const res = await client.seedSampleStrings(selectedProject.id);
                 setBanner({
                   kind: 'ok',
-                  text: isKo
-                    ? `다국어 샘플 ${res.seededCount}개가 추가되었습니다! 바로 우측 상단 배포 버튼을 눌러보세요.`
-                    : `Seeded ${res.seededCount} multi-locale starter keys! Try publishing from the top-right button.`,
+                  text: t('app.seeded', { count: res.seededCount }),
                 });
                 await refreshProjectData(selectedProject.id, env);
               } finally {
@@ -862,18 +848,9 @@ function AppContent({
                 setProjects((prev) =>
                   prev.map((p) => (p.id === updated.id ? updated : p))
                 );
-                const msg =
-                  input.slackWebhookUrl !== undefined
-                    ? input.slackWebhookUrl
-                      ? isKo
-                        ? 'Slack 웹훅이 저장되었습니다. 테스트 알림을 보내 확인해 보세요!'
-                        : 'Slack webhook saved! Click Send Test Alert to verify.'
-                      : isKo
-                        ? 'Slack 웹훅 연결이 해제되었습니다.'
-                        : 'Slack webhook disconnected.'
-                    : isKo
-                      ? `지원 언어가 업데이트되었습니다 (${updated.supportedLocales.join(', ')})`
-                      : `Supported locales updated (${updated.supportedLocales.join(', ')})`;
+                const msg = input.slackWebhookUrl !== undefined
+                  ? t(input.slackWebhookUrl ? 'app.slackSaved' : 'app.slackDisconnected')
+                  : t('app.localesUpdated', { locales: updated.supportedLocales.join(', ') });
                 setBanner({ kind: 'ok', text: msg });
                 await refreshProjectData(selectedProject.id, env);
               } catch (err) {
@@ -891,9 +868,7 @@ function AppContent({
                 await client.testSlackWebhook(selectedProject.id);
                 setBanner({
                   kind: 'ok',
-                  text: isKo
-                    ? '✅ Slack 채널로 테스트 알림을 전송했습니다!'
-                    : '✅ Test alert sent to your Slack channel!',
+                  text: t('app.slackSent'),
                 });
               } catch (err) {
                 setBanner({

@@ -9,8 +9,18 @@ import { useT } from '@lingopulse/react';
 import { FreeJsonQaTool } from './FreeJsonQaTool';
 import type { LegalDocKind } from './LegalView';
 import { formatQaFinding } from '../lib/dashboardMessages';
+import type { LandingKey } from '../lib/landingMessages';
 import type { UiLocale } from '../lib/uiLocale';
 import { Badge, Button, Card, Input, ThemeToggle, UiLocaleSelect } from './ui';
+
+const PLURAL_SAMPLES = {
+  'en-US': '{count|=0:No active seats/one:1 active seat/other:# active seats}',
+  'zh-TW': '{count|=0:沒有使用中的席次/other:# 個使用中的席次}',
+  'pt-BR': '{count|=0:Nenhuma licença ativa/one:1 licença ativa/other:# licenças ativas}',
+  'ar-SA': '{count|zero:لا يوجد أعضاء/one:عضو واحد نشط/two:عضوان نشطان/few:# أعضاء نشطين/other:# عضو نشط}',
+};
+type SampleLocale = keyof typeof PLURAL_SAMPLES;
+const SAMPLE_LOCALES = Object.keys(PLURAL_SAMPLES) as SampleLocale[];
 
 interface LandingViewProps {
   locale: UiLocale;
@@ -25,18 +35,18 @@ export function LandingView({
   onStartAuth,
   onOpenLegal,
 }: LandingViewProps) {
-  const { t } = useT('landing');
-  const isKo = locale === 'ko';
+  const { t: translate } = useT('landing');
+  const t: (key: LandingKey, values?: Record<string, string | number>) => string = translate;
 
   const [playgroundTab, setPlaygroundTab] = useState<'josa' | 'global'>(
-    isKo ? 'josa' : 'global'
+    locale === 'ko' ? 'josa' : 'global'
   );
   const [sampleWord, setSampleWord] = useState('프로');
   const [sampleTemplate, setSampleTemplate] = useState(
     '{planName}{planName|으로/로} 지금 시작하기'
   );
   const [sampleCount, setSampleCount] = useState<number>(1);
-  const [sampleGlobalLocale, setSampleGlobalLocale] = useState<string>('en-US');
+  const [sampleGlobalLocale, setSampleGlobalLocale] = useState<SampleLocale>('en-US');
   const [heroWord, setHeroWord] = useState<string>('프로');
   const [heroRelease, setHeroRelease] = useState<'v12' | 'v11'>('v12');
   const [sdkTab, setSdkTab] = useState<'react' | 'i18next'>('react');
@@ -53,9 +63,7 @@ export function LandingView({
 
   const liveRendered = interpolate(sampleTemplate, { planName: sampleWord }, 'ko');
   const globalPluralRendered = interpolate(
-    sampleGlobalLocale.startsWith('ar')
-      ? '{count|zero:لا يوجد أعضاء/one:عضو واحد نشط/two:عضوان نشطان/few:# أعضاء نشطين/other:# عضو نشط}'
-      : '{count|=0:No active seats/one:1 active seat/other:# active seats}',
+    PLURAL_SAMPLES[sampleGlobalLocale],
     { count: sampleCount },
     sampleGlobalLocale
   );
@@ -117,11 +125,11 @@ i18next
               LP
             </div>
             <span className="text-base font-bold tracking-tight text-ink">LingoPulse</span>
-            <Badge tone="brand">Early Access</Badge>
+            <Badge tone="brand">{t('nav.beta')}</Badge>
           </div>
 
           <nav
-            aria-label={isKo ? '주요 메뉴' : 'Primary'}
+            aria-label={t('nav.primary')}
             className="hidden items-center gap-5 text-xs font-medium text-ink-muted lg:flex"
           >
             <a href="#playground" className="transition-colors hover:text-ink">
@@ -142,7 +150,6 @@ i18next
           </nav>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Self-dogfooded 6-language global switcher (KO / EN / JA / 简体中文 / ES / DE) */}
             <UiLocaleSelect value={locale} onChange={onSwitchLocale} />
             <ThemeToggle locale={locale} />
             <Button size="sm" onClick={onStartAuth}>
@@ -198,31 +205,25 @@ i18next
             <div className="lg:col-span-6">
               <div className="overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-xl">
                 {/* Window Chrome */}
-                <div className="flex items-center justify-between border-b border-line bg-elevated/80 px-4 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-elevated/80 px-4 py-2.5">
                   <div className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
                     <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
                     <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
                     <span className="ml-2 font-mono text-[11px] text-ink-muted">
-                      lingopulse · edge-cdn (prod)
+                      {t('demo.preview')}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Badge tone={heroRelease === 'v12' ? 'success' : 'warning'}>
-                      {heroRelease} LIVE
+                      {heroRelease} {t('demo.active')}
                     </Badge>
                     <button
                       type="button"
                       onClick={() => setHeroRelease((v) => (v === 'v12' ? 'v11' : 'v12'))}
                       className="cursor-pointer rounded-md border border-line-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink transition-colors hover:border-brand/60 hover:text-brand"
                     >
-                      {heroRelease === 'v12'
-                        ? isKo
-                          ? '⏪ v11 롤백'
-                          : '⏪ Rollback v11'
-                        : isKo
-                          ? '↻ v12 복원'
-                          : '↻ Restore v12'}
+                      {t(heroRelease === 'v12' ? 'demo.rollback' : 'demo.restore')}
                     </button>
                   </div>
                 </div>
@@ -231,12 +232,14 @@ i18next
                 <div className="space-y-3.5 p-4 sm:p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-[11px] font-medium text-ink-muted">
-                      {isKo ? '변수 바꿔보기 (planName):' : 'Try live variable (planName):'}
+                      {t('demo.try')}
                     </span>
                     <div className="flex items-center gap-1">
                       {['프로', '팀플랜', '서울', '부산'].map((w) => (
                         <button
                           key={w}
+                          lang="ko"
+                          aria-pressed={heroWord === w}
                           type="button"
                           onClick={() => setHeroWord(w)}
                           className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
@@ -254,10 +257,9 @@ i18next
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     <div className="rounded-xl border border-danger/30 bg-rose-500/5 p-3">
                       <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-danger">
-                        <span>✕ {isKo ? '기존 i18n (조사 깨짐)' : 'Legacy i18n'}</span>
-                        <span className="font-mono">BUG</span>
+                        <span>{t('demo.fixed')}</span>
                       </div>
-                      <div className="mt-2 text-sm font-medium text-ink-muted line-through decoration-danger/70">
+                      <div lang="ko" className="mt-2 text-sm font-medium text-ink-muted">
                         {heroBrokenCopy}
                       </div>
                       <div className="mt-1.5 font-mono text-[10px] text-ink-faint">
@@ -268,9 +270,8 @@ i18next
                     <div className="rounded-xl border border-success/40 bg-emerald-500/8 p-3">
                       <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-success">
                         <span>✓ LingoPulse OTA</span>
-                        <span className="font-mono">18ms</span>
                       </div>
-                      <div className="mt-2 text-sm font-bold text-ink">{heroFixedCopy}</div>
+                      <div lang="ko" className="mt-2 text-sm font-bold text-ink">{heroFixedCopy}</div>
                       <div className="mt-1.5 font-mono text-[10px] text-success">
                         {`{planName}{planName|으로/로}`}
                       </div>
@@ -287,7 +288,7 @@ i18next
                       </span>
                     </div>
                     <span className="font-mono text-[10px] text-ink-muted">
-                      {isKo ? 'Slack 알림 발송됨 ✓' : 'Slack alerted ✓'}
+                      {t('demo.alert')}
                     </span>
                   </div>
 
@@ -296,12 +297,12 @@ i18next
                     <div className="flex items-center gap-2">
                       <Badge tone="brand">A/B Z-TEST</Badge>
                       <span className="text-ink-muted">
-                        Variant B <strong className="font-mono text-success">+18.4% CTR</strong>{' '}
+                        {t('demo.variant')} <strong className="font-mono text-success">+18.4% CTR</strong>{' '}
                         <span className="font-mono text-ink-faint">(p=0.012)</span>
                       </span>
                     </div>
                     <span className="font-mono text-[10px] font-medium text-brand">
-                      {isKo ? '1클릭 승격 준비됨' : 'Ready to promote'}
+                      {t('demo.promote')}
                     </span>
                   </div>
                 </div>
@@ -334,7 +335,7 @@ i18next
             <Card as="div" className="flex flex-col justify-between lg:col-span-6">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Badge tone="brand">LIVE PLAYGROUND</Badge>
+                  <Badge tone="brand">{t('playground.badge')}</Badge>
                   <div className="inline-flex rounded-lg border border-line bg-elevated p-0.5 text-[11px]">
                     <button
                       type="button"
@@ -346,7 +347,7 @@ i18next
                           : 'text-ink-muted hover:text-ink'
                       }`}
                     >
-                      {isKo ? '한국어 조사 & QA' : 'Korean Josa & QA'}
+                      {t('playground.josa')}
                     </button>
                     <button
                       type="button"
@@ -358,23 +359,19 @@ i18next
                           : 'text-ink-muted hover:text-ink'
                       }`}
                     >
-                      {isKo ? '글로벌 복수형 · RTL' : 'Global Plurals · RTL'}
+                      {t('playground.global')}
                     </button>
                   </div>
                 </div>
                 <h2 className="mt-3 text-lg font-bold tracking-tight">
                   {playgroundTab === 'josa'
                     ? t('playground.title')
-                    : isKo
-                      ? '전 세계 지역 폴백 · Intl.PluralRules · RTL 체험'
-                      : 'Global BCP 47 Fallback · Intl.PluralRules · RTL'}
+                    : t('playground.globalTitle')}
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-ink-muted">
                   {playgroundTab === 'josa'
                     ? t('playground.desc')
-                    : isKo
-                      ? '외부 라이브러리 0개로 영어/유럽어/아랍어 복수형, 지역 코드 폴백(zh-TW → zh-Hant), RTL 방향을 자동 처리합니다.'
-                      : 'Zero-dependency CLDR pluralization, BCP 47 regional fallback chains (zh-TW → zh-Hant), and automatic RTL detection.'}
+                    : t('playground.globalDesc')}
                 </p>
 
                 {playgroundTab === 'josa' ? (
@@ -385,7 +382,7 @@ i18next
                           htmlFor="playground-plan-name"
                           className="mb-1 block text-xs font-medium text-ink-muted"
                         >
-                          {isKo ? '변수 값 (planName)' : 'Variable value (planName)'}
+                          {t('playground.variable')}
                         </label>
                         <Input
                           id="playground-plan-name"
@@ -399,7 +396,7 @@ i18next
                           htmlFor="playground-template"
                           className="mb-1 block text-xs font-medium text-ink-muted"
                         >
-                          {isKo ? '문구 템플릿 (수정 가능)' : 'Template (editable)'}
+                          {t('playground.template')}
                         </label>
                         <Input
                           id="playground-template"
@@ -413,6 +410,7 @@ i18next
                       {['프로', '팀플랜', '서울', '부산'].map((preset) => (
                         <button
                           key={preset}
+                          lang="ko"
                           type="button"
                           aria-pressed={sampleWord === preset}
                           onClick={() => setSampleWord(preset)}
@@ -430,7 +428,7 @@ i18next
                 ) : (
                   <>
                     <div className="mt-5 flex flex-wrap items-center gap-2">
-                      {['en-US', 'zh-TW', 'pt-BR', 'ar-SA'].map((loc) => (
+                      {SAMPLE_LOCALES.map((loc) => (
                         <button
                           key={loc}
                           type="button"
@@ -446,7 +444,7 @@ i18next
                         </button>
                       ))}
                       <div className="ml-auto flex items-center gap-1.5 text-xs text-ink-muted">
-                        <span>count:</span>
+                        <span>{t('playground.count')}</span>
                         {[0, 1, 2, 5].map((n) => (
                           <button
                             key={n}
@@ -471,7 +469,7 @@ i18next
               {playgroundTab === 'josa' ? (
                 <div className="mt-5 space-y-2.5 rounded-xl border border-line bg-canvas p-4">
                   <div className="flex items-center justify-between text-[11px] text-ink-faint">
-                    <span>{isKo ? '실시간 렌더링 결과' : 'Live rendered output'}</span>
+                    <span>{t('playground.output')}</span>
                     <span className="font-mono">checkout.cta</span>
                   </div>
                   <div lang="ko" className="text-lg font-semibold text-ink">{liveRendered}</div>
@@ -479,18 +477,14 @@ i18next
                     <div className="flex items-center gap-1.5 text-xs font-medium text-success">
                       <span>✓</span>
                       <span>
-                        {isKo
-                          ? '배포 QA 통과 — 필수 변수 & 한국어 조사 규칙 정상'
-                          : 'Release QA passed — placeholders & Korean particle rules OK'}
+                        {t('playground.pass')}
                       </span>
                     </div>
                   ) : (
                     <div className="space-y-1">
                       {liveQa.map((f, i) => (
                         <div key={i} className={f.severity === 'error' ? 'text-xs text-danger' : 'text-xs text-warning'}>
-                          {f.severity === 'error'
-                            ? (isKo ? '✕ 배포 차단' : '✕ Blocked')
-                            : (isKo ? '⚠ 경고' : '⚠ Warning')} · {formatQaFinding(f, locale)}
+                          {t(f.severity === 'error' ? 'playground.block' : 'playground.warning')} · {formatQaFinding(f, locale)}
                         </div>
                       ))}
                     </div>
@@ -499,22 +493,20 @@ i18next
               ) : (
                 <div className="mt-5 space-y-2.5 rounded-xl border border-line bg-canvas p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-faint">
-                    <span className="font-mono">Fallback: {globalChain}</span>
+                    <span className="font-mono">{t('playground.fallback')} · {globalChain}</span>
                     <Badge tone={globalDir === 'rtl' ? 'warning' : 'success'}>
                       dir=&quot;{globalDir}&quot;
                     </Badge>
                   </div>
                   <div
-                    lang={sampleGlobalLocale.startsWith('ar') ? 'ar' : 'en'}
+                    lang={sampleGlobalLocale}
                     dir={globalDir}
                     className="text-lg font-semibold text-ink"
                   >
                     {globalPluralRendered}
                   </div>
                   <div className="text-[11px] text-ink-muted">
-                    {isKo
-                      ? '✓ Intl.PluralRules 네이티브 엔진 (번들 크기 증가 0B)'
-                      : '✓ Native Intl.PluralRules engine (0 bytes external dependency)'}
+                    {t('playground.native')}
                   </div>
                 </div>
               )}
@@ -537,7 +529,7 @@ i18next
                     onClick={handleCopy}
                     className="cursor-pointer rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/10"
                   >
-                    {copied ? (isKo ? '✓ 복사됨' : '✓ Copied') : isKo ? '코드 복사' : 'Copy'}
+                    {t(copied ? 'playground.copied' : 'playground.copy')}
                   </button>
                 </div>
                 <pre role="region" tabIndex={0} aria-label={sdkTab === 'react' ? 'App.tsx' : 'i18n.ts'} className="mt-4 overflow-x-auto font-mono text-xs leading-relaxed text-zinc-200">
@@ -546,7 +538,7 @@ i18next
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3 text-[11px] text-zinc-400">
                 <span>Cloudflare R2 Edge CDN · ETag 304</span>
-                <span>Zero runtime dependencies</span>
+                <span>{t('playground.dependencies')}</span>
               </div>
             </div>
           </section>
@@ -567,34 +559,22 @@ i18next
             <div className="grid gap-5 md:grid-cols-3">
               {[
                 {
-                  badge: 'PHASE A · OTA DELIVERY',
+                  badge: t('features.otaBadge'),
                   tone: 'brand' as const,
-                  title: isKo
-                    ? 'OTA 배포 & 롤백'
-                    : 'OTA Delivery & Rollback',
-                  desc: isKo
-                    ? 'Immutable JSON 번들을 Cloudflare R2 전 세계 엣지에 배포합니다. 이전 릴리스로 매니페스트 포인터를 되돌릴 수 있습니다. 화면 반영 시점은 캐시와 SDK 적용 방식에 따라 달라지며, 오프라인 시 앱 내장 fallback을 사용합니다.'
-                    : 'Immutable JSON bundles served globally from Cloudflare R2. Roll back to a prior release by switching a single manifest pointer. Client visibility depends on caching and SDK apply mode, with bundled fallback for offline use.',
+                  title: t('features.otaTitle'),
+                  desc: t('features.otaBody'),
                 },
                 {
-                  badge: 'PHASE B · VISUAL & RULE QA',
+                  badge: t('features.qaBadge'),
                   tone: 'warning' as const,
-                  title: isKo
-                    ? '자동 QA · 인컨텍스트 편집 · AI 번역'
-                    : 'Automated QA · In-Context Edit · AI',
-                  desc: isKo
-                    ? '변수 누락 시 배포를 자동 차단하고, 실제 유저 브라우저의 DOM 잘림(overflow)을 수집합니다. PM은 라이브 웹 화면을 직접 클릭해 문구를 수정할 수 있습니다.'
-                    : 'Block releases with broken placeholders, capture real DOM overflow reports from production, and let PMs edit copy inline on live pages without exposing secret keys.',
+                  title: t('features.qaTitle'),
+                  desc: t('features.qaBody'),
                 },
                 {
-                  badge: 'PHASE C · GROWTH A/B',
+                  badge: t('features.abBadge'),
                   tone: 'success' as const,
-                  title: isKo
-                    ? '카피 A/B 테스트 & 원클릭 승격'
-                    : 'Copy A/B Testing & 1-Click Promote',
-                  desc: isKo
-                    ? '버튼·결제 헤드라인을 FNV-1a 결정적 버킷팅으로 분배하고, Two-proportion Z-test로 통계적 유의성(p < 0.05)이 확인되면 승자 문구를 클릭 한 번에 반영합니다.'
-                    : 'Deterministically bucket users with FNV-1a, run two-proportion Z-test significance checks (p < 0.05), and promote the winning headline with a single click.',
+                  title: t('features.abTitle'),
+                  desc: t('features.abBody'),
                 },
               ].map((item) => (
                 <Card as="article" key={item.badge} className="flex flex-col justify-between">
@@ -624,6 +604,7 @@ i18next
                 <div className="inline-flex rounded-lg border border-line bg-elevated p-1 text-xs">
                   <button
                     type="button"
+                    aria-pressed={sdkTab === 'react'}
                     onClick={() => setSdkTab('react')}
                     className={`cursor-pointer rounded-md px-3 py-1.5 font-medium transition ${
                       sdkTab === 'react'
@@ -635,6 +616,7 @@ i18next
                   </button>
                   <button
                     type="button"
+                    aria-pressed={sdkTab === 'i18next'}
                     onClick={() => setSdkTab('i18next')}
                     className={`cursor-pointer rounded-md px-3 py-1.5 font-medium transition ${
                       sdkTab === 'i18next'
@@ -642,12 +624,17 @@ i18next
                         : 'text-ink-muted hover:text-ink'
                     }`}
                   >
-                    {isKo ? '기존 i18next' : 'Existing i18next'}
+                    {t('quickstart.existing')}
                   </button>
                 </div>
               </div>
-              <pre className="lp-code-surface mt-5 overflow-x-auto rounded-xl p-5 font-mono text-xs leading-relaxed">
-                {activeSnippet}
+              <pre
+                role="region"
+                tabIndex={0}
+                aria-label={t('quickstart.title')}
+                className="lp-code-surface mt-5 overflow-x-auto rounded-xl p-5 font-mono text-xs leading-relaxed"
+              >
+                <code>{activeSnippet}</code>
               </pre>
             </Card>
           </section>
@@ -671,51 +658,21 @@ i18next
                 {
                   name: 'Free',
                   price: '$0',
-                  desc: isKo ? '인디 해커 & 사이드 프로젝트' : 'Indie hackers & side projects',
-                  features: isKo
-                    ? [
-                        '프로젝트 1개 · 팀원 인원 무제한',
-                        'Edge CDN OTA 배포 & 롤백',
-                        '0원 규칙 QA (변수·한국어 조사·용어집)',
-                      ]
-                    : [
-                        '1 project · Unlimited team seats',
-                        'Edge CDN OTA delivery & rollback',
-                        'Zero-cost rule QA (placeholders, josa, glossary)',
-                      ],
+                  desc: t('pricing.freeDesc'),
+                  features: [t('pricing.freeSeats'), t('pricing.freeOta'), t('pricing.freeQA')],
                 },
                 {
                   name: 'Pro',
-                  price: isKo ? '$19 / 월' : '$19 / mo',
-                  desc: isKo ? '글로벌 출시 스타트업 주력' : 'Growing SaaS & global teams',
+                  price: t('pricing.monthly', { amount: 19 }),
+                  desc: t('pricing.proDesc'),
                   highlight: true,
-                  features: isKo
-                    ? [
-                        '프로젝트 무제한 · 팀원 인원 무제한',
-                        '웹 인컨텍스트 라이브 편집 & DOM 잘림 QA',
-                        'AI 맥락 일괄 번역 (BYOK 무제한)',
-                      ]
-                    : [
-                        'Unlimited projects · Unlimited seats',
-                        'Live in-context web editing & DOM overflow QA',
-                        'Context-aware AI batch translation (BYOK unlimited)',
-                      ],
+                  features: [t('pricing.proSeats'), t('pricing.proEdit'), t('pricing.proAI')],
                 },
                 {
                   name: 'Growth',
-                  price: isKo ? '$49 / 월' : '$49 / mo',
-                  desc: isKo ? '전환율 최적화 그로스 팀' : 'Conversion-focused growth teams',
-                  features: isKo
-                    ? [
-                        'Pro 기능 전체 포함',
-                        '카피 A/B 테스트 & Z-test 통계 리포트',
-                        '대용량 일별 이벤트 집계 & 우선 지원',
-                      ]
-                    : [
-                        'Everything in Pro',
-                        'Copy A/B testing & Z-test significance reports',
-                        'High-volume daily telemetry & priority support',
-                      ],
+                  price: t('pricing.monthly', { amount: 49 }),
+                  desc: t('pricing.growthDesc'),
+                  features: [t('pricing.growthPro'), t('pricing.growthAB'), t('pricing.growthSupport')],
                 },
               ].map((plan) => (
                 <Card
@@ -728,7 +685,7 @@ i18next
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-semibold text-brand">{plan.name}</span>
                       {plan.highlight && (
-                        <Badge tone="brand">{isKo ? '추천' : 'Popular'}</Badge>
+                        <Badge tone="brand">{t('pricing.popular')}</Badge>
                       )}
                     </div>
                     <div className="mt-2 text-3xl font-bold tracking-tight text-ink">
@@ -749,7 +706,7 @@ i18next
                     className="mt-6 w-full"
                     onClick={onStartAuth}
                   >
-                    {isKo ? `${plan.name} 무료 체험 시작` : `Start ${plan.name} Free`}
+                    {t('pricing.start', { plan: plan.name })}
                   </Button>
                 </Card>
               ))}
@@ -761,7 +718,7 @@ i18next
       <footer className="border-t border-line py-8 text-xs text-ink-faint">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6">
           <div>
-            LingoPulse · Cloudflare Workers, R2 Edge CDN &amp; Neon PostgreSQL · Self-hosted with{' '}
+            LingoPulse · Cloudflare Workers, R2 Edge CDN &amp; Neon PostgreSQL ·{' '}
             <code className="font-mono text-ink-muted">@lingopulse/react</code>
           </div>
           <div className="flex flex-wrap items-center gap-4">
@@ -770,14 +727,14 @@ i18next
               onClick={() => onOpenLegal('privacy')}
               className="cursor-pointer transition-colors hover:text-ink"
             >
-              {isKo ? '개인정보처리방침' : 'Privacy Policy'}
+              {t('footer.privacy')}
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('terms')}
               className="cursor-pointer transition-colors hover:text-ink"
             >
-              {isKo ? '이용약관' : 'Terms of Service'}
+              {t('footer.terms')}
             </button>
             <a
               href="https://github.com/prove-ability/lingopulse"
@@ -791,7 +748,7 @@ i18next
               href="mailto:prove.ability00@gmail.com"
               className="transition-colors hover:text-ink"
             >
-              Contact
+              {t('footer.contact')}
             </a>
           </div>
         </div>

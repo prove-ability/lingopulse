@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react';
+import { dashboardLocale } from '../../lib/uiLocale';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 const STORAGE_KEY = 'color-scheme';
+
+const THEME_COPY = {
+  ko: { label: '테마 선택', system: '시스템', compact: '시스템', light: '라이트', dark: '다크' },
+  en: { label: 'Theme', system: 'System', compact: 'Auto', light: 'Light', dark: 'Dark' },
+  'zh-Hans': { label: '选择主题', system: '跟随系统', compact: '自动', light: '浅色', dark: '深色' },
+  'zh-Hant': { label: '選擇主題', system: '依照系統設定', compact: '自動', light: '淺色', dark: '深色' },
+};
 
 function readStoredPreference(): ThemePreference {
   try {
@@ -26,7 +34,7 @@ function applyPreferenceToMeta(pref: ThemePreference): void {
  * Syncs across browser tabs via the `storage` event and never pins System against future OS changes.
  */
 export function ThemeToggle({ compact = false, locale = 'ko' }: { compact?: boolean; locale?: string }) {
-  const isKo = locale === 'ko';
+  const copy = THEME_COPY[dashboardLocale(locale)];
   const [pref, setPref] = useState<ThemePreference>(() =>
     typeof window !== 'undefined' ? readStoredPreference() : 'system'
   );
@@ -62,15 +70,15 @@ export function ThemeToggle({ compact = false, locale = 'ko' }: { compact?: bool
   }
 
   const options: Array<{ id: ThemePreference; label: string }> = [
-    { id: 'system', label: isKo ? '시스템' : compact ? 'Auto' : 'System' },
-    { id: 'light', label: isKo ? '라이트' : 'Light' },
-    { id: 'dark', label: isKo ? '다크' : 'Dark' },
+    { id: 'system', label: compact ? copy.compact : copy.system },
+    { id: 'light', label: copy.light },
+    { id: 'dark', label: copy.dark },
   ];
 
   return (
     <div
       role="group"
-      aria-label={isKo ? '테마 선택' : 'Theme'}
+      aria-label={copy.label}
       className="inline-flex rounded-lg border border-line bg-elevated p-0.5 text-[11px]"
     >
       {options.map((opt) => (

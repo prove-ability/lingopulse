@@ -5,12 +5,12 @@
 ## 게시 직전 5분 체크리스트
 1. Google 로그인 콜백 주소가 `https://lingopulse-api.proveailab.dev/api/v1/auth/google/callback`인지 확인합니다. [서비스](https://lingopulse.proveailab.dev/)에서 Google 로그인 후 테스트 프로젝트에 샘플 5개를 추가하고 staging 배포를 확인합니다.
 2. 이미 배포한 SDK 세 패키지의 npm 버전과 게시글의 버전이 일치하는지 확인합니다. 기존 버전을 다시 배포할 필요는 없습니다.
-3. 실제 서비스에서 프로젝트를 열고 한국어와 영어를 전환합니다. 문구 편집, QA, 실험, 용어집, 설정 화면과 시작 가이드까지 확인한 뒤 아래 영문 소개를 사용합니다.
+3. 실제 서비스에서 프로젝트를 열고 한국어, 영어, 중국어 간체(简体中文)와 번체(繁體中文)를 전환합니다. 문구 편집, QA, 실험, 용어집, 설정 화면과 시작 가이드까지 확인한 뒤 아래 영문 소개를 사용합니다.
 4. CLI를 소개할 때는 조건부 저장 API와 npm 설치를 먼저 확인합니다. 공개 전에는 설치 명령 대신 [개발 중인 CLI 문서](../packages/cli/README.md)를 안내합니다.
 
 ## Show HN / Reddit 소개 문구
 
-We use our own React SDK to render the Korean and English project dashboard from bundled translations. The landing page and sign-in flow offer six language options. The editor falls back to English for other languages.
+Our project dashboard runs on our own React SDK, with bundled translations in Korean, English, Simplified Chinese and Traditional Chinese. The landing page and sign-in flow offer seven locale options. The editor falls back to English for other languages.
 
 ## 데모
 

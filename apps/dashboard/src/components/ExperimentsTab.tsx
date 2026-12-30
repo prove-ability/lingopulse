@@ -41,6 +41,13 @@ const STATUS_TONE: Record<
   completed: 'brand',
 };
 
+const EXPERIMENT_LABELS = {
+  ko: { draft: '초안', running: '진행 중', paused: '일시정지', completed: '완료', control: '대조군' },
+  en: { draft: 'Draft', running: 'Running', paused: 'Paused', completed: 'Completed', control: 'control' },
+  'zh-Hans': { draft: '草稿', running: '进行中', paused: '已暂停', completed: '已完成', control: '对照组' },
+  'zh-Hant': { draft: '草稿', running: '進行中', paused: '已暫停', completed: '已完成', control: '對照組' },
+};
+
 /**
  * Copy A/B Experiments tab (Phase 4) built with semantic design tokens and UI primitives.
  */
@@ -54,7 +61,8 @@ export function ExperimentsTab({
   onStatusChange,
   onPromote,
 }: ExperimentsTabProps) {
-  const { t } = useDashboardCopy();
+  const { t, locale } = useDashboardCopy();
+  const labels = EXPERIMENT_LABELS[locale];
   const [stringKeyId, setStringKeyId] = useState(strings[0]?.id ?? '');
   const [draftName, setName] = useState<string>();
   const name = draftName ?? t('exp.sampleName');
@@ -100,7 +108,7 @@ export function ExperimentsTab({
           title={
             <>
               {t('exp.title', { env })}
-              <InfoTooltip text={t('exp.help')} />
+              <InfoTooltip label={t('exp.title', { env })} text={t('exp.help')} />
             </>
           }
           description={t('exp.desc')}
@@ -193,7 +201,7 @@ export function ExperimentsTab({
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-ink">{exp.name}</span>
                     <Badge tone={STATUS_TONE[exp.status]} className="uppercase">
-                      {exp.status}
+                      {labels[exp.status]}
                     </Badge>
                     {exp.winningVariantKey && (
                       <Badge tone="success">{t('exp.winner')}: {exp.winningVariantKey}</Badge>
@@ -212,6 +220,7 @@ export function ExperimentsTab({
                         size="xs"
                         variant="success"
                         disabled={busy}
+                        aria-label={`${t('exp.start')} · ${exp.name}`}
                         onClick={() => void onStatusChange(exp.id, 'running')}
                       >
                         {t('exp.start')}
@@ -221,6 +230,7 @@ export function ExperimentsTab({
                         size="xs"
                         variant="secondary"
                         disabled={busy}
+                        aria-label={`${t('exp.pause')} · ${exp.name}`}
                         onClick={() => void onStatusChange(exp.id, 'paused')}
                       >
                         {t('exp.pause')}
@@ -258,7 +268,7 @@ export function ExperimentsTab({
                           <td className="px-3 py-2.5 font-mono text-brand">
                             {v.variantKey}
                             {v.isControl && (
-                              <span className="ml-1 text-[10px] text-ink-faint">(control)</span>
+                              <span className="ml-1 text-[10px] text-ink-faint">({labels.control})</span>
                             )}
                             {isRecommended && (
                               <Badge tone="success" className="ml-1.5 text-[10px]">
@@ -286,6 +296,7 @@ export function ExperimentsTab({
                               <Button
                                 size="xs"
                                 disabled={busy}
+                                aria-label={`${t('exp.confirm')} · ${exp.name} (${v.variantKey})`}
                                 onClick={() => void onPromote(exp.id, v.variantKey)}
                               >
                                 {t('exp.confirm')}

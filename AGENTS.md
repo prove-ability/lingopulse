@@ -22,7 +22,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 - `packages/db` — Drizzle ORM schema & `schema.sql` for Neon PostgreSQL (16 tables).
 - `packages/cli` — Node 22+ JSON sync CLI. See `packages/cli/README.md`. Push must use `/import/checked` with expected values and never retry via the dashboard's legacy import.
 - `apps/api` — Hono API on Cloudflare Workers (`wrangler.toml`, R2 binding `BUNDLES` → `lingopulse-bundles`, Neon Postgres via `@neondatabase/serverless`).
-- `apps/dashboard` — Vite + React 19 + Tailwind CSS v4 SPA (`wrangler.jsonc`, static assets deployed to `lingopulse-dashboard`). Six language options on landing and sign-in, bundled KO/EN project editor with `@lingopulse/react`, 32 regional locale presets.
+- `apps/dashboard` — Vite + React 19 + Tailwind CSS v4 SPA (`wrangler.jsonc`, static assets deployed to `lingopulse-dashboard`). Seven locale options on landing and sign-in, bundled KO/EN/zh-Hans/zh-Hant project editor with `@lingopulse/react`, 32 regional locale presets.
 - `apps/demo` — Sample React consumer app.
 - `docs/` — Reference specs (`product-plan.md`, `phase1-spec.md`, `design-system.md`, `launch-kit.md`, `marketing-automation.md`).
 
@@ -40,7 +40,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
   - Dashboard: `pnpm --filter @lingopulse/dashboard dev`
 - **Deploy:**
   - API Worker: `pnpm --filter @lingopulse/api deploy`
-  - Dashboard SPA: `pnpm --filter @lingopulse/dashboard build` then `wrangler deploy` in `apps/dashboard`
+  - Dashboard SPA: set `VITE_API_BASE_URL=https://lingopulse-api.proveailab.dev` for the production build, then `pnpm --filter @lingopulse/dashboard build` and `pnpm --filter @lingopulse/api exec wrangler deploy --config ../dashboard/wrangler.jsonc --keep-vars`.
   - Publish SDKs to npm: `pnpm publish:sdk` (bump versions in `packages/core`, `packages/react`, `packages/i18next-adapter` first)
 
 ## Engineering Rules & Invariants
@@ -57,7 +57,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 ### Already Completed
 - Full MVP deployed (Cloudflare Workers API, R2 CDN, Neon Postgres, Cloudflare Workers static dashboard).
 - SDK `v0.2.0` published to npm (`@lingopulse/core`, `@lingopulse/react`, `@lingopulse/i18next-adapter`).
-- 6-language global UI, 32 regional locale presets, SEO/OG/favicons/webmanifest, accessibility improvements, Husky pre-push hook, and TypeScript `7.1.2` upgrade all merged on `main`.
+- 32 regional locale presets, SEO/OG/favicons/webmanifest, accessibility improvements, Husky pre-push hook, and TypeScript `7.1.2` upgrade all merged on `main`.
 
 ### Active Launch & Product Priorities
 - **Launch milestones:**

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useDashboardCopy } from '../lib/dashboardMessages';
+import { browserLocale, dashboardLocale } from '../lib/uiLocale';
 import {
   GLOBAL_LOCALE_PRESETS,
   getLocaleDirection,
@@ -14,6 +15,25 @@ import type {
 } from '../lib/api';
 import { InfoTooltip } from './InfoTooltip';
 import { Badge, Button, Card, CardHeader, Input, Select } from './ui';
+
+const SETTINGS_LABELS = {
+  ko: {
+    plan: '프로', default: '기준 언어', active: '사용 중', publishable: '공개 키', secret: '비밀 키',
+    owner: '소유자', admin: '관리자', editor: '편집자', viewer: '열람자',
+  },
+  en: {
+    plan: 'Pro', default: 'DEFAULT', active: 'ACTIVE', publishable: 'Publishable', secret: 'Secret',
+    owner: 'Owner', admin: 'Admin', editor: 'Editor', viewer: 'Viewer',
+  },
+  'zh-Hans': {
+    plan: '专业版', default: '默认语言', active: '当前版本', publishable: '公开密钥', secret: '私有密钥',
+    owner: '所有者', admin: '管理员', editor: '编辑者', viewer: '查看者',
+  },
+  'zh-Hant': {
+    plan: '專業版', default: '預設語言', active: '目前版本', publishable: '公開金鑰', secret: '私密金鑰',
+    owner: '擁有者', admin: '管理員', editor: '編輯者', viewer: '檢視者',
+  },
+};
 
 interface SettingsTabProps {
   project: ProjectSummary;
@@ -65,6 +85,8 @@ export function SettingsTab({
   onTestSlackWebhook,
 }: SettingsTabProps) {
   const { t, locale } = useDashboardCopy();
+  const labels = SETTINGS_LABELS[locale];
+  const samplePlan = SETTINGS_LABELS[dashboardLocale(browserLocale([project.defaultLocale]))].plan;
   const [keyName, setKeyName] = useState('');
   const [keyType, setKeyType] = useState<'publishable' | 'secret'>('publishable');
   const [freshRawKey, setFreshRawKey] = useState<string | null>(null);
@@ -86,7 +108,7 @@ export function SettingsTab({
   cdnBaseUrl="https://lingopulse-cdn.proveailab.dev"
   apiBaseUrl="https://lingopulse-api.proveailab.dev"
 >
-  <T id="checkout.cta" values={{ planName: '${project.defaultLocale.startsWith('ko') ? '프로' : 'Pro'}' }} trackClick checkOverflow />
+  <T id="checkout.cta" values={{ planName: '${samplePlan}' }} trackClick checkOverflow />
 </CopyProvider>`;
 
   async function handleSaveSlack(e: FormEvent) {
@@ -141,7 +163,7 @@ export function SettingsTab({
           title={
             <>
               {t('settings.locales')}
-              <InfoTooltip text={t('settings.localesHelp')} />
+              <InfoTooltip label={t('settings.locales')} text={t('settings.localesHelp')} />
             </>
           }
           description={t('settings.localesDescription')}
@@ -157,7 +179,7 @@ export function SettingsTab({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs"
               >
                 <span className="font-mono font-semibold text-ink">{loc}</span>
-                {isDef && <Badge tone="brand">DEFAULT</Badge>}
+                {isDef && <Badge tone="brand">{labels.default}</Badge>}
                 {isRtl && <Badge tone="warning">RTL</Badge>}
                 {!isDef && (
                   <>
@@ -199,7 +221,7 @@ export function SettingsTab({
                 onClick={() => void handleAddLocale(preset.code)}
                 className="cursor-pointer rounded-md border border-line bg-elevated px-2.5 py-1 text-[11px] text-ink-muted transition-colors hover:border-brand/50 hover:text-ink disabled:opacity-50"
               >
-                + <span className="font-mono">{preset.code}</span> ({preset.label})
+                + <span className="font-mono">{preset.code}</span> (<span lang={preset.code}>{preset.label}</span>)
               </button>
             ))}
           </div>
@@ -235,7 +257,7 @@ export function SettingsTab({
           title={
             <>
               {t('settings.slack')}
-              <InfoTooltip text={t('settings.slackHelp')} />
+              <InfoTooltip label={t('settings.slack')} text={t('settings.slackHelp')} />
             </>
           }
           description={t('settings.slackDescription')}
@@ -293,7 +315,7 @@ export function SettingsTab({
           title={
             <>
               {t('settings.releases', { env })}
-              <InfoTooltip text={t('settings.releasesHelp')} />
+              <InfoTooltip label={t('settings.releases', { env })} text={t('settings.releasesHelp')} />
             </>
           }
         />
@@ -308,7 +330,7 @@ export function SettingsTab({
               >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="font-mono font-semibold text-brand">v{rel.versionNumber}</span>
-                  {rel.isActive && <Badge tone="success">ACTIVE</Badge>}
+                  {rel.isActive && <Badge tone="success">{labels.active}</Badge>}
                   <span className="text-xs text-ink-muted">
                     {new Date(rel.publishedAt).toLocaleString(locale)}
                   </span>
@@ -319,6 +341,7 @@ export function SettingsTab({
                     variant="secondary"
                     size="xs"
                     disabled={busy}
+                    aria-label={`${t('settings.rollback')} · v${rel.versionNumber}`}
                     onClick={() => void onRollback(rel.id)}
                   >
                     {t('settings.rollback')}
@@ -335,7 +358,7 @@ export function SettingsTab({
           title={
             <>
               {t('settings.team')}
-              <InfoTooltip text={t('settings.teamHelp')} />
+              <InfoTooltip label={t('settings.team')} text={t('settings.teamHelp')} />
             </>
           }
         />
@@ -373,7 +396,7 @@ export function SettingsTab({
               <div className="flex items-center gap-2">
                 <span className="font-medium text-ink">{m.email}</span>
                 <Badge tone={m.role === 'owner' ? 'brand' : 'neutral'} className="uppercase">
-                  {m.role}
+                  {labels[m.role]}
                 </Badge>
               </div>
               {m.role !== 'owner' && (
@@ -390,14 +413,15 @@ export function SettingsTab({
                     }
                     className="w-28 py-1 text-[11px]"
                   >
-                    <option value="admin">admin</option>
-                    <option value="editor">editor</option>
-                    <option value="viewer">viewer</option>
+                    <option value="admin">{labels.admin}</option>
+                    <option value="editor">{labels.editor}</option>
+                    <option value="viewer">{labels.viewer}</option>
                   </Select>
                   <Button
                     size="xs"
                     variant="danger"
                     disabled={busy}
+                    aria-label={`${t('settings.remove')} · ${m.email}`}
                     onClick={() => void onRemoveMember(m.id)}
                   >
                     {t('settings.remove')}
@@ -414,7 +438,7 @@ export function SettingsTab({
           title={
             <>
               {t('settings.keys')}
-              <InfoTooltip text={t('settings.keysHelp')} />
+              <InfoTooltip label={t('settings.keys')} text={t('settings.keysHelp')} />
             </>
           }
         />
@@ -462,12 +486,13 @@ export function SettingsTab({
                 <Badge tone="brand" className="font-mono">
                   {k.keyPrefix}...
                 </Badge>
-                <span className="text-ink-faint">{k.keyType}</span>
+                <span className="text-ink-faint">{labels[k.keyType]}</span>
               </div>
               <Button
                 size="xs"
                 variant="danger"
                 disabled={busy}
+                aria-label={`${t('settings.revoke')} · ${k.name}`}
                 onClick={() => void onRevokeKey(k.id)}
               >
                 {t('settings.revoke')}

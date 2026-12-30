@@ -99,6 +99,7 @@ export function OnboardingCoachmark({
           <button
             key={step.id}
             type="button"
+            aria-current={activeIdx === idx ? 'step' : undefined}
             onClick={() => setActiveIdx(idx)}
             className={`rounded-lg border px-3 py-2 text-left text-xs transition cursor-pointer ${
               activeIdx === idx
