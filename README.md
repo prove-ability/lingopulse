@@ -146,6 +146,12 @@ lingopulse/
 └── docs/                  # Product plan, design system, marketing & launch guides
 ```
 
+## Package releases
+
+Read the [GitHub release notes](https://github.com/prove-ability/lingopulse/releases) for each published version.
+The three SDKs ship together. The CLI has its own release cycle.
+See the [release guide](./docs/releases/README.md) for tag names and automatic publication.
+
 ## Local Development
 
 ```bash

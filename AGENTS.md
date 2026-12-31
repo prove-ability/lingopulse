@@ -44,6 +44,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
   - Dashboard SPA: set `VITE_API_BASE_URL=https://lingopulse-api.proveailab.dev` for the production build, then `pnpm --filter @lingopulse/dashboard build` and `pnpm --filter @lingopulse/api exec wrangler deploy --config ../dashboard/wrangler.jsonc --keep-vars`.
   - Publish SDKs to npm: `pnpm publish:sdk` (bump versions in `packages/core`, `packages/react`, `packages/i18next-adapter` first)
   - The CLI has its own release cycle. `pnpm publish:sdk` covers only the three SDKs.
+  - [GitHub release notes](./docs/releases/README.md) are automatic after main CI and public npm publication. Ship from a clean main checkout. Preview with `node scripts/github-releases.mjs` after fetching full history and tags. Leave existing releases and tags in place.
 
 ## Engineering Rules & Invariants
 
