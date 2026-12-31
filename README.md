@@ -105,12 +105,17 @@ i18next
 
 ## Local JSON and CI
 
-Install [`@lingopulse/cli` v0.3.0](https://www.npmjs.com/package/@lingopulse/cli) with Node.js 22+. In **Locales · Releases · Keys**, copy the project UUID and create a **CLI read** key for checks or a **CLI write** key for the push example below. Set `LINGOPULSE_PROJECT_ID` and `LINGOPULSE_SECRET_KEY` in a trusted shell or CI secret store.
+Install [`@lingopulse/cli` v0.3.0](https://www.npmjs.com/package/@lingopulse/cli) with Node.js 22+. In **Locales · Releases · Keys**, copy the project UUID and create a **CLI read** key for checks or a **CLI write** key for the push example below.
 
-Both keys can read draft translations. Only CLI write can save changes through checked import. Neither key can publish, roll back or manage a project. [Choose a key for each CI job](./packages/cli/README.md#choose-a-cli-key).
+Both keys can read draft translations. Only CLI write can save changes through checked import. Neither key can publish, roll back or manage a project.
+
+**GitHub Actions** · [Set up CLI keys](./docs/cli-keys.md) · [한국어 가이드](./docs/cli-keys.ko.md) · [Replace a full Secret key](./docs/cli-keys.md#replace-a-full-secret-key)
+
+Copy the [read-only draft check](./examples/github-actions/lingopulse-check.yml) into your app to detect English copy changes on `main`. The [manual source upload](./examples/github-actions/lingopulse-push.yml) previews new Korean keys by default. Configure the protected environments in the guide before enabling uploads.
 
 ```sh
-npm install --save-dev @lingopulse/cli@0.3.0
+npm install --save-dev --save-exact @lingopulse/cli@0.3.0
+# Now inject LINGOPULSE_PROJECT_ID and LINGOPULSE_SECRET_KEY from your secret store.
 npx lingopulse init
 ```
 

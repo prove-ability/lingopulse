@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { run, formatReport } from './cli.js';
+import { run, formatReport, help } from './cli.js';
 import { configFile, save } from './files.js';
 import type { Change } from './api.js';
 
@@ -70,7 +70,41 @@ it('creates a secret-free config and refuses existing files or publishable keys'
   expect((await execute('init', '--dir', 'bad')).code).toBe(1);
   const res = await run(['pull'], root, { LINGOPULSE_SECRET_KEY: 'pk_fake' }, api);
   expect(res.code).toBe(1);
+  expect(res.errors[0]).toContain('CLI read key');
   expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('guides a read-only job through preview, denied upload and a verified write', async () => {
+  expect(help).toContain('LINGOPULSE_SECRET_KEY');
+  expect(help).toContain('CLI read key');
+  expect(help).toContain('CLI write key');
+  const read = { LINGOPULSE_SECRET_KEY: 'sk_cli_read_fixture' };
+  const write = { LINGOPULSE_SECRET_KEY: 'sk_cli_write_fixture' };
+  const request = (url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && new Headers(init.headers).get('Authorization') === 'Bearer ' + read.LINGOPULSE_SECRET_KEY) {
+      return Promise.resolve(Response.json({}, { status: 403 }));
+    }
+    return api(url, init);
+  };
+  const push = ['push', '--locale', 'ko', '--namespace', 'common'];
+  await put('ko', '{"checkout":{"pay":"결제하기"}}');
+  const preview = await run([...push, '--dry-run', '--json'], root, read, request);
+  expect(preview).toMatchObject({ code: 0, counts: { add: 1, conflict: 0 } });
+  const denied = await run(push, root, read, request);
+  expect(denied.code).toBe(1);
+  expect(denied.errors[0]).toContain('CLI write key');
+  expect(writes).toHaveLength(0);
+  const applied = await run(push, root, write, request);
+  expect(applied).toMatchObject({ code: 0, files: [{ status: 'applied' }] });
+  expect((await run([...push, '--check'], root, read, request)).code).toBe(0);
+  expect(writes).toHaveLength(1);
+});
+
+it('distinguishes invalid credentials from missing upload access without printing the key', async () => {
+  const result = await run(['pull'], root, env, async () => Response.json({}, { status: 401 }));
+  expect(result.errors[0]).toContain('project UUID');
+  expect(result.errors[0]).not.toContain('CLI write');
+  expect(JSON.stringify(result)).not.toContain(secret);
 });
 
 it('plans, checks, merges without deletion and never reformats an unchanged file', async () => {

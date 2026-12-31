@@ -8,16 +8,17 @@ before the next release, which can include unapproved translations.
 ## Install
 
 ```sh
-npm install --save-dev @lingopulse/cli@0.3.0
+npm install --save-dev --save-exact @lingopulse/cli@0.3.0
 npx lingopulse --help
 ```
 
 ## Choose a CLI key
 
-In **Locales · Releases · Keys**, an owner or admin can issue a dedicated key.
-Copy the project UUID into `LINGOPULSE_PROJECT_ID` and supply the key through
-`LINGOPULSE_SECRET_KEY` in a trusted shell or CI secret store. Both key types
-work with CLI 0.3.0.
+In **Locales · Releases · Keys → API keys**, an owner or admin can issue a dedicated key.
+Choose **CLI read** or **CLI write** explicitly. The default Publishable key is for the browser SDK.
+For `init`, supply the **Project ID** UUID through `LINGOPULSE_PROJECT_ID` or `--project-id`.
+Subsequent commands use the UUID in `lingopulse.config.json`. Both key types work with CLI 0.3.0
+through the same `LINGOPULSE_SECRET_KEY` environment variable.
 
 | Key | Permissions within one project |
 | --- | --- |
@@ -30,12 +31,25 @@ manage members or keys, or change project settings. A read key receives
 HTTP 403 if a push tries to upload a change. A push with no changes sends
 no write request.
 
-Use separate secrets for trusted CI checks and uploads. Existing full-project
-secrets keep their original permissions. To migrate a job, replace its secret,
-run the relevant check or push, then revoke the old key once other users
-have migrated. The raw key is shown only at creation.
+The raw key is shown only at creation. Save it in your secret manager.
 Keep it out of client code, flags, version control, and untrusted PR builds.
 The CLI does not load dotenv files or accept a custom API URL.
+
+### GitHub Actions and Secret key migration
+
+Map an environment secret into the CLI step after installing dependencies.
+Use separate keys and protected environments for the two workflows.
+
+| Example | GitHub environment | Secret mapped to `LINGOPULSE_SECRET_KEY` |
+| --- | --- | --- |
+| [Read-only English draft check](https://github.com/prove-ability/lingopulse/blob/main/examples/github-actions/lingopulse-check.yml) | `lingopulse-read` | `LINGOPULSE_CLI_READ_KEY` |
+| [Manual Korean source upload](https://github.com/prove-ability/lingopulse/blob/main/examples/github-actions/lingopulse-push.yml) | `lingopulse-read` for preview, `lingopulse-write` for upload | Read key for preview, `LINGOPULSE_CLI_WRITE_KEY` for upload |
+
+Existing full-project Secret keys keep their permissions. Switch one consumer at a time.
+Verify a writer with an intended addition and confirm the draft. Revoke the old key only
+after all consumers have moved, including scheduled jobs and non-CLI services.
+See the [setup and migration guide](https://github.com/prove-ability/lingopulse/blob/main/docs/cli-keys.md)
+or [한국어 가이드](https://github.com/prove-ability/lingopulse/blob/main/docs/cli-keys.ko.md).
 
 ## First sync
 

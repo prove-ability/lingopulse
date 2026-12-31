@@ -18,7 +18,7 @@ export class ProjectApi {
     private secret: string,
     private request: typeof fetch = fetch,
   ) {
-    ensure(/^sk_[a-zA-Z0-9_-]+$/.test(secret), 'Set LINGOPULSE_SECRET_KEY to a project secret (sk_*).');
+    ensure(/^sk_[a-zA-Z0-9_-]+$/.test(secret), 'Set LINGOPULSE_SECRET_KEY to a CLI read key or a CLI write key for uploads.');
   }
 
   private async call(route: string, data?: object) {
@@ -43,7 +43,9 @@ export class ProjectApi {
       const keys = isObject(body) && stringList(body.conflicts) ? body.conflicts : [];
       throw new CliError('HTTP 409: changed or archived keys. Review before retrying. ' + keys.join(', '), 3);
     }
-    const hint = response.status === 401 || response.status === 403 ? ' Check your project ID and secret.'
+    const hint = response.status === 401 ? ' Check the project UUID and whether the key is active.'
+      : response.status === 403 && data ? ' Use a CLI write key to push changes.'
+      : response.status === 403 ? ' Check the key permissions for this project.'
       : response.status === 404 && data ? ' Server must support /import/checked. No legacy import attempted.'
       : response.status === 422 ? ' Check source translations and placeholders.' : '';
     ensure(response.ok, 'LingoPulse HTTP ' + response.status + '.' + hint);
