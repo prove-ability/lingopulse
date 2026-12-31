@@ -75,7 +75,10 @@ async function github(path, payload) {
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(20000),
   });
-  if (!response.ok) throw new Error(`GitHub ${path} returned ${response.status}`);
+  if (!response.ok) {
+    const { message } = await response.json().catch(() => ({}));
+    throw new Error(`GitHub ${path} ${payload?.tag_name ?? ''} returned ${response.status} ${message ?? ''}`);
+  }
   return response.json();
 }
 
@@ -176,11 +179,16 @@ export async function sync({ publish = false, run = git } = {}) {
     }
     const prerelease = version.includes('-');
     const payload = {
-      tag_name: tag, target_commitish: sha, name: title ?? `LingoPulse ${track.toUpperCase()} v${version}`,
+      tag_name: tag, name: title ?? `LingoPulse ${track.toUpperCase()} v${version}`,
+      // Only ask GitHub to create a tag if it doesn't already exist.
+      ...(!target && { target_commitish: sha }),
       body: notesFor({ ...release, sha }, previous[track], run), prerelease,
       make_latest: prerelease || tag === 'v0.1.0' ? 'false' : 'legacy',
     };
     if (publish) {
+      if (target && (await github(`commits/refs/tags/${tag}`)).sha !== sha) {
+        throw new Error(`Remote tag ${tag} changed after checkout`);
+      }
       const created = await github('releases', payload);
       console.log(`Published ${created.html_url}`);
     }
