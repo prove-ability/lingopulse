@@ -12,15 +12,34 @@ npm install --save-dev @lingopulse/cli@0.3.0
 npx lingopulse --help
 ```
 
-In the dashboard's **Locales · Releases · Keys** tab, copy the project UUID and
-create a project secret. Supply it via `LINGOPULSE_SECRET_KEY` in a trusted shell or CI
-secret store. This is a full-project credential, even for a read-only CLI operation.
+## Choose a CLI key
+
+In **Locales · Releases · Keys**, an owner or admin can issue a dedicated key.
+Copy the project UUID into `LINGOPULSE_PROJECT_ID` and supply the key through
+`LINGOPULSE_SECRET_KEY` in a trusted shell or CI secret store. Both key types
+work with CLI 0.3.0.
+
+| Key | Permissions within one project |
+| --- | --- |
+| CLI read (`sk_cli_read_…`) | `init`, `pull`, and previews or checks in both directions |
+| CLI write (`sk_cli_write_…`) | All read operations plus `push` through `/import/checked` |
+
+Both keys can access unpublished translations across the project's locales
+and namespaces. Neither can publish, roll back, use unconditional imports,
+manage members or keys, or change project settings. A read key receives
+HTTP 403 if a push tries to upload a change. A push with no changes sends
+no write request.
+
+Use separate secrets for trusted CI checks and uploads. Existing full-project
+secrets keep their original permissions. To migrate a job, replace its secret,
+run the relevant check or push, then revoke the old key once other users
+have migrated. The raw key is shown only at creation.
 Keep it out of client code, flags, version control, and untrusted PR builds.
 The CLI does not load dotenv files or accept a custom API URL.
 
 ## First sync
 
-This example uses an existing project with Korean (`ko`) as the default locale,
+Use a CLI write key for this example. It uses a project with Korean (`ko`) as the default locale,
 English (`en`) enabled, and a `common` namespace.
 
 ```sh
@@ -122,7 +141,7 @@ format cannot represent both `a` and `a.b`. Changed files use sorted keys and tw
   without translations or credentials.
 
 ```sh
-# CI step in a trusted checkout after installation, with the secret injected
+# In a trusted checkout with a CLI read key injected as LINGOPULSE_SECRET_KEY
 npx --no-install lingopulse pull --locale en --check --json
 ```
 

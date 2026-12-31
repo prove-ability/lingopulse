@@ -84,6 +84,9 @@ export const environments = pgTable(
   (t) => [unique().on(t.projectId, t.name)]
 );
 
+export const apiKeyTypes = ['publishable', 'secret', 'cli_read', 'cli_write'] as const;
+export type ApiKeyType = (typeof apiKeyTypes)[number];
+
 export const apiKeys = pgTable('api_keys', {
   id: uuid('id').defaultRandom().primaryKey(),
   projectId: uuid('project_id')
@@ -93,13 +96,16 @@ export const apiKeys = pgTable('api_keys', {
     onDelete: 'cascade',
   }),
   name: text('name').notNull(),
-  keyType: text('key_type').notNull(),
+  keyType: text('key_type', { enum: apiKeyTypes }).notNull(),
   keyPrefix: text('key_prefix').notNull(),
   keyHash: text('key_hash').notNull().unique(),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  check('api_keys_key_type_check', sql`${t.keyType} IN ('publishable', 'secret', 'cli_read', 'cli_write')`),
+  check('api_keys_cli_project_scope', sql`${t.keyType} NOT IN ('cli_read', 'cli_write') OR ${t.environmentId} IS NULL`),
+]);
 
 export const namespaces = pgTable(
   'namespaces',

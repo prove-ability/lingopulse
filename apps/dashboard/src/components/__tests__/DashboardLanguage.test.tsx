@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { extractPlaceholders, runTranslationQa } from '@lingopulse/core';
 import { CopyProvider } from '@lingopulse/react';
-import { LingoPulseApiError, type StringItem } from '../../lib/api.js';
+import { LingoPulseApiError, type ApiKeyRecord, type StringItem } from '../../lib/api.js';
 import { APP_COPY, formatQaFinding, uiError, useDashboardCopy } from '../../lib/dashboardMessages.js';
 import { OnboardingCoachmark } from '../OnboardingCoachmark.js';
 import { StringsTab } from '../StringsTab.js';
@@ -44,6 +44,16 @@ const project = {
   createdAt: '',
 };
 
+const cliKeys: ApiKeyRecord[] = (['cli_read', 'cli_write'] as const).map((keyType) => ({
+  id: keyType,
+  name: keyType === 'cli_read' ? 'Checks' : 'Sync',
+  keyType,
+  keyPrefix: `sk_${keyType}_demo`,
+  environmentId: null,
+  lastUsedAt: null,
+  createdAt: '',
+}));
+
 // Rendering must never call project APIs.
 async function noRequest(): Promise<never> {
   throw new Error('Unexpected request');
@@ -78,7 +88,7 @@ function Screens({ deliveryKey }: { deliveryKey?: string }) {
         onCreateTerm={noRequest} onDeleteTerm={noRequest} onAiTranslate={noRequest}
       />
       <SettingsTab
-        project={{ ...project, deliveryKey }} busy={false} env="staging" releases={[]} keys={[]} members={[]}
+        project={{ ...project, deliveryKey }} busy={false} env="staging" releases={[]} keys={cliKeys} members={[]}
         onRollback={noRequest} onCreateKey={noRequest} onRevokeKey={noRequest}
         onInviteMember={noRequest} onUpdateMemberRole={noRequest} onRemoveMember={noRequest}
         onUpdateProject={noRequest} onTestSlackWebhook={noRequest}
@@ -99,6 +109,30 @@ function render(locale: string, deliveryKey?: string) {
 }
 
 describe('LingoPulse project dashboard', () => {
+  it.each([
+    ['en', 'CLI read', 'CLI write', 'Revoke', 'Neither can publish'],
+    ['ko', 'CLI 읽기', 'CLI 쓰기', '폐기', '배포, 롤백'],
+    ['zh-Hans', 'CLI 只读', 'CLI 读写', '撤销', '均不能发布'],
+    ['zh-Hant', 'CLI 唯讀', 'CLI 讀寫', '撤銷', '皆無法發布'],
+  ])('offers project-wide CLI keys and localized revocation in %s', (locale, read, write, revoke, limit) => {
+    const html = render(locale);
+    const form = html.match(/<form\b.*?<\/form>/gs)?.find((item) => item.includes('name="keyType"')) ?? '';
+    expect(form).toContain('method="post"');
+    expect(form).toContain('<option value="publishable" selected="">');
+    expect(form).toContain('<option value="secret">');
+    expect(form).not.toMatch(/envTag|environmentId/);
+    for (const key of cliKeys) {
+      const label = key.keyType === 'cli_read' ? read : write;
+      expect(form).toContain(`<option value="${key.keyType}">${label} (sk_${key.keyType}_*)</option>`);
+      expect(html).toContain(`aria-label="${revoke} · ${key.name} · ${label} · ${key.keyPrefix}"`);
+      expect(html).toContain(`${key.keyPrefix}...`);
+    }
+    for (const text of ['init', 'pull', '--check', '--dry-run', 'push', limit, 'LINGOPULSE_SECRET_KEY']) {
+      expect(html).toContain(text);
+    }
+    expect(html).not.toContain(APP_COPY[locale]!.dashboard!['settings.oneTime']!);
+  });
+
   it.each([
     ['ko', '프로젝트 별칭(슬러그)'],
     ['en', 'project slug'],

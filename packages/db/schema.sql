@@ -59,13 +59,14 @@ CREATE TABLE environments (
   UNIQUE (project_id, name)
 );
 
--- 3. Separated API Keys (Publishable vs Secret, SHA-256 hash only)
+-- 3. API keys (SDK, full project, CLI read and checked write)
 CREATE TABLE api_keys (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   environment_id UUID REFERENCES environments(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  key_type TEXT NOT NULL CHECK (key_type IN ('publishable', 'secret')),
+  key_type TEXT NOT NULL CHECK (key_type IN ('publishable', 'secret', 'cli_read', 'cli_write')),
+  CONSTRAINT api_keys_cli_project_scope CHECK (key_type NOT IN ('cli_read', 'cli_write') OR environment_id IS NULL),
   key_prefix TEXT NOT NULL,
   key_hash TEXT NOT NULL UNIQUE,
   last_used_at TIMESTAMPTZ,

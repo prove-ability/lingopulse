@@ -13,7 +13,7 @@ import {
 import { experimentRoutes } from './routes/experiments.js';
 import { glossaryRoutes } from './routes/glossary.js';
 import { memberRoutes } from './routes/members.js';
-import { projectRoutes } from './routes/projects.js';
+import { projectRoutes, syncRoutes } from './routes/projects.js';
 import { qaRoutes } from './routes/qa.js';
 import { releaseRoutes } from './routes/releases.js';
 import { telemetryRoutes } from './routes/telemetry.js';
@@ -102,6 +102,8 @@ app.route('/cdn', cdnRoutes);
 app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1/admin', adminRoutes);
 app.route('/api/v1/sdk', telemetryRoutes);
+// Match the four opt-in sync handlers before the management-only wildcard.
+app.route('/api/v1/projects', syncRoutes);
 app.route('/api/v1/projects', projectRoutes);
 app.route('/api/v1/projects', releaseRoutes);
 app.route('/api/v1/projects', glossaryRoutes);

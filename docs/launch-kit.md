@@ -10,7 +10,7 @@
 
 ## CLI 소개 문구
 
-Node.js 22 이상에서 `npm install --save-dev @lingopulse/cli@0.3.0`으로 설치하세요. 기존 프로젝트에 연결하면 `init`이 설정 파일만 만듭니다. 첫 `push` 전에 기본 언어의 JSON 파일을 준비하세요. 대시보드에서 번역을 편집한 뒤 `pull`로 내려받아 검토할 수 있습니다. 사용자에게 공개하려면 대시보드에서 별도로 배포하세요.
+Node.js 22 이상에서 `npm install --save-dev @lingopulse/cli@0.3.0`으로 설치하세요. 대시보드의 CLI 읽기 키로 `init`, `pull`, 변경 확인과 미리보기를 할 수 있습니다. `init`은 설정 파일을 만듭니다. 첫 `push` 전에는 기본 언어의 JSON 파일과 CLI 쓰기 키를 준비하세요. 사용자에게 공개하려면 대시보드에서 별도로 배포하세요.
 
 ## Show HN / Reddit 소개 문구
 
