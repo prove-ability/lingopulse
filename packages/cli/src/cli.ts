@@ -10,11 +10,15 @@ export const help = `LingoPulse — sync editable translations (never publishes 
   lingopulse pull [--locale en] [--namespace common] [--overwrite]
   lingopulse push [--locale ko] [--namespace common] [--overwrite]
 
-Set LINGOPULSE_SECRET_KEY to a project secret. Init also accepts LINGOPULSE_PROJECT_ID.
-Use --json for machine output. For pull/push, --dry-run previews changes,
---check exits 2 on differences, and --overwrite accepts incoming values.
-Conflicts exit 3. Other failures exit 1. Run from the directory containing
-lingopulse.config.json. See @lingopulse/cli README for CI examples.`;
+Set LINGOPULSE_SECRET_KEY to a CLI read key for init, pull, --check or --dry-run.
+Use a CLI write key to push changes. Both keys can read unpublished drafts.
+Init also accepts LINGOPULSE_PROJECT_ID. Pull and push use the configured project UUID.
+Use --json for machine output. A --dry-run preview can exit 0 with conflicts.
+--check exits 2 on differences, including conflicts. --overwrite accepts incoming values.
+Apply conflicts and concurrent changes exit 3. Other failures exit 1.
+Run from the directory containing lingopulse.config.json.
+For CI examples and Secret key migration, see
+https://github.com/prove-ability/lingopulse/blob/main/docs/cli-keys.md`;
 
 function options(args: string[]) {
   try {

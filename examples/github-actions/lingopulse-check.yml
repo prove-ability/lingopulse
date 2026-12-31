@@ -1,0 +1,40 @@
+# Copy to .github/workflows/ in your app. See docs/cli-keys.md in LingoPulse.
+name: LingoPulse English draft check
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    environment: lingopulse-read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --include=dev --ignore-scripts
+      - name: Check for English drafts missing or different locally
+        shell: bash
+        env:
+          LINGOPULSE_SECRET_KEY: ${{ secrets.LINGOPULSE_CLI_READ_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "$LINGOPULSE_SECRET_KEY" != sk_cli_read_?* ]]; then
+            echo "::error::Set a dedicated CLI read key in the lingopulse-read environment."
+            exit 1
+          fi
+          # Keep the CLI exit code, including 2 for differences. Hide filenames and keys.
+          ./node_modules/.bin/lingopulse pull --locale en --namespace common --check --json |
+            jq -c '{code, counts}'

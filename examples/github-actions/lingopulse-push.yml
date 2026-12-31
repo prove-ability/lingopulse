@@ -1,0 +1,85 @@
+# Copy to .github/workflows/ in your app. Protect both environments first.
+name: LingoPulse Korean source upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Upload new ko/common keys after preview and environment approval
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lingopulse-push-ko-common
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    environment: lingopulse-read
+    outputs:
+      additions: ${{ steps.plan.outputs.additions }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --include=dev --ignore-scripts
+      - name: Preview one source file
+        id: plan
+        shell: bash
+        env:
+          LINGOPULSE_SECRET_KEY: ${{ secrets.LINGOPULSE_CLI_READ_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "$LINGOPULSE_SECRET_KEY" != sk_cli_read_?* ]]; then
+            echo "::error::Set a dedicated CLI read key in the lingopulse-read environment."
+            exit 1
+          fi
+          # A successful dry run can still report conflicts.
+          counts=$(./node_modules/.bin/lingopulse push --locale ko --namespace common --dry-run --json |
+            jq -ce '.counts')
+          echo "$counts"
+          if ! jq -e '.conflict == 0' <<< "$counts" > /dev/null; then
+            echo "::error::Resolve differing values locally before uploading."
+            exit 1
+          fi
+          jq -r '"additions=\(.add > 0)"' <<< "$counts" >> "$GITHUB_OUTPUT"
+
+  upload:
+    needs: preview
+    if: github.ref == 'refs/heads/main' && inputs.apply && needs.preview.outputs.additions == 'true'
+    environment: lingopulse-write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --include=dev --ignore-scripts
+      - name: Add missing Korean drafts without overwriting existing values
+        shell: bash
+        env:
+          LINGOPULSE_SECRET_KEY: ${{ secrets.LINGOPULSE_CLI_WRITE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "$LINGOPULSE_SECRET_KEY" != sk_cli_write_?* ]]; then
+            echo "::error::Set a dedicated CLI write key in the lingopulse-write environment."
+            exit 1
+          fi
+          ./node_modules/.bin/lingopulse push --locale ko --namespace common --json |
+            jq -c '{code, counts, status: .files[0].status}'
