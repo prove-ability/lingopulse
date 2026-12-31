@@ -13,6 +13,7 @@ function fixture(backfill = false) {
   const releases = historical.filter(r => !backfill || r.tag === 'v0.2.0')
     .map(r => ({ tag_name: r.tag, body: 'Original notes' }));
   const tags = new Map(historical.map(r => [r.tag, r.sha]));
+  const remoteTags = new Map(tags);
   const posts = [];
   const changes = { sdk: [], cli: [] };
   const versions = {};
@@ -61,18 +62,21 @@ function fixture(backfill = false) {
       const sha = searchParams.get('head_sha');
       return Response.json({ workflow_runs: [{ head_sha: sha, conclusion: red.has(sha) ? 'failure' : 'success' }] });
     }
+    if (pathname.includes('/commits/refs/tags/')) {
+      return Response.json({ sha: remoteTags.get(pathname.split('/').at(-1)) });
+    }
     if (pathname.endsWith('/releases') && options.method === 'GET') return Response.json(releases);
     if (pathname.endsWith('/releases') && options.method === 'POST') {
       const body = JSON.parse(options.body);
       posts.push(body);
       releases.push(body);
-      tags.set(body.tag_name, body.target_commitish);
+      if (body.target_commitish) tags.set(body.tag_name, body.target_commitish);
       return Response.json({ html_url: body.tag_name }, { status: 201 });
     }
     throw new Error(`Unexpected fetch ${url}`);
   });
   vi.stubGlobal('fetch', request);
-  return { add, run, tags, releases, posts, red, registry };
+  return { add, run, tags, remoteTags, releases, posts, red, registry };
 }
 
 it('previews pinned historical notes and never overwrites v0.2.0 or duplicates a release', async () => {
@@ -83,11 +87,18 @@ it('previews pinned historical notes and never overwrites v0.2.0 or duplicates a
   expect(preview[0].make_latest).toBe('false');
   expect(preview[0].body).toContain('@lingopulse/react@0.1.0');
   expect(preview[1].body).toContain('@lingopulse/cli@0.3.0');
-  expect(preview[1].target_commitish).toBe('730764361b95a03cd84e0b77a50aff193cb85b9b');
+  expect(preview.every(r => !('target_commitish' in r))).toBe(true);
   await sync({ run, publish: true });
   expect(await sync({ run, publish: true })).toEqual([]);
   expect(posts).toEqual(preview);
   expect(releases[0].body).toBe('Original notes');
+});
+
+it('checks the live tag before publishing notes on an existing tag', async () => {
+  const { run, remoteTags, posts } = fixture(true);
+  remoteTags.set('v0.1.0', head);
+  await expect(sync({ run, publish: true })).rejects.toThrow('Remote tag v0.1.0 changed');
+  expect(posts.map(r => r.tag_name)).toEqual(['v0.3.0']);
 });
 
 it('separates SDK and CLI versions and compares each with its own previous release', async () => {
@@ -96,6 +107,7 @@ it('separates SDK and CLI versions and compares each with its own previous relea
   add(cli, 'cli', '0.4.0');
   const result = await sync({ run, publish: true });
   expect(result.map(r => r.tag_name)).toEqual(['sdk-v0.4.0', 'cli-v0.4.0']);
+  expect(result.map(r => r.target_commitish)).toEqual([sdk, cli]);
   expect(result[0].body).toContain('/compare/v0.2.0...sdk-v0.4.0');
   expect(result[0].body).toContain('@lingopulse/react@0.4.0');
   expect(result[1].body).toContain('/compare/v0.3.0...cli-v0.4.0');
