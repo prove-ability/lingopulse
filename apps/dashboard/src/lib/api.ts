@@ -151,14 +151,27 @@ export interface ReleaseRecord {
   isActive: boolean;
 }
 
+export type ApiKeyType = 'publishable' | 'secret' | 'cli_read' | 'cli_write';
+
 export interface ApiKeyRecord {
   id: string;
   name: string;
-  keyType: 'publishable' | 'secret';
+  keyType: ApiKeyType;
   keyPrefix: string;
   environmentId: string | null;
   lastUsedAt: string | null;
   createdAt: string;
+}
+
+export type CreateKeyInput = { name: string } & (
+  | { keyType: 'publishable' | 'secret'; envTag?: 'live' | 'stg' | 'dev' }
+  | { keyType: 'cli_read' | 'cli_write'; envTag?: never }
+);
+
+export interface CreateKeyResponse {
+  ok: true;
+  key: Pick<ApiKeyRecord, 'id' | 'name' | 'keyType' | 'keyPrefix' | 'createdAt'>;
+  rawKey: string;
 }
 
 export interface OrgMemberRecord {
@@ -200,9 +213,8 @@ export interface ApiClientConfig {
  * Strict TypeScript client for the LingoPulse Hono Workers API.
  *
  * NOTE for maintainers/agents:
- * - In Phase 1, authentication uses either `ADMIN_BOOTSTRAP_TOKEN` (for listing/bootstrapping
- *   projects) or a project-scoped `sk_*` secret key (for project CRUD/releases).
- * - Never persist raw tokens to source code; the dashboard stores them in `sessionStorage` only.
+ * - Dashboard sessions and admin tokens are distinct from project API keys.
+ * - Only keep newly issued keys in the settings view until the user dismisses them.
  */
 export class LingoPulseApiClient {
   private readonly baseUrl: string;
@@ -418,8 +430,8 @@ export class LingoPulseApiClient {
 
   async createKey(
     projectId: string,
-    input: { name: string; keyType: 'publishable' | 'secret'; envTag?: 'live' | 'stg' | 'dev' }
-  ): Promise<{ ok: true; key: ApiKeyRecord; rawKey: string }> {
+    input: CreateKeyInput
+  ): Promise<CreateKeyResponse> {
     return this.request(
       'POST',
       `/api/v1/projects/${encodeURIComponent(projectId)}/keys`,

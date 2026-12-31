@@ -1,6 +1,6 @@
-import type { Context, MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler, Next } from 'hono';
 import { and, eq, isNull } from 'drizzle-orm';
-import { apiKeys, orgMembers, projects } from '@lingopulse/db';
+import { apiKeys, orgMembers, projects, type ApiKeyType } from '@lingopulse/db';
 import { sha256Hex } from './crypto.js';
 import { createDb } from './db.js';
 import { verifyUserSession, type UserSessionPayload } from './session.js';
@@ -12,7 +12,10 @@ export interface AuthVariables {
   authUser?: UserSessionPayload;
   memberRole?: OrgRole;
   isBootstrapAdmin?: boolean;
+  projectKeyType?: Exclude<ApiKeyType, 'publishable'>;
 }
+
+type ProjectEnv = { Bindings: Env; Variables: AuthVariables };
 
 export interface GeneratedApiKey {
   rawKey: string;
@@ -36,12 +39,17 @@ function randomBase62(length: number): string {
 }
 
 export async function generateApiKey(
-  type: 'publishable' | 'secret',
+  type: ApiKeyType,
   envTag: 'live' | 'stg' | 'dev' = 'live'
 ): Promise<GeneratedApiKey> {
-  const prefixBase = type === 'publishable' ? `pk_${envTag}_` : `sk_${envTag}_`;
+  const prefixBase = {
+    publishable: `pk_${envTag}_`,
+    secret: `sk_${envTag}_`,
+    cli_read: 'sk_cli_read_',
+    cli_write: 'sk_cli_write_',
+  }[type];
   const rawKey = `${prefixBase}${randomBase62(32)}`;
-  const keyPrefix = rawKey.slice(0, 14);
+  const keyPrefix = rawKey.slice(0, Math.max(14, prefixBase.length + 6));
   const keyHash = await sha256Hex(rawKey);
   return { rawKey, keyPrefix, keyHash };
 }
@@ -107,13 +115,14 @@ export const requireAdminOrUser: MiddlewareHandler<{
 /**
  * Guards project management routes with one of:
  * 1) Signed dashboard user session (`lp_sess_*`) whose user belongs to the project's org (`org_members`)
- * 2) Project-scoped Secret Key (`sk_*`) stored as SHA-256 hash in `api_keys`
+ * 2) A project key. Only explicitly registered sync routes accept CLI keys.
  * 3) `ADMIN_BOOTSTRAP_TOKEN` (admin/bootstrap ops)
  */
-export const requireProjectSecret: MiddlewareHandler<{
-  Bindings: Env;
-  Variables: AuthVariables;
-}> = async (c, next) => {
+async function authenticateProject(
+  c: Context<ProjectEnv>,
+  next: Next,
+  access: 'management' | 'sync-read' | 'sync-write'
+) {
   const token = extractToken(c);
   if (!token) {
     return c.json({ ok: false, error: 'Authorization token required' }, 401);
@@ -152,6 +161,7 @@ export const requireProjectSecret: MiddlewareHandler<{
 
     c.set('authUser', user);
     c.set('memberRole', membership.role as OrgRole);
+    if (access === 'sync-write') return requireImportRole(c, next);
     await next();
     return;
   }
@@ -163,22 +173,31 @@ export const requireProjectSecret: MiddlewareHandler<{
 
   const keyHash = await sha256Hex(token);
   const [keyRow] = await db
-    .select({ id: apiKeys.id, projectId: apiKeys.projectId })
+    .select({ id: apiKeys.id, keyType: apiKeys.keyType })
     .from(apiKeys)
     .where(
       and(
         eq(apiKeys.keyHash, keyHash),
-        eq(apiKeys.keyType, 'secret'),
         eq(apiKeys.projectId, projectId),
         isNull(apiKeys.revokedAt)
       )
     )
     .limit(1);
 
-  if (!keyRow) {
+  if (!keyRow || (keyRow.keyType !== 'secret' && keyRow.keyType !== 'cli_read' && keyRow.keyType !== 'cli_write')) {
     return c.json({ ok: false, error: 'Invalid or revoked secret key' }, 401);
   }
 
+  // Trust the stored grant, never a prefix, request body or path substring.
+  if (keyRow.keyType !== 'secret') {
+    const read = access === 'sync-read' && c.req.method === 'GET';
+    const write = access === 'sync-write' && c.req.method === 'POST' && keyRow.keyType === 'cli_write';
+    if (!read && !write) {
+      return c.json({ ok: false, error: 'CLI key lacks permission for this operation' }, 403);
+    }
+    c.header('Cache-Control', 'no-store');
+  }
+  c.set('projectKeyType', keyRow.keyType);
   c.executionCtx.waitUntil(
     db
       .update(apiKeys)
@@ -188,25 +207,34 @@ export const requireProjectSecret: MiddlewareHandler<{
   );
 
   await next();
-};
+}
+
+export const requireProjectSecret: MiddlewareHandler<ProjectEnv> =
+  (c, next) => authenticateProject(c, next, 'management');
+
+export const requireSyncRead: MiddlewareHandler<ProjectEnv> =
+  (c, next) => authenticateProject(c, next, 'sync-read');
+
+const requireImportRole = requireProjectRole('owner', 'admin', 'editor');
+export const requireCheckedWrite: MiddlewareHandler<ProjectEnv> =
+  (c, next) => authenticateProject(c, next, 'sync-write');
 
 /**
  * Enforces organization RBAC role for user-session requests on project routes.
- * Bootstrap admin tokens and project-scoped `sk_*` secret keys bypass role checks
- * because they represent server-side automation with explicit full project scope.
+ * Only authenticated bootstrap and full-project keys bypass membership checks.
  */
 export function requireProjectRole(
   ...allowedRoles: OrgRole[]
 ): MiddlewareHandler<{ Bindings: Env; Variables: AuthVariables }> {
   const allowed = new Set<OrgRole>(allowedRoles);
   return async (c, next) => {
-    if (c.get('isBootstrapAdmin') || !c.get('authUser')) {
+    if (c.get('isBootstrapAdmin') || c.get('projectKeyType') === 'secret') {
       await next();
       return;
     }
 
     const role = c.get('memberRole');
-    if (!role || !allowed.has(role)) {
+    if (!c.get('authUser') || !role || !allowed.has(role)) {
       return c.json(
         {
           ok: false,

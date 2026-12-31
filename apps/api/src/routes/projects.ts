@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import {
   apiKeys,
+  apiKeyTypes,
+  type ApiKeyType,
   environments,
   glossaryTerms,
   namespaces,
@@ -20,8 +22,10 @@ import {
 } from '@lingopulse/core';
 import {
   generateApiKey,
+  requireCheckedWrite,
   requireProjectRole,
   requireProjectSecret,
+  requireSyncRead,
   type AuthVariables,
 } from '../lib/auth.js';
 import { checkedImport, validCheckedImport } from '../lib/checkedImport.js';
@@ -35,6 +39,7 @@ import {
 import type { Env } from '../types.js';
 
 export const projectRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
+export const syncRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 projectRoutes.use('/:projectId/*', requireProjectSecret);
 
@@ -60,9 +65,20 @@ async function ensureNamespace(
 /**
  * Project overview: metadata, environments, namespaces, and recent releases.
  */
-projectRoutes.get('/:projectId/overview', async (c) => {
+syncRoutes.get('/:projectId/overview', requireSyncRead, async (c) => {
   const projectId = c.req.param('projectId');
   const db = createDb(c.env.DATABASE_URL);
+
+  // The CLI only needs sync configuration. Keep org and release data private.
+  if (c.get('projectKeyType')?.startsWith('cli_')) {
+    const [project] = await db.select({
+      id: projects.id, defaultLocale: projects.defaultLocale, supportedLocales: projects.supportedLocales,
+    }).from(projects).where(eq(projects.id, projectId)).limit(1);
+    if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+    const names = await db.select({ name: namespaces.name }).from(namespaces)
+      .where(eq(namespaces.projectId, projectId));
+    return c.json({ ok: true, project, namespaces: names });
+  }
 
   const [project] = await db
     .select({
@@ -456,12 +472,13 @@ projectRoutes.post(
 /**
  * List all active string keys with their translations and live placeholder QA warnings.
  */
-projectRoutes.get('/:projectId/strings', async (c) => {
+syncRoutes.get('/:projectId/strings', requireSyncRead, async (c) => {
   const projectId = c.req.param('projectId');
   const namespaceFilter = c.req.query('namespace');
   const db = createDb(c.env.DATABASE_URL);
+  const cli = c.get('projectKeyType')?.startsWith('cli_');
 
-  const [projectRow] = await db
+  const [projectRow] = cli ? [] : await db
     .select({ defaultLocale: projects.defaultLocale })
     .from(projects)
     .where(eq(projects.id, projectId))
@@ -504,7 +521,7 @@ projectRoutes.get('/:projectId/strings', async (c) => {
       .from(translations)
       .innerJoin(stringKeys, eq(translations.stringKeyId, stringKeys.id))
       .where(and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false))),
-    db.select().from(glossaryTerms).where(eq(glossaryTerms.projectId, projectId)),
+    cli ? [] : db.select().from(glossaryTerms).where(eq(glossaryTerms.projectId, projectId)),
   ]);
 
   const transByKey = new Map<string, Record<string, { value: string; status: string; version: number }>>();
@@ -517,6 +534,14 @@ projectRoutes.get('/:projectId/strings', async (c) => {
   const items = keyRows.map((k) => {
     const expected = Array.isArray(k.placeholders) ? k.placeholders : [];
     const locMap = transByKey.get(k.id) ?? {};
+    if (cli) {
+      return {
+        namespace: k.namespace,
+        key: k.key,
+        placeholders: expected,
+        translations: Object.fromEntries(Object.entries(locMap).map(([locale, entry]) => [locale, { value: entry.value }])),
+      };
+    }
     const sourceText = locMap[defaultLocale]?.value ?? '';
     const missingPlaceholders: Record<string, string[]> = {};
     const findings: Record<string, QaFinding[]> = {};
@@ -676,9 +701,9 @@ projectRoutes.delete(
 });
 
 /** Conditional, file-atomic import for CLI users. Never falls back to the dashboard upsert. */
-projectRoutes.post(
+syncRoutes.post(
   '/:projectId/import/checked',
-  requireProjectRole('owner', 'admin', 'editor'),
+  requireCheckedWrite,
   async (c) => {
     const body = await c.req.json<unknown>().catch(() => null);
     if (!validCheckedImport(body)) {
@@ -797,7 +822,7 @@ projectRoutes.post(
 /**
  * Exports messages for a (locale, namespace) in either flat or nested (i18next) format.
  */
-projectRoutes.get('/:projectId/export', async (c) => {
+syncRoutes.get('/:projectId/export', requireSyncRead, async (c) => {
   const projectId = c.req.param('projectId');
   const locale = c.req.query('locale') ?? 'ko';
   const namespace = c.req.query('namespace') ?? 'common';
@@ -861,7 +886,7 @@ projectRoutes.get('/:projectId/keys', async (c) => {
 
 interface CreateKeyBody {
   name: string;
-  keyType: 'publishable' | 'secret';
+  keyType: ApiKeyType;
   envTag?: 'live' | 'stg' | 'dev';
   environmentId?: string;
 }
@@ -872,8 +897,14 @@ projectRoutes.post(
   async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<CreateKeyBody>().catch(() => null);
-  if (!body?.name || (body.keyType !== 'publishable' && body.keyType !== 'secret')) {
+  if (typeof body?.name !== 'string' || !body.name.trim() || !apiKeyTypes.includes(body.keyType)) {
     return c.json({ ok: false, error: 'name and valid keyType required' }, 400);
+  }
+  if (body.keyType.startsWith('cli_') && (body.environmentId !== undefined || body.envTag !== undefined)) {
+    return c.json({ ok: false, error: 'CLI keys sync project drafts across environments' }, 400);
+  }
+  if (body.envTag !== undefined && !['live', 'stg', 'dev'].includes(body.envTag)) {
+    return c.json({ ok: false, error: 'Invalid key environment tag' }, 400);
   }
 
   const generated = await generateApiKey(body.keyType, body.envTag ?? 'live');
@@ -884,7 +915,7 @@ projectRoutes.post(
     .values({
       projectId,
       environmentId: body.environmentId ?? null,
-      name: body.name,
+      name: body.name.trim(),
       keyType: body.keyType,
       keyPrefix: generated.keyPrefix,
       keyHash: generated.keyHash,
@@ -897,6 +928,7 @@ projectRoutes.post(
       createdAt: apiKeys.createdAt,
     });
 
+  c.header('Cache-Control', 'no-store');
   return c.json({ ok: true, key: created, rawKey: generated.rawKey }, 201);
 });
 

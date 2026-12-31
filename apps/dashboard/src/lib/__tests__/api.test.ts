@@ -9,6 +9,33 @@ function jsonRes(body: unknown, status = 200): Response {
 }
 
 describe('LingoPulseApiClient', () => {
+  it.each(['cli_read', 'cli_write', 'publishable', 'secret'] as const)(
+    'creates, lists and revokes a %s key for just the selected project',
+    async (keyType) => {
+      const key = {
+        id: 'key/1', name: 'Sync', keyType,
+        keyPrefix: { cli_read: 'sk_cli_read_', cli_write: 'sk_cli_write_', publishable: 'pk_live_', secret: 'sk_live_' }[keyType],
+        createdAt: '2026-12-24T00:00:00Z',
+      };
+      const rawKey = key.keyPrefix + 'fixture';
+      const fetchMock = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonRes({ ok: true, key, rawKey }, 201))
+        .mockResolvedValueOnce(jsonRes({ ok: true, keys: [{ ...key, environmentId: null, lastUsedAt: null }] }))
+        .mockResolvedValueOnce(jsonRes({ ok: true, revokedId: key.id }));
+      const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+      const issued = await client.createKey('org/project', { name: key.name, keyType });
+      expect(issued.rawKey).toBe(rawKey);
+      expect(await client.listKeys('org/project')).toEqual([{ ...key, environmentId: null, lastUsedAt: null }]);
+      await client.revokeKey('org/project', issued.key.id);
+      const path = '/api/v1/projects/org%2Fproject/keys';
+      expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+        [path, 'POST', JSON.stringify({ name: key.name, keyType })],
+        [path, 'GET', undefined],
+        [path + '/key%2F1', 'DELETE', undefined],
+      ]);
+    }
+  );
+
   it('attaches Bearer token header and parses project list cleanly', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () =>
       jsonRes({

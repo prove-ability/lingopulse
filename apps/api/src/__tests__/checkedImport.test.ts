@@ -81,6 +81,40 @@ beforeEach(async () => {
 
 afterAll(() => pg.close());
 
+it('extends the original API key constraint without rewriting grants or key hashes', async () => {
+  const migration = await readFile(
+    new URL('../../../../packages/db/migrations/002-cli-key-types.sql', import.meta.url), 'utf8'
+  );
+  await pg.exec('BEGIN');
+  try {
+    // Run the upgrade against the previous constraints in the in-memory database.
+    await pg.exec(`
+      ALTER TABLE api_keys DROP CONSTRAINT api_keys_cli_project_scope,
+        DROP CONSTRAINT api_keys_key_type_check,
+        ADD CONSTRAINT api_keys_key_type_check CHECK (key_type IN ('publishable', 'secret'));
+      INSERT INTO api_keys(project_id, name, key_type, key_prefix, key_hash)
+      SELECT id, 'local', kind, 'sample', kind FROM projects
+      CROSS JOIN (VALUES ('secret'), ('publishable')) AS fixture(kind);
+    `);
+    const previous = (await pg.query('SELECT * FROM api_keys ORDER BY id')).rows;
+    await pg.exec(migration);
+    await pg.exec(migration);
+    expect((await pg.query('SELECT * FROM api_keys ORDER BY id')).rows).toEqual(previous);
+    const insert = (type: string, scoped: boolean) => pg.query(`
+      INSERT INTO api_keys(project_id, environment_id, name, key_type, key_prefix, key_hash)
+      SELECT project_id, CASE WHEN $1 THEN id ELSE NULL END, 'local', $2, 'sample', $3 FROM environments
+    `, [scoped, type, crypto.randomUUID()]);
+    for (const type of ['cli_read', 'cli_write']) await insert(type, false);
+    for (const type of ['cli_read', 'cli_write', 'unknown']) {
+      await pg.exec('SAVEPOINT invalid_key');
+      await expect(insert(type, type !== 'unknown')).rejects.toMatchObject({ code: '23514' });
+      await pg.exec('ROLLBACK TO SAVEPOINT invalid_key');
+    }
+  } finally {
+    await pg.exec('ROLLBACK');
+  }
+});
+
 it('syncs real CLI files through Hono, dashboard edits and the PostgreSQL schema', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'lingopulse-sync-'));
   try {

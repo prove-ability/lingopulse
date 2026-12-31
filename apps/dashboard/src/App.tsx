@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyProvider } from '@lingopulse/react';
 import { APP_COPY, uiError, useDashboardCopy } from './lib/dashboardMessages';
 import type { EnvironmentName } from '@lingopulse/core';
@@ -102,12 +102,21 @@ function AppContent({
 
   const [strings, setStrings] = useState<StringItem[]>([]);
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
-  const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
+  // Reads take their sequence when started. Mutations take it on success so older snapshots cannot replace them.
+  const keySequence = useRef(0);
+  const [keyList, setKeyList] = useState<{
+    projectId: string;
+    sequence: number;
+    items: ApiKeyRecord[];
+  } | null>(null);
   const [glossary, setGlossary] = useState<GlossaryTermRecord[]>([]);
   const [qaIssues, setQaIssues] = useState<QaIssueRecord[]>([]);
   const [experiments, setExperiments] = useState<ExperimentRecord[]>([]);
   const [members, setMembers] = useState<OrgMemberRecord[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [projectBusy, setBusy] = useState(false);
+  // A concurrent environment refresh must not re-enable issuance before the key arrives.
+  const [keyBusy, setKeyBusy] = useState(false);
+  const busy = projectBusy || keyBusy;
   const [banner, setBanner] = useState<
     { kind: 'ok' | 'err'; text: string } | { kind: 'err'; loadError: unknown } | null
   >(null);
@@ -146,6 +155,7 @@ function AppContent({
 
   const refreshProjectData = useCallback(
     async (projectId: string, targetEnv: EnvironmentName) => {
+      const sequence = ++keySequence.current;
       setBusy(true);
       try {
         const [s, r, k, g, q, exps, mems] = await Promise.all([
@@ -159,7 +169,10 @@ function AppContent({
         ]);
         setStrings(s);
         setReleases(r);
-        setKeys(k);
+        setKeyList((list) => list?.projectId === projectId && sequence > list.sequence
+          ? { projectId, sequence, items: k }
+          : list
+        );
         setGlossary(g);
         setQaIssues(q);
         setExperiments(exps);
@@ -294,6 +307,7 @@ function AppContent({
     setCurrentUser(null);
     setConnected(false);
     setSelectedProjectId(null);
+    setKeyList(null);
     setProjects([]);
   }
 
@@ -420,6 +434,7 @@ function AppContent({
           onLogout={handleLogout}
           onSelectProject={(id) => {
             setSelectedProjectId(id);
+            setKeyList({ projectId: id, sequence: ++keySequence.current, items: [] });
             setBanner(null);
           }}
           onBootstrap={handleBootstrap}
@@ -768,10 +783,11 @@ function AppContent({
 
         {activeTab === 'settings' && (
           <SettingsTab
+            key={selectedProject.id}
             project={selectedProject}
             env={env}
             releases={releases}
-            keys={keys}
+            keys={keyList?.projectId === selectedProject.id ? keyList.items : []}
             members={members}
             busy={busy}
             onRollback={async (releaseId) => {
@@ -785,24 +801,32 @@ function AppContent({
               }
             }}
             onCreateKey={async (input) => {
-              setBusy(true);
+              setKeyBusy(true);
               try {
-                const res = await client.createKey(selectedProject.id, input);
-                setBanner({ kind: 'ok', text: t('app.issued', { type: input.keyType }) });
-                await refreshProjectData(selectedProject.id, env);
-                return res.rawKey;
+                const { key, rawKey } = await client.createKey(selectedProject.id, input);
+                // Keep only key metadata in project state. A late response can belong to a previous project.
+                const record = { ...key, environmentId: null, lastUsedAt: null };
+                const sequence = ++keySequence.current;
+                setKeyList((list) => list?.projectId === selectedProject.id
+                  ? { ...list, sequence, items: [record, ...list.items.filter((item) => item.id !== key.id)] }
+                  : list
+                );
+                return { id: key.id, rawKey };
               } finally {
-                setBusy(false);
+                setKeyBusy(false);
               }
             }}
             onRevokeKey={async (keyId) => {
-              setBusy(true);
+              setKeyBusy(true);
               try {
                 await client.revokeKey(selectedProject.id, keyId);
-                setBanner({ kind: 'ok', text: t('app.revoked') });
-                await refreshProjectData(selectedProject.id, env);
+                const sequence = ++keySequence.current;
+                setKeyList((list) => list?.projectId === selectedProject.id
+                  ? { ...list, sequence, items: list.items.filter((item) => item.id !== keyId) }
+                  : list
+                );
               } finally {
-                setBusy(false);
+                setKeyBusy(false);
               }
             }}
             onInviteMember={async (input) => {

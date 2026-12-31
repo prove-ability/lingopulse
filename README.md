@@ -105,7 +105,9 @@ i18next
 
 ## Local JSON and CI
 
-Install [`@lingopulse/cli` v0.3.0](https://www.npmjs.com/package/@lingopulse/cli) with Node.js 22+. In a trusted shell, set `LINGOPULSE_PROJECT_ID` to the project UUID and `LINGOPULSE_SECRET_KEY` to a project secret (`sk_*`) from **Locales · Releases · Keys**. Keep the secret out of client code and Git.
+Install [`@lingopulse/cli` v0.3.0](https://www.npmjs.com/package/@lingopulse/cli) with Node.js 22+. In **Locales · Releases · Keys**, copy the project UUID and create a **CLI read** key for checks or a **CLI write** key for the push example below. Set `LINGOPULSE_PROJECT_ID` and `LINGOPULSE_SECRET_KEY` in a trusted shell or CI secret store.
+
+Both keys can read draft translations. Only CLI write can save changes through checked import. Neither key can publish, roll back or manage a project. [Choose a key for each CI job](./packages/cli/README.md#choose-a-cli-key).
 
 ```sh
 npm install --save-dev @lingopulse/cli@0.3.0

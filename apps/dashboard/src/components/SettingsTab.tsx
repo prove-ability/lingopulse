@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { useCopySnippet } from '../lib/useCopySnippet';
 import { browserLocale, dashboardLocale } from '../lib/uiLocale';
@@ -10,6 +10,7 @@ import {
 } from '@lingopulse/core';
 import type {
   ApiKeyRecord,
+  ApiKeyType,
   OrgMemberRecord,
   ProjectSummary,
   ReleaseRecord,
@@ -19,22 +20,31 @@ import { Badge, Button, Card, CardHeader, Input, Select } from './ui';
 
 const SETTINGS_LABELS = {
   ko: {
-    plan: '프로', default: '기준 언어', active: '사용 중', publishable: '공개 키', secret: '비밀 키',
+    plan: '프로', default: '기준 언어', active: '사용 중',
     owner: '소유자', admin: '관리자', editor: '편집자', viewer: '열람자',
   },
   en: {
-    plan: 'Pro', default: 'DEFAULT', active: 'ACTIVE', publishable: 'Publishable', secret: 'Secret',
+    plan: 'Pro', default: 'DEFAULT', active: 'ACTIVE',
     owner: 'Owner', admin: 'Admin', editor: 'Editor', viewer: 'Viewer',
   },
   'zh-Hans': {
-    plan: '专业版', default: '默认语言', active: '当前版本', publishable: '公开密钥', secret: '私有密钥',
+    plan: '专业版', default: '默认语言', active: '当前版本',
     owner: '所有者', admin: '管理员', editor: '编辑者', viewer: '查看者',
   },
   'zh-Hant': {
-    plan: '專業版', default: '預設語言', active: '目前版本', publishable: '公開金鑰', secret: '私密金鑰',
+    plan: '專業版', default: '預設語言', active: '目前版本',
     owner: '擁有者', admin: '管理員', editor: '編輯者', viewer: '檢視者',
   },
 };
+
+const KEY_TYPES = [
+  ['publishable', 'pk_*'],
+  ['cli_read', 'sk_cli_read_*'],
+  ['cli_write', 'sk_cli_write_*'],
+  ['secret', 'sk_*'],
+] as const;
+
+type IssuedKey = { id: string; rawKey: string };
 
 interface SettingsTabProps {
   project: ProjectSummary;
@@ -44,10 +54,7 @@ interface SettingsTabProps {
   members: OrgMemberRecord[];
   busy: boolean;
   onRollback: (releaseId: string) => Promise<void>;
-  onCreateKey: (input: {
-    name: string;
-    keyType: 'publishable' | 'secret';
-  }) => Promise<string>;
+  onCreateKey: (input: Pick<ApiKeyRecord, 'name' | 'keyType'>) => Promise<IssuedKey>;
   onRevokeKey: (keyId: string) => Promise<void>;
   onInviteMember: (input: {
     email: string;
@@ -88,9 +95,19 @@ export function SettingsTab({
   const { t, locale } = useDashboardCopy();
   const labels = SETTINGS_LABELS[locale];
   const samplePlan = SETTINGS_LABELS[dashboardLocale(browserLocale([project.defaultLocale]))].plan;
+  const keyLabels: Record<ApiKeyType, string> = {
+    publishable: t('settings.publishable'),
+    cli_read: t('settings.cliRead'),
+    cli_write: t('settings.cliWrite'),
+    secret: t('settings.secret'),
+  };
+  const keyFormId = useId();
   const [keyName, setKeyName] = useState('');
-  const [keyType, setKeyType] = useState<'publishable' | 'secret'>('publishable');
-  const [freshRawKey, setFreshRawKey] = useState<string | null>(null);
+  const [keyType, setKeyType] = useState<ApiKeyType>('publishable');
+  const [freshKey, setFreshKey] = useState<(IssuedKey & { keyType: ApiKeyType }) | null>(null);
+  const [keyNotice, setKeyNotice] = useState<
+    'settings.keyCreateFailed' | 'settings.keyRevokeFailed' | 'app.revoked' | null
+  >(null);
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
@@ -145,10 +162,27 @@ export function SettingsTab({
 
   async function handleCreateKey(e: FormEvent) {
     e.preventDefault();
-    if (!keyName.trim()) return;
-    const raw = await onCreateKey({ name: keyName.trim(), keyType });
-    setFreshRawKey(raw);
-    setKeyName('');
+    if (busy || !keyName.trim()) return;
+    setFreshKey(null);
+    setKeyNotice(null);
+    try {
+      const issued = await onCreateKey({ name: keyName.trim(), keyType });
+      setFreshKey({ ...issued, keyType });
+      setKeyName('');
+    } catch {
+      setKeyNotice('settings.keyCreateFailed');
+    }
+  }
+
+  async function handleRevokeKey(id: string) {
+    setKeyNotice(null);
+    try {
+      await onRevokeKey(id);
+      setFreshKey((key) => key?.id === id ? null : key);
+      setKeyNotice('app.revoked');
+    } catch {
+      setKeyNotice('settings.keyRevokeFailed');
+    }
   }
 
   async function handleInvite(e: FormEvent) {
@@ -439,7 +473,7 @@ export function SettingsTab({
         <CardHeader
           title={
             <>
-              {t('settings.keys')}
+              <span id={keyFormId}>{t('settings.keys')}</span>
               <InfoTooltip label={t('settings.keys')} text={t('settings.keysHelp')} />
             </>
           }
@@ -447,33 +481,65 @@ export function SettingsTab({
         <p className="mt-3 break-all text-sm">
           {t('settings.id')} · <code className="select-all font-mono">{project.id}</code>
         </p>
-        <p className="mt-1 text-xs text-ink-muted">{t('settings.cli')}</p>
-        <form onSubmit={handleCreateKey} className="mt-4 flex flex-wrap gap-2">
-          <Input
-            value={keyName}
-            onChange={(e) => setKeyName(e.target.value)}
-            aria-label={t('settings.keyName')}
-            placeholder={t('settings.keyName')}
-            className="min-w-0 flex-1 basis-40"
-            required
-          />
-          <Select
-            aria-label={t('settings.keyType')}
-            value={keyType}
-            onChange={(e) => setKeyType(e.target.value as 'publishable' | 'secret')}
-            className="w-60 max-w-full"
-          >
-            <option value="publishable">{t('settings.publishable')}</option>
-            <option value="secret">{t('settings.secret')}</option>
-          </Select>
-          <Button type="submit" size="sm" disabled={busy}>
+        <div id={`${keyFormId}-help`} className="mt-2 space-y-1 text-xs leading-relaxed text-ink-muted">
+          <p>{t('settings.cli')}</p>
+          <p>{t('settings.cliScope')}</p>
+          <p>{t('settings.cliStorage')}</p>
+        </div>
+        <form method="post" aria-labelledby={keyFormId} onSubmit={handleCreateKey} className="mt-4 flex flex-wrap items-end gap-3">
+          <div className="min-w-0 flex-1 basis-48">
+            <label className="mb-1 block text-xs font-medium" htmlFor={`${keyFormId}-name`}>
+              {t('settings.keyName')} *
+            </label>
+            <Input
+              id={`${keyFormId}-name`}
+              name="name"
+              value={keyName}
+              onChange={(e) => setKeyName(e.target.value)}
+              className="min-h-12 text-base"
+              required
+              pattern=".*\S.*"
+              disabled={busy}
+            />
+          </div>
+          <div className="min-w-0 flex-1 basis-72">
+            <label className="mb-1 block text-xs font-medium" htmlFor={`${keyFormId}-type`}>
+              {t('settings.keyType')}
+            </label>
+            <Select
+              id={`${keyFormId}-type`}
+              name="keyType"
+              aria-describedby={`${keyFormId}-help ${keyFormId}-scope`}
+              value={keyType}
+              onChange={(e) => setKeyType(e.target.value as ApiKeyType)}
+              className="min-h-12 max-w-full text-base"
+              disabled={busy}
+            >
+              {KEY_TYPES.map(([type, pattern]) => (
+                <option key={type} value={type}>{keyLabels[type]} ({pattern})</option>
+              ))}
+            </Select>
+          </div>
+          <Button type="submit" className="min-h-12" disabled={busy}>
             {t('settings.createKey')}
           </Button>
         </form>
 
-        {freshRawKey && (
-          <div className="mt-3 rounded-lg border border-warning/40 bg-amber-500/10 p-3 font-mono text-xs text-warning break-all">
-            {t('settings.oneTime')} {freshRawKey}
+        <p id={`${keyFormId}-scope`} role="status" className="text-xs font-medium [&:not(:empty)]:mt-2">
+          {keyType === 'secret' && t('settings.secretScope')}
+        </p>
+        <p role="status" className="text-sm [&:not(:empty)]:mt-3">
+          {keyNotice && t(keyNotice)}
+        </p>
+        <p role="status" className="text-sm [&:not(:empty)]:mt-3">
+          {freshKey && `${t('app.issued', { type: keyLabels[freshKey.keyType] })} ${t('settings.oneTime')}`}
+        </p>
+        {freshKey && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-amber-500/10 p-3 text-sm">
+            <code className="select-all break-all font-mono">{freshKey.rawKey}</code>
+            <Button variant="secondary" size="sm" className="min-h-12" onClick={() => setFreshKey(null)}>
+              {t('settings.hideKey')}
+            </Button>
           </div>
         )}
 
@@ -488,14 +554,15 @@ export function SettingsTab({
                 <Badge tone="brand" className="font-mono">
                   {k.keyPrefix}...
                 </Badge>
-                <span className="text-ink-faint">{labels[k.keyType]}</span>
+                <span className="text-ink-muted">{keyLabels[k.keyType]}</span>
               </div>
               <Button
                 size="xs"
                 variant="danger"
+                className="min-h-12"
                 disabled={busy}
-                aria-label={`${t('settings.revoke')} · ${k.name}`}
-                onClick={() => void onRevokeKey(k.id)}
+                aria-label={`${t('settings.revoke')} · ${k.name} · ${keyLabels[k.keyType]} · ${k.keyPrefix}`}
+                onClick={() => void handleRevokeKey(k.id)}
               >
                 {t('settings.revoke')}
               </Button>

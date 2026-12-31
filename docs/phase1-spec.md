@@ -11,7 +11,7 @@
 | **1** | **같은 JSON 덮어쓰기 캐시 문제** | 배포 직후 캐시 때문에 일부 유저만 구버전 노출, 롤백 시 반영 지연 | **Immutable 버전 번들**(`v{n}.{hash}.json`) + 짧은 TTL의 **포인터 `manifest.json`** (`max-age=15, stale-while-revalidate=60`) |
 | **2** | **SSR / Hydration Mismatch & 깜빡임** | Next.js에서 서버 HTML ≠ 클라이언트 OTA 문구로 에러 및 화면 깜빡임 | 기본 `applyMode: 'next-load'` (현재 렌더는 fallback/캐시 유지, 새 번들은 백그라운드 저장 후 다음 로드 적용). 즉시 교체는 클라이언트 마운트 이후에만 허용 |
 | **3** | **인컨텍스트 편집 보안 구멍** | `?edit=true`만으로 외부인이 미공개 드래프트 열람·변조 시도 가능 | 대시보드 발급 **단기 서명 토큰(TTL 15~30분)** + 프로젝트 `allowed_origins` 검증 필수 |
-| **4** | **API 키 미분리 (남용/과금 폭탄)** | 브라우저에 노출된 키로 임의 수정/삭제/대량 요청 | **`pk_...` (Publishable, 읽기/이벤트 전용 + Origin 제한)** vs **`sk_...` (Secret, 쓰기/임포트/배포 전용, SHA-256 해시 저장)** 분리 |
+| **4** | **API 키 권한 분리** | 브라우저나 CI에 노출된 키로 과도한 권한 행사 | 공개 SDK 키, CLI 읽기·쓰기 키, 전체 권한 비밀 키를 구분하고 SHA-256 해시로 인증 |
 | **5** | **복수형 · 중첩 키 · 변수 파괴** | `i18next` 중첩 JSON 임포트 실패, 비개발자 수정 중 `{price}` 삭제로 앱 오류 | 내부 표준 모델 `namespace` + `dot.key` + `placeholders` 메타 추출. **변수 불일치 시 배포 차단 경고/거부** |
 | **6** | **A/B 테스트 중복 집계 · 통계 오판 · PII** | 리렌더마다 노출수 뻥튀기, 소수 트래픽에서 성급한 승자 확정, 개인정보 이슈 | PII 없는 익명 `anon_id` 해시, `(session_id, experiment_id, variant)` 중복 제거, **최소 표본 미달 경고 + 자동 승격 금지** |
 | **7** | **Dead Key 오판 & 이벤트 폭탄** | 결제완료·드문 에러 문구를 안 쓰는 키로 착각해 삭제, 무료 고객 이벤트 폭주 | `last_seen_at`은 **90일 미관측 기준** + 샘플링(1~5%) 전송. 원시 이벤트 장기 보관 대신 **일별 집계 테이블** 사용 |
@@ -130,13 +130,21 @@ erDiagram
 | 메서드 & 경로 | 인증 | 용도 | Phase |
 |---|---|---|---|
 | `POST /api/v1/sdk/telemetry` | `pk_*` + Origin 체크 | QA 메타(`lastSeen`, 오버플로우 샘플) · 활성 실험 노출/전환 배치 수신 | 1~4 |
-| `POST /api/v1/projects/:id/import` | 세션 / `sk_*` | 대시보드 JSON 일괄 임포트 | 1 |
-| `GET /api/v1/projects/:id/export` | 세션 / `sk_*` | 현재 편집 중인 번역 JSON 조회 (미배포 문구 포함) | 1 |
-| `POST /api/v1/projects/:id/import/checked` | 세션 / `sk_*` | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
-| `POST /api/v1/projects/:id/releases` | 세션 / `sk_*` | 변수 검증 후 Immutable 번들 업로드 + 매니페스트 갱신 | 1 |
-| `POST /api/v1/projects/:id/releases/:rid/rollback` | 세션 | `active_release_id` 포인터를 이전 릴리스로 복귀 | 1 |
+| `GET /api/v1/projects/:id/overview` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | CLI는 프로젝트 UUID·언어·네임스페이스만 조회 | v0.3 |
+| `GET /api/v1/projects/:id/strings` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | CLI는 번역과 변수 검사에 필요한 값만 조회 | v0.3 |
+| `POST /api/v1/projects/:id/import` | 편집 권한 세션 / 전체 권한 키 | 대시보드 JSON 일괄 임포트 | 1 |
+| `GET /api/v1/projects/:id/export` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | 현재 편집 중인 번역 JSON 조회 (미배포 문구 포함) | 1 |
+| `POST /api/v1/projects/:id/import/checked` | 편집 권한 세션 / 전체 권한 키 / CLI 쓰기 | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
+| `POST /api/v1/projects/:id/releases` | 편집 권한 세션 / 전체 권한 키 | 변수 검증 후 Immutable 번들 업로드 + 매니페스트 갱신 | 1 |
+| `POST /api/v1/projects/:id/releases/:rid/rollback` | 편집 권한 세션 / 전체 권한 키 | `active_release_id` 포인터를 이전 릴리스로 복귀 | 1 |
 | `POST /api/v1/edit-sessions` | 세션 | 인컨텍스트 편집용 단기 서명 토큰(TTL 30m) 발급 | 3 |
 | `POST /api/v1/ai/translate` | 세션 | 변경분 배치 AI 맥락 번역 (용어집/말투 주입 + 캐싱) | 2 |
+
+### CLI 키 발급과 전환
+
+기존 DB는 [002 마이그레이션](../packages/db/migrations/002-cli-key-types.sql)을 한 번 실행하고 API와 대시보드 순서로 배포합니다. 새 DB에는 `schema.sql`에 제약이 포함돼 있습니다. 기존 키와 권한은 유지됩니다.
+
+프로젝트 소유자나 관리자는 설정에서 CLI 읽기(`cli_read`) 또는 CLI 쓰기(`cli_write`) 키를 발급할 수 있습니다. API로 발급할 때는 `POST /api/v1/projects/:id/keys`에 `name`과 `keyType`을 보내세요. 두 키 모두 해당 프로젝트의 편집본 전체를 동기화하므로 `environmentId`와 `envTag`는 지정할 수 없습니다. 전체 권한 키를 사용하는 CI는 [키 전환 절차](../packages/cli/README.md#choose-a-cli-key)를 따르세요.
 
 ---
 

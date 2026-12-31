@@ -17,7 +17,9 @@ function createRoleTestApp(setup: {
   testApp.use('*', async (c, next) => {
     if (setup.isBootstrapAdmin) {
       c.set('isBootstrapAdmin', true);
-    } else if (!setup.isSecretKey) {
+    } else if (setup.isSecretKey) {
+      c.set('projectKeyType', 'secret');
+    } else {
       c.set('authUser', {
         userId: 'u_1',
         email: 'user@example.com',
@@ -41,6 +43,15 @@ function createRoleTestApp(setup: {
 }
 
 describe('API security hardening', () => {
+  it.each([undefined, 'cli_read', 'cli_write'] as const)('does not infer admin access from %s', async (keyType) => {
+    const guarded = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
+    guarded.get('/admin', async (c, next) => {
+      if (keyType) c.set('projectKeyType', keyType);
+      await next();
+    }, requireProjectRole('admin'), (c) => c.json({ ok: true }));
+    expect((await guarded.request('/admin')).status).toBe(403);
+  });
+
   it('enforces RBAC roles via requireProjectRole middleware', async () => {
     // Viewer is blocked from both editor writes and admin operations
     const viewerApp = createRoleTestApp({ role: 'viewer' });
@@ -60,7 +71,7 @@ describe('API security hardening', () => {
     const ownerApp = createRoleTestApp({ role: 'owner' });
     expect((await ownerApp.request('/admin-only', { method: 'DELETE' })).status).toBe(200);
 
-    // Secret keys (`sk_*`) and bootstrap admin bypass user-session role checks
+    // Full-project keys and bootstrap admin bypass user-session role checks
     const skApp = createRoleTestApp({ isSecretKey: true });
     expect((await skApp.request('/admin-only', { method: 'DELETE' })).status).toBe(200);
 
