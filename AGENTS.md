@@ -12,7 +12,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
   - `@lingopulse/core`
   - `@lingopulse/react`
   - `@lingopulse/i18next-adapter`
-- **npm CLI (`v0.3.0`, MIT, Node 22+):** [`@lingopulse/cli`](https://www.npmjs.com/package/@lingopulse/cli)
+- **npm CLI (`v0.3.1`, MIT, Node 22+):** [`@lingopulse/cli`](https://www.npmjs.com/package/@lingopulse/cli)
 - **Disquiet product page:** https://disquiet.io/products/lingopulse
 
 ## Monorepo Layout
@@ -57,12 +57,12 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 6. **Before pushing:** Husky runs `pnpm typecheck && pnpm test` on `pre-push`. Always run `pnpm build && pnpm typecheck && pnpm test` after cross-package changes.
 7. **CLI permissions** — Keep management routes closed to CLI keys. The three sync reads accept both CLI grants. Only `cli_write` adds checked import. Existing databases need [migration 002](./packages/db/migrations/002-cli-key-types.sql) before enabling issuance. See the [CLI permissions guide](./packages/cli/README.md#choose-a-cli-key).
 
-## Current Project Handoff State (as of 2026-12-30)
+## Current Project Handoff State
 
 ### Already Completed
 - Full MVP deployed (Cloudflare Workers API, R2 CDN, Neon Postgres, Cloudflare Workers static dashboard).
 - SDK `v0.2.0` published to npm (`@lingopulse/core`, `@lingopulse/react`, `@lingopulse/i18next-adapter`).
-- `@lingopulse/cli@0.3.0` published under npm's `latest` tag. Checked import was verified against a staging project. `init` creates only the config. `push` and `pull` sync editable translations. Publishing is a separate dashboard action.
+- CLI 0.3.1 shares source-aware placeholder QA with the checker and API. `init` creates only the config. `push` and `pull` sync editable translations. Publishing is a separate dashboard action.
 - 32 regional locale presets, SEO/OG/favicons/webmanifest, accessibility improvements, Husky pre-push hook, and TypeScript `7.1.2` upgrade all merged on `main`.
 
 ### Active Launch & Product Priorities

@@ -2,7 +2,7 @@
 
 [한국어](./cli-keys.ko.md) · [CLI reference](../packages/cli/README.md) · [Replacing a full Secret key](#replace-a-full-secret-key)
 
-Start with **CLI read**. Add **CLI write** only to a job that saves translations. Both work with `@lingopulse/cli@0.3.0`. That version calls the credential a “project secret” in its help. The variable name stays `LINGOPULSE_SECRET_KEY`.
+Start with **CLI read**. Add **CLI write** only to a job that saves translations. CLI 0.3.1 explains both keys in `lingopulse --help`. Keep using `LINGOPULSE_SECRET_KEY` for either key.
 
 | Task | Minimum key | Can change |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Start with **CLI read**. Add **CLI write** only to a job that saves translations
 3. Use Node.js 22+ in the app directory. Install the pinned CLI before exposing any credentials.
 
 ```sh
-npm install --save-dev --save-exact @lingopulse/cli@0.3.0
+npm install --save-dev --save-exact @lingopulse/cli@0.3.1
 ```
 
 Inject the read key into the CLI process as `LINGOPULSE_SECRET_KEY` using your secret manager. The CLI does not load dotenv files. Keep keys out of command arguments, frontend variables, Git and logs. Supply the UUID through `LINGOPULSE_PROJECT_ID` for `init`. If the config exists, keep it and skip `init`. Later commands read `projectId` from the config.

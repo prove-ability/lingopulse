@@ -8,7 +8,7 @@ before the next release, which can include unapproved translations.
 ## Install
 
 ```sh
-npm install --save-dev --save-exact @lingopulse/cli@0.3.0
+npm install --save-dev --save-exact @lingopulse/cli@0.3.1
 npx lingopulse --help
 ```
 
@@ -17,8 +17,8 @@ npx lingopulse --help
 In **Locales · Releases · Keys → API keys**, an owner or admin can issue a dedicated key.
 Choose **CLI read** or **CLI write** explicitly. The default Publishable key is for the browser SDK.
 For `init`, supply the **Project ID** UUID through `LINGOPULSE_PROJECT_ID` or `--project-id`.
-Subsequent commands use the UUID in `lingopulse.config.json`. Both key types work with CLI 0.3.0
-through the same `LINGOPULSE_SECRET_KEY` environment variable.
+Subsequent commands use the UUID in `lingopulse.config.json`. Both key types work
+with the same `LINGOPULSE_SECRET_KEY` environment variable.
 
 | Key | Permissions within one project |
 | --- | --- |
@@ -155,16 +155,15 @@ format cannot represent both `a` and `a.b`. Changed files use sorted keys and tw
 ### Placeholder QA
 
 Run `lingopulse push --dry-run` to check the affected translations before saving.
-The CLI in this checkout treats `{{price}}` and `{{ price, number }}` as the same
+CLI 0.3.1 treats `{{price}}` and `{{ price, number }}` as the same
 variable. Keep dotted names and case intact. SDK `{name}` and i18next `{{name}}`
 are separate requirements, even in the same message. In Korean, pair a particle
 with its value, for example `{name}{name|이/가}`.
 
-The published npm CLI **0.3.0** predates these rules and can still reject a
-formatter change locally. To try the updated check before the next npm release,
-run `pnpm build` in the LingoPulse repository, then run
-`node /path/to/lingopulse/packages/cli/dist/bin.js push --dry-run` in your
-configured project. Publishing remains a separate dashboard action.
+Upgrading from **0.3.0**? Use the [install command](#install) above and commit
+your updated lockfile so CI uses the same checks. Version 0.3.1 includes the
+QA rules in the CLI bundle. Your app's SDK version and CLI configuration can
+stay the same. Publishing remains a separate dashboard action.
 
 ### CI checks and exit codes
 
