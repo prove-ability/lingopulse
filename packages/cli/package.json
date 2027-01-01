@@ -1,6 +1,6 @@
 {
   "name": "@lingopulse/cli",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Sync local translation JSON with LingoPulse projects",
   "license": "MIT",
   "repository": {

@@ -2,7 +2,7 @@
 
 [English](./cli-keys.md) · [CLI 사용법](../packages/cli/README.md) · [기존 Secret 키 교체](#기존-secret-키-교체)
 
-먼저 **CLI 읽기** 키를 발급하세요. 번역을 저장하는 작업에만 **CLI 쓰기** 키를 추가합니다. 두 키 모두 `@lingopulse/cli@0.3.0`에서 사용할 수 있습니다. 이 버전의 도움말에는 키가 “project secret”으로 표시됩니다. 환경 변수 이름은 `LINGOPULSE_SECRET_KEY`를 그대로 사용합니다.
+먼저 **CLI 읽기** 키를 발급하세요. 번역을 저장하는 작업에만 **CLI 쓰기** 키를 추가합니다. CLI 0.3.1부터 `lingopulse --help`에서 두 키의 용도를 확인할 수 있습니다. 두 키 모두 환경 변수 이름은 `LINGOPULSE_SECRET_KEY`를 그대로 사용합니다.
 
 | 작업 | 필요한 최소 권한 | 변경 범위 |
 | --- | --- | --- |
@@ -20,7 +20,7 @@
 3. 앱 디렉터리에서 Node.js 22 이상을 사용합니다. 키를 전달하기 전에 CLI부터 설치하세요.
 
 ```sh
-npm install --save-dev --save-exact @lingopulse/cli@0.3.0
+npm install --save-dev --save-exact @lingopulse/cli@0.3.1
 ```
 
 비밀 관리 도구로 CLI 실행 시에만 읽기 키를 `LINGOPULSE_SECRET_KEY` 환경 변수에 전달합니다. CLI는 dotenv 파일을 자동으로 읽지 않습니다. 명령줄 인수, 프런트엔드 변수, Git과 로그에 키를 남기지 마세요. 처음에는 `init`에 필요한 UUID를 `LINGOPULSE_PROJECT_ID`로 전달합니다. 설정 파일이 이미 있으면 그대로 두고 `init`을 건너뜁니다. 이후 명령은 설정 파일의 `projectId`를 읽습니다.
