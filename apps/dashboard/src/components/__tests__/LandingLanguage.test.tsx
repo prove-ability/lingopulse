@@ -36,7 +36,7 @@ it.each([
       {[false, true].map(connected => (
         <ConnectPanel
           key={String(connected)} uiLocale={locale} connected={connected}
-          onSwitchUiLocale={() => {}} token="" apiBaseUrl="" loading={false}
+          onSwitchUiLocale={() => {}} googleError="cancelled" apiBaseUrl="" loading={false}
           googleEnabled={false} currentUser={null} projects={[]} selectedProjectId={null}
           onLogin={noRequest} onSignup={noRequest} onGoogleLogin={noRequest}
           onConnectAdminToken={noRequest} onLogout={() => {}} onSelectProject={noRequest}
@@ -46,6 +46,9 @@ it.each([
     </CopyProvider>
   );
   for (const label of [...labels, '每月 $19', '每月 $49']) expect(html).toContain(label);
+  expect(html).toContain(AUTH_UI_COPY[locale].googleCancelled);
+  expect(html).toContain('autoComplete="current-password"');
+  expect(html).toContain('autoComplete="username"');
   expect(html).toContain('project=&quot;YOUR_DELIVERY_KEY&quot;');
   expect(html).not.toMatch(/Global Plurals|Try Pro for free|Create Project/);
   const pricing = html.split('id="pricing"')[1]!.split('</section>')[0];
