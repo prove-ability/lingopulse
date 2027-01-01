@@ -9,6 +9,7 @@ import { LandingView } from './components/LandingView';
 import { LegalView, type LegalDocKind } from './components/LegalView';
 import { OnboardingCoachmark } from './components/OnboardingCoachmark';
 import { QaTab } from './components/QaTab';
+import { ReleaseDiffPanel } from './components/ReleaseDiffPanel';
 import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
 import { Badge, Banner, Button, ThemeToggle, UiLocaleSelect } from './components/ui';
@@ -362,7 +363,9 @@ function ProjectWorkspace({
 }) {
   const { t, locale } = useDashboardCopy();
   const [dirty, setDirty] = useState(false);
-  const [loadedEnv, setLoadedEnv] = useState<EnvironmentName | null>(null);
+  const [showDiff, setShowDiff] = useState(false);
+  const [loaded, setLoaded] = useState<{ env: EnvironmentName; revision: number } | null>(null);
+  const loadedEnv = loaded?.env;
   const latestRead = useRef(0);
   const [showGuide, setShowGuide] = useState(
     () => localStorage.getItem('lp_hide_onboarding') !== '1'
@@ -433,12 +436,12 @@ function ProjectWorkspace({
         setQaIssues(q);
         setExperiments(exps);
         setMembers(mems);
-        setLoadedEnv(targetEnv);
+        setLoaded({ env: targetEnv, revision: read });
         setBanner((current) => current && 'loadError' in current ? null : current);
         return true;
       } catch (err) {
         if (read !== latestRead.current) return false;
-        setLoadedEnv(null);
+        setLoaded(null);
         // Localize at render time. Changing language must not refetch the entire project.
         setBanner({ kind: 'err', loadError: err });
         return false;
@@ -614,6 +617,20 @@ function ProjectWorkspace({
               {t('app.refresh')}
             </Button>
             <Button
+              variant="secondary"
+              size="sm"
+              aria-expanded={showDiff}
+              aria-controls="release-diff"
+              disabled={!showDiff && (projectBusy || loadedEnv !== env)}
+              onClick={() => setShowDiff(open => !open)}
+            >
+              {t('diff.toggle')}
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"
+                className={showDiff ? 'rotate-180' : ''}>
+                <path d="m3 6 5 5 5-5" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+            </Button>
+            <Button
               size="sm"
               disabled={!canPublish}
               aria-describedby={publishHint ? 'publish-hint' : undefined}
@@ -629,6 +646,30 @@ function ProjectWorkspace({
           )}
         </header>
 
+        {banner && (
+          <div className="mb-5">
+            <Banner kind={banner.kind}>
+              {'loadError' in banner
+                ? uiError(banner.loadError, locale, t('app.loadFailed'))
+                : banner.text}
+            </Banner>
+          </div>
+        )}
+
+        <div id="release-diff" hidden={!showDiff}>
+          {showDiff && loaded?.env === env && (
+            <ReleaseDiffPanel
+              key={loaded.revision}
+              client={client}
+              projectId={selectedProject.id}
+              env={env}
+              activeVersion={activeRelease?.versionNumber ?? null}
+              onRefresh={() => void refreshProjectData(selectedProject.id, env)}
+              busy={projectBusy}
+            />
+          )}
+        </div>
+
         {showGuide && (
           <OnboardingCoachmark
             hasStrings={strings.length > 0}
@@ -641,16 +682,6 @@ function ProjectWorkspace({
               setShowGuide(false);
             }}
           />
-        )}
-
-        {banner && (
-          <div className="mb-5">
-            <Banner kind={banner.kind}>
-              {'loadError' in banner
-                ? uiError(banner.loadError, locale, t('app.loadFailed'))
-                : banner.text}
-            </Banner>
-          </div>
         )}
 
         <div hidden={activeTab !== 'strings'}>

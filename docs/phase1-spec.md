@@ -67,6 +67,7 @@ erDiagram
 
 ### 핵심 설계 포인트
 - **매니페스트 포인터 롤백 구조:** `environments.active_release_id`가 현재 활성 `releases.id`를 가리키고, 각 `releases`는 불변 `bundle_manifest`와 `release_snapshots`를 보존합니다. 롤백 = 포인터 변경 + `manifest.json` 재업로드. 클라이언트 반영 시점은 캐시와 SDK 적용 방식에 따라 달라진다.
+- **초안 비교**는 선택한 환경의 활성 스냅샷과 프로젝트에 저장된 번역을 네임스페이스·키·언어별로 비교합니다. 첫 배포 전에는 모두 추가로, 배포 후 보관한 키는 삭제로 표시합니다. 롤백하면 복구한 버전이 기준이 됩니다. 미저장 편집, 메타데이터, A/B 실험은 제외합니다. 검색과 필터는 비교 화면에만 적용되며 배포 범위는 그대로입니다.
 - **보안:** `api_keys`에는 평문 키를 저장하지 않고 `key_prefix`(화면 표시용)와 `key_hash`(SHA-256)만 저장합니다.
 - **원가 방어:** `experiment_daily_stats`는 `(experiment_id, variant_key, locale, stat_date)` 유니크 키로 일별 업서트(upsert)해 원시 이벤트 폭탄을 막습니다.
 - **한국어/ICU QA 대비:** `string_keys.placeholders`에 `{name}`, `{count}` 등 필수 토큰을 캐시하고, `max_length`·`context_note`를 함께 저장해 AI 번역 및 QA 정확도를 높입니다.
@@ -135,6 +136,7 @@ erDiagram
 | `POST /api/v1/projects/:id/import` | 편집 권한 세션 / 전체 권한 키 | 대시보드 JSON 일괄 임포트 | 1 |
 | `GET /api/v1/projects/:id/export` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | 현재 편집 중인 번역 JSON 조회 (미배포 문구 포함) | 1 |
 | `POST /api/v1/projects/:id/import/checked` | 편집 권한 세션 / 전체 권한 키 / CLI 쓰기 | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
+| `GET /api/v1/projects/:id/releases/diff?env=staging` | 프로젝트 세션 / 전체 권한 키 | 환경별 활성 버전과 저장된 번역의 차이 조회. `env`는 dev, staging, prod 중 하나. 활성 스냅샷이 누락되면 409 | 1 |
 | `POST /api/v1/projects/:id/releases` | 편집 권한 세션 / 전체 권한 키 | 변수 검증 후 Immutable 번들 업로드 + 매니페스트 갱신 | 1 |
 | `POST /api/v1/projects/:id/releases/:rid/rollback` | 편집 권한 세션 / 전체 권한 키 | `active_release_id` 포인터를 이전 릴리스로 복귀 | 1 |
 | `POST /api/v1/edit-sessions` | 세션 | 인컨텍스트 편집용 단기 서명 토큰(TTL 30m) 발급 | 3 |

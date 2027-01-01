@@ -151,6 +151,22 @@ export interface ReleaseRecord {
   isActive: boolean;
 }
 
+export interface TranslationChange {
+  namespace: string;
+  key: string;
+  locale: string;
+  kind: 'added' | 'changed' | 'removed';
+  // null means the locale/key is absent. An empty string is a saved value.
+  before: string | null;
+  after: string | null;
+}
+
+export interface ReleaseDiff {
+  env: EnvironmentName;
+  activeVersion: number | null;
+  changes: TranslationChange[];
+}
+
 export type ApiKeyType = 'publishable' | 'secret' | 'cli_read' | 'cli_write';
 
 export interface ApiKeyRecord {
@@ -395,6 +411,18 @@ export class LingoPulseApiClient {
       `/api/v1/projects/${encodeURIComponent(projectId)}/releases${query}`
     );
     return res.releases;
+  }
+
+  async getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseDiff> {
+    const result = await this.request<ReleaseDiff & { ok: true }>(
+      'GET',
+      `/api/v1/projects/${encodeURIComponent(projectId)}/releases/diff?env=${encodeURIComponent(env)}`
+    );
+    if (!result?.ok || result.env !== env || !Array.isArray(result.changes) ||
+        (result.activeVersion !== null && !Number.isInteger(result.activeVersion))) {
+      throw new Error('Invalid release comparison');
+    }
+    return result;
   }
 
   async publishRelease(
