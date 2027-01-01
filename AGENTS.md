@@ -12,7 +12,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
   - `@lingopulse/core`
   - `@lingopulse/react`
   - `@lingopulse/i18next-adapter`
-- **npm CLI (`v0.3.1`, MIT, Node 22+):** [`@lingopulse/cli`](https://www.npmjs.com/package/@lingopulse/cli)
+- **npm CLI (`v0.3.2`, MIT, Node 22+):** [`@lingopulse/cli`](https://www.npmjs.com/package/@lingopulse/cli)
 - **Disquiet product page:** https://disquiet.io/products/lingopulse
 
 ## Monorepo Layout
@@ -62,7 +62,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 ### Already Completed
 - Full MVP deployed (Cloudflare Workers API, R2 CDN, Neon Postgres, Cloudflare Workers static dashboard).
 - SDK `v0.2.0` published to npm (`@lingopulse/core`, `@lingopulse/react`, `@lingopulse/i18next-adapter`).
-- CLI 0.3.1 shares source-aware placeholder QA with the checker and API. `init` creates only the config. `push` and `pull` sync editable translations. Publishing is a separate dashboard action.
+- CLI 0.3.2 supports `--version`, `-v`, `version` and `help` before setup. It shares source-aware placeholder QA with the checker and API. `init` creates only the config. `push` and `pull` sync editable translations. Publishing is a separate dashboard action.
 - 32 regional locale presets, SEO/OG/favicons/webmanifest, accessibility improvements, Husky pre-push hook, and TypeScript `7.1.2` upgrade all merged on `main`.
 
 ### Active Launch & Product Priorities

@@ -124,7 +124,7 @@ See the [CLI compatibility note](./packages/cli/README.md#placeholder-qa).
 
 ## Local JSON and CI
 
-Install [`@lingopulse/cli` v0.3.1](https://www.npmjs.com/package/@lingopulse/cli) with Node.js 22+. In **Locales · Releases · Keys**, copy the project UUID and create a **CLI read** key for checks or a **CLI write** key for the push example below.
+Install [`@lingopulse/cli` v0.3.2](https://www.npmjs.com/package/@lingopulse/cli) with Node.js 22+. In **Locales · Releases · Keys**, copy the project UUID and create a **CLI read** key for checks or a **CLI write** key for the push example below.
 
 Both keys can read draft translations. Only CLI write can save changes through checked import. Neither key can publish, roll back or manage a project.
 
@@ -133,7 +133,8 @@ Both keys can read draft translations. Only CLI write can save changes through c
 Copy the [read-only draft check](./examples/github-actions/lingopulse-check.yml) into your app to detect English copy changes on `main`. The [manual source upload](./examples/github-actions/lingopulse-push.yml) previews new Korean keys by default. Configure the protected environments in the guide before enabling uploads.
 
 ```sh
-npm install --save-dev --save-exact @lingopulse/cli@0.3.1
+npm install --save-dev --save-exact @lingopulse/cli@0.3.2
+npx lingopulse --version
 # Now inject LINGOPULSE_PROJECT_ID and LINGOPULSE_SECRET_KEY from your secret store.
 npx lingopulse init
 ```
