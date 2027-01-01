@@ -73,6 +73,7 @@ export function maskSlackWebhookUrl(url: string | null | undefined): string | nu
 export interface SlackMessageInput {
   title: string;
   body: string;
+  plainBody?: boolean;
   fields?: Array<{ label: string; value: string }>;
   dashboardUrl?: string;
 }
@@ -90,7 +91,7 @@ export function buildSlackPayload(input: SlackMessageInput): Record<string, unkn
     {
       type: 'section',
       text: {
-        type: 'mrkdwn',
+        type: input.plainBody ? 'plain_text' : 'mrkdwn',
         text: input.body,
       },
     },
@@ -119,7 +120,7 @@ export function buildSlackPayload(input: SlackMessageInput): Record<string, unkn
   }
 
   return {
-    text: `${input.title} — ${input.body}`,
+    text: input.plainBody ? input.title : `${input.title} — ${input.body}`,
     blocks,
   };
 }

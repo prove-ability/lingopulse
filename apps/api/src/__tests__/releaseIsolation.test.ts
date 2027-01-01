@@ -166,6 +166,219 @@ async function reviewedRollback(project: Project, target: string, environment = 
   return request(`/projects/${project.id}/releases/${target}/rollback`, { reviewToken });
 }
 
+async function auditPage(project: Project, environment = 'staging', token?: string) {
+  const response = await request(`/projects/${project.id}/releases/audit?env=${environment}`, undefined, token);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  return await response.json() as {
+    events: { id: string; action: string; status: string; createdAt: string }[];
+    nextCursor: string | null;
+  };
+}
+
+it('migrates an existing history without inventing publishers or changing original releases', async () => {
+  const project = await bootstrap('audit-migration');
+  const first = await publish(project, 1, 'One');
+  const sql = await readFile(new URL('003-release-audit.sql', migration), 'utf8');
+  await pg.exec('BEGIN');
+  try {
+    // Simulate a pre-migration release in this disposable in-memory transaction only.
+    await pg.exec('DROP TABLE release_audit_events');
+    await pg.exec(sql);
+    await pg.exec(sql);
+    expect((await auditPage(project)).events).toEqual([]);
+    const history = await request(`/projects/${project.id}/releases?env=staging`);
+    expect(await history.json()).toMatchObject({
+      releases: [{ id: first.id, isActive: true, publisher: null, publishStatus: null }],
+    });
+    // A legacy activation with an interrupted first delivery can still recover.
+    objects.delete(manifestKey(project));
+    await publish(project, 2, 'Two');
+    await pg.exec(sql);
+    expect((await auditPage(project)).events).toMatchObject([
+      { action: 'publish', fromVersion: 1, toVersion: 2, status: 'succeeded' },
+    ]);
+  } finally {
+    await pg.exec('ROLLBACK');
+  }
+});
+
+it('records verified actors, distinct notes and both rollback directions without overwriting the publisher', async () => {
+  const user = { userId: crypto.randomUUID(), name: 'Kira', email: 'owner@example.test' };
+  const { token } = await signUserSession(user, env.AUTH_SESSION_SECRET!);
+  const project = await bootstrap('audit-owner', token);
+  const path = `/projects/${project.id}/releases`;
+  const spoof = { actor: { type: 'admin' }, publishedBy: crypto.randomUUID(), status: 'failed' };
+  const first = await request(path, {
+    ...spoof, env: 'prod', reviewToken: (await productionReview(project)).reviewToken, notes: '  첫 배포\nOK  ',
+  }, token);
+  expect(first.status).toBe(201);
+  const { release } = await first.json() as { release: { id: string } };
+  expect(release).toMatchObject({ publishedBy: user.userId, notes: '첫 배포\nOK' });
+  expect(release).not.toHaveProperty('activation');
+  const admin = { type: 'admin', id: null, name: null };
+  const actor = { type: 'user', id: user.userId, name: user.name };
+  const second = await request(path, {
+    env: 'prod', reviewToken: (await productionReview(project)).reviewToken, notes: '  ',
+  });
+  const secondId = (await second.json() as { release: { id: string } }).release.id;
+  const { reviewToken } = await rollbackReview(project, release.id, 'prod', token);
+  const restore = () => request(path + '/' + release.id + '/rollback', {
+    ...spoof, notes: '  Revert copy  ', reviewToken,
+  }, token);
+  expect((await restore()).status).toBe(200);
+  await expectReviewRequired(await restore());
+  expect((await reviewedRollback(project, secondId, 'prod')).status).toBe(200);
+  await pg.exec("UPDATE org_members SET role = 'viewer'");
+  const page = await auditPage(project, 'prod', token);
+  expect(page).toMatchObject({
+    ok: true, env: 'prod', nextCursor: null,
+    events: [
+      { action: 'rollback', actor: admin, notes: null, fromVersion: 1, toVersion: 2 },
+      { action: 'rollback', actor, notes: 'Revert copy', fromVersion: 2, toVersion: 1 },
+      { action: 'publish', actor: admin, notes: null, fromVersion: 1, toVersion: 2 },
+      { action: 'publish', actor, notes: '첫 배포\nOK', fromVersion: null, toVersion: 1 },
+    ],
+  });
+  expect(page.events.every(e => e.status === 'succeeded' && Number.isFinite(Date.parse(e.createdAt)))).toBe(true);
+  expect(JSON.stringify(page)).not.toContain(user.email);
+  expect(JSON.stringify(page)).not.toContain(reviewToken);
+  expect(JSON.stringify(page)).not.toContain(env.ADMIN_BOOTSTRAP_TOKEN);
+  expect(JSON.stringify(page)).not.toContain(token);
+  const history = await request(path + '?env=prod', undefined, token);
+  expect(await history.json()).toMatchObject({
+    releases: [
+      { versionNumber: 2, publisher: admin, publishStatus: 'succeeded', notes: null },
+      { versionNumber: 1, publisher: actor, publishStatus: 'succeeded', notes: '첫 배포\nOK' },
+    ],
+  });
+  expect((await auditPage(project, 'dev', token)).events).toEqual([]);
+  const other = await bootstrap('other');
+  expect((await request(`/projects/${other.id}/releases/audit?env=prod`, undefined, token)).status).toBe(403);
+  expect((await request(path + '/audit?env=prod', undefined, 'no-access')).status).toBe(401);
+});
+
+it('identifies a full secret only by database UUID and preserves it after revocation', async () => {
+  const response = await request('/admin/bootstrap', { orgSlug: 'audit-secret', projectSlug: 'test' });
+  const { project, keys } = await response.json() as { project: Project; keys: { secretKey: string } };
+  const path = `/projects/${project.id}/releases`;
+  const tasks: Promise<unknown>[] = [];
+  const res = await app.request('/api/v1' + path, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + keys.secretKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ env: 'dev' }),
+  }, env, { waitUntil(task) { tasks.push(task); }, passThroughOnException() {}, props: {} });
+  await Promise.all(tasks);
+  expect(res.status).toBe(201);
+  const { rows } = await pg.query<{ id: string }>("UPDATE api_keys SET revoked_at = now() WHERE key_type='secret' RETURNING id");
+  const page = await auditPage(project, 'dev');
+  expect(page.events).toMatchObject([
+    { actor: { type: 'secret', id: rows[0]!.id, name: null }, status: 'succeeded' },
+  ]);
+  expect(JSON.stringify(page)).not.toContain(keys.secretKey.slice(0, 8));
+  expect((await pg.query('SELECT published_by FROM releases')).rows).toEqual([{ published_by: null }]);
+});
+
+it('rejects invalid notes before writes and normalizes blank text without disturbing the review', async () => {
+  const project = await bootstrap('audit-notes');
+  const first = await publish(project, 1, 'One');
+  await publish(project, 2, 'Two');
+  const path = `/projects/${project.id}/releases`;
+  const { reviewToken } = await rollbackReview(project, first.id);
+  const rollback = (notes: unknown) => request(path + '/' + first.id + '/rollback', { notes, reviewToken });
+  put.mockClear();
+  for (const notes of [1, [], {}, 'x\0y', '😀'.repeat(251)]) {
+    expect((await request(path, { env: 'staging', notes })).status).toBe(400);
+    expect((await rollback(notes)).status).toBe(400);
+  }
+  expect(put).not.toHaveBeenCalled();
+  expect((await auditPage(project)).events).toHaveLength(2);
+  expect((await rollback('😀'.repeat(250))).status).toBe(200);
+  expect((await auditPage(project)).events[0]).toMatchObject({ notes: '😀'.repeat(250) });
+});
+
+it('paginates tied audit times without gaps and confines cursors to a project and environment', async () => {
+  const project = await bootstrap('audit-paging');
+  const other = await bootstrap('audit-other');
+  await pg.query(`
+    INSERT INTO release_audit_events (environment_id, action, from_version, to_version, actor_type, created_at)
+    SELECT id, 'rollback', 3, 1, 'admin', '2026-12-01T12:00:00.123456Z'
+    FROM environments CROSS JOIN generate_series(1, 21)
+    WHERE project_id = $1 AND name = 'staging'
+  `, [project.id]);
+  const page = await auditPage(project);
+  expect(page.events).toHaveLength(20);
+  expect(page.nextCursor).toBe(page.events[19]!.id);
+  const path = `/projects/${project.id}/releases/audit`;
+  for (const query of ['', '?env=all', '?env=prod&env=dev', '?env=staging&cursor=', '?env=staging&cursor=0',
+    `?env=staging&cursor=${page.nextCursor}&cursor=${page.nextCursor}`]) {
+    expect((await request(path + query)).status).toBe(400);
+  }
+  expect((await request(`/projects/${other.id}/releases/audit?env=staging&cursor=${page.nextCursor}`)).status).toBe(404);
+  expect((await request(path + '?env=dev&cursor=' + page.nextCursor)).status).toBe(404);
+  await publish(project, 1, 'newer');
+  const more = await auditPage(project, 'staging&cursor=' + page.nextCursor);
+  expect(more.events).toHaveLength(1);
+  expect(more.nextCursor).toBeNull();
+  const all = [...page.events, ...more.events].map(e => e.id);
+  expect(new Set(all).size).toBe(21);
+  expect(all).toEqual([...all].sort().reverse());
+});
+
+it('records pending and failed manifest deliveries and restores only the prior activation', async () => {
+  const project = await bootstrap('audit-delivery');
+  const path = `/projects/${project.id}/releases`;
+  const capture: string[] = [];
+  put.mockImplementationOnce(async () => {
+    capture.push((await auditPage(project, 'dev')).events[0]!.status);
+    throw new Error('storage failure');
+  });
+  expect((await request(path, { env: 'dev' })).status).toBe(503);
+  expect(capture).toEqual(['pending']);
+  expect((await auditPage(project, 'dev')).events).toMatchObject([{ status: 'failed', action: 'publish' }]);
+  const history = await request(path + '?env=dev');
+  expect(await history.json()).toMatchObject({ releases: [{ versionNumber: 1, isActive: false, publishStatus: 'failed' }] });
+  expect((await request(path, { env: 'dev' })).status).toBe(201);
+  expect((await auditPage(project, 'dev')).events[0]).toMatchObject({
+    action: 'publish', status: 'succeeded', fromVersion: null, toVersion: 2,
+  });
+});
+
+it.each([false, true])('blocks overlapping publications before an undelivered version can be restored (existing manifest %s)', async (existing) => {
+  const project = await bootstrap('audit-overlap');
+  const publishEmpty = () => request(`/projects/${project.id}/releases`, { env: 'staging' });
+  if (existing) expect((await publishEmpty()).status).toBe(201);
+  const before = await activeRelease(project);
+  const previous = objects.get(manifestKey(project));
+  let overlap: Response | undefined;
+  put.mockClear();
+  put.mockImplementationOnce(async () => {
+    overlap = await publishEmpty();
+    throw new Error('first delivery failed');
+  });
+  expect((await publishEmpty()).status).toBe(503);
+  await expectDeliveryUnconfirmed(overlap!);
+  expect(put).toHaveBeenCalledTimes(1);
+  expect(await activeRelease(project)).toEqual(before);
+  expect(objects.get(manifestKey(project))).toBe(previous);
+  const events = (await auditPage(project)).events;
+  expect(events).toHaveLength(existing ? 2 : 1);
+  expect(events[0]).toMatchObject({ action: 'publish', status: 'failed', fromVersion: existing ? 1 : null });
+  expect((await publishEmpty()).status).toBe(201);
+});
+
+it('rejects an absent or invalid manifest for an audited activation without changing history', async () => {
+  const project = await bootstrap('audit-missing');
+  const first = await publish(project, 1, 'One');
+  const key = manifestKey(project);
+  for (const body of [null, 'invalid', JSON.stringify({ ...first.manifest, project: 'other' })]) {
+    if (body === null) objects.delete(key);
+    else objects.set(key, body);
+    await expectDeliveryUnconfirmed(await request(`/projects/${project.id}/releases`, { env: 'staging' }));
+    expect(await activeRelease(project)).toEqual([first.id]);
+    expect((await auditPage(project)).events).toHaveLength(1);
+  }
+});
+
 it('compares only saved, publishable translations by namespace, key and locale', async () => {
   const project = await bootstrap('alpha');
   const base = `/projects/${project.id}`;
@@ -221,6 +434,11 @@ async function productionReview(project: Project, token?: string) {
   const diff = await response.json() as { activeVersion: number | null; reviewToken: string; changes: unknown[] };
   expect(diff.reviewToken).toMatch(/^[a-f0-9]{64}$/);
   return diff;
+}
+
+async function expectDeliveryUnconfirmed(response: Response) {
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ ok: false, details: { code: 'DELIVERY_UNCONFIRMED' } });
 }
 
 async function expectReviewRequired(response: Response) {
@@ -492,7 +710,7 @@ it('blocks an in-flight reversal and invalidates reviews after switching away an
   const second = await publish(project, 2, 'Two');
   const old = await rollbackReview(project, first.id);
   put.mockImplementationOnce(async (key, body, options) => {
-    await expectReviewRequired(await reviewedRollback(project, second.id));
+    await expectDeliveryUnconfirmed(await reviewedRollback(project, second.id));
     return writeObject(key, body, options);
   });
   expect((await reviewedRollback(project, first.id)).status).toBe(200);
@@ -502,11 +720,29 @@ it('blocks an in-flight reversal and invalidates reviews after switching away an
   expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(second.manifest);
 });
 
+it('rejects a publication when the active pointer switched away and back during upload', async () => {
+  const project = await bootstrap('publish-aba');
+  const first = await publish(project, 1, 'One');
+  const second = await publish(project, 2, 'Two');
+  put.mockImplementationOnce(async (key, body, options) => {
+    expect((await reviewedRollback(project, first.id)).status).toBe(200);
+    expect((await reviewedRollback(project, second.id)).status).toBe(200);
+    return writeObject(key, body, options);
+  });
+  const response = await request(`/projects/${project.id}/releases`, { env: 'staging' });
+  expect(response.status).toBe(409);
+  expect(await activeRelease(project)).toEqual([second.id]);
+  expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(second.manifest);
+  expect((await auditPage(project)).events).toHaveLength(4);
+});
+
 it('prevents a delayed rollback from overwriting a newer published manifest', async () => {
   const project = await bootstrap('alpha');
   const first = await publish(project, 1, 'One');
   await publish(project, 2, 'Two');
   put.mockImplementationOnce(async (key, body, options) => {
+    // A lost acknowledgement can cause a late replay after a new publication.
+    await writeObject(key, body, options);
     await publish(project, 3, 'Three');
     return writeObject(key, body, options);
   });
@@ -516,6 +752,7 @@ it('prevents a delayed rollback from overwriting a newer published manifest', as
   };
   expect(releases.find(r => r.isActive)?.versionNumber).toBe(3);
   expect(JSON.parse(objects.get(manifestKey(project))!).releaseVersion).toBe(3);
+  expect((await auditPage(project)).events[1]).toMatchObject({ action: 'rollback', status: 'superseded' });
 });
 
 it('rechecks the active release on a storage conflict without repeating the rollback', async () => {
@@ -542,6 +779,7 @@ it('does not leave the DB pointing to a failed rollback after a rejected manifes
   expect((await reviewedRollback(project, first.id)).status).toBe(503);
   expect(await activeRelease(project)).toEqual([second.id]);
   expect(objects).toEqual(stored);
+  expect((await auditPage(project)).events[0]).toMatchObject({ action: 'rollback', status: 'failed' });
   expect((await reviewedRollback(project, first.id)).status).toBe(200);
 });
 
@@ -849,6 +1087,7 @@ it('uses the project source per namespace for identical editor and publish QA on
   });
   expect(put).not.toHaveBeenCalled();
   expect(await activeRelease(project)).toEqual([]);
+  expect((await auditPage(project)).events).toEqual([]);
 
   await save('profile', { ko: '회원 {{ user.name }}' });
   const released = await request(base + '/releases', { env: 'staging' });

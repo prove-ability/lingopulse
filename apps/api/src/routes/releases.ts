@@ -6,7 +6,7 @@ import {
   experiments,
   namespaces,
   projects,
-  releaseSnapshots,
+  releaseAuditEvents,
   releases,
   stringKeys,
   translations,
@@ -27,8 +27,11 @@ import { shortHash } from '../lib/crypto.js';
 import { createDb, type Database } from '../lib/db.js';
 import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
 import {
-  commitProductionRelease, readReleaseDiff, readReleasePair, type ReleaseComparison, type ReleasePair,
+  commitRelease, readReleaseDiff, readReleasePair, type ReleaseComparison, type ReleasePair,
 } from '../lib/releaseDiff.js';
+import {
+  commitRollback, failDelivery, finishAudit, readReleaseAudit, releaseActor, releaseNotes, type Activation,
+} from '../lib/releaseAudit.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -120,10 +123,37 @@ async function deliverManifest(
   throw new Error('Concurrent manifest updates');
 }
 
+// Store the outcome separately from the delivery attempt. If finalizing
+// the audit fails after R2 accepted the manifest, never undo that activation.
+async function deliverAndRecord(
+  db: Database, bucket: R2Bucket, key: string, previous: R2Object | null,
+  environmentId: string, releaseId: string, manifest: Manifest, activation: Activation
+) {
+  let delivered;
+  try {
+    delivered = await deliverManifest(db, bucket, key, previous, environmentId, releaseId, manifest);
+  } catch {
+    await failDelivery(db, environmentId, releaseId, activation);
+    return 'failed';
+  }
+  const status = delivered ? 'succeeded' : 'superseded';
+  await finishAudit(db, activation.eventId, status);
+  return status;
+}
+
+const deliveryUnconfirmed = {
+  ok: false,
+  error: 'The active release and CDN manifest do not match. Check delivery status before continuing.',
+  details: { code: 'DELIVERY_UNCONFIRMED' },
+} as const;
+
+const invalidNotes = { ok: false, error: 'Use a text note of up to 500 characters without NUL.' };
+
 /**
  * Lists release history for a project (optionally filtered by environment name).
  */
 releaseRoutes.get('/:projectId/releases', async (c) => {
+  c.header('Cache-Control', 'no-store');
   const projectId = c.req.param('projectId');
   const envName = c.req.query('env');
   const db = createDb(c.env.DATABASE_URL);
@@ -138,9 +168,20 @@ releaseRoutes.get('/:projectId/releases', async (c) => {
       notes: releases.notes,
       bundleHashes: releases.bundleHashes,
       publishedAt: releases.publishedAt,
+      publisher: {
+        type: releaseAuditEvents.actorType,
+        id: releaseAuditEvents.actorId,
+        name: releaseAuditEvents.actorName,
+      },
+      publishStatus: releaseAuditEvents.status,
     })
     .from(releases)
     .innerJoin(environments, eq(releases.environmentId, environments.id))
+    .leftJoin(releaseAuditEvents, and(
+      eq(releaseAuditEvents.environmentId, releases.environmentId),
+      eq(releaseAuditEvents.toVersion, releases.versionNumber),
+      eq(releaseAuditEvents.action, 'publish')
+    ))
     .where(
       envName
         ? and(eq(environments.projectId, projectId), eq(environments.name, envName))
@@ -180,6 +221,21 @@ function validSnapshot(diff: ReleaseComparison, env: EnvironmentName) {
 }
 
 const releaseIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+releaseRoutes.get('/:projectId/releases/audit', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const names = c.req.queries('env');
+  const env = names?.[0];
+  const cursors = c.req.queries('cursor');
+  const cursor = cursors?.[0];
+  if (names?.length !== 1 || !isEnvironment(env) ||
+      (cursors && (cursors.length !== 1 || !cursor || !releaseIdPattern.test(cursor)))) {
+    return c.json({ ok: false, error: 'Specify one environment and an optional event cursor' }, 400);
+  }
+  const page = await readReleaseAudit(createDb(c.env.DATABASE_URL), c.req.param('projectId'), env, cursor);
+  if (!page) return c.json({ ok: false, error: 'Environment or cursor not found' }, 404);
+  return c.json({ ok: true, env, ...page });
+});
 
 function validPair(pair: ReleasePair, targetCdn: string | null) {
   const { from_manifest: from, to_manifest: to, delivery_key: key, env_name: env } = pair;
@@ -257,6 +313,8 @@ releaseRoutes.post(
   if (!body || !isEnvironment(body.env)) {
     return c.json({ ok: false, error: 'Specify one env (dev, staging or prod)' }, 400);
   }
+  const notes = releaseNotes(body.notes);
+  if (notes === undefined) return c.json(invalidNotes, 400);
   if (body.env === 'prod' && (typeof body.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(body.reviewToken))) {
     return c.json(reviewRequired, 409);
   }
@@ -270,7 +328,7 @@ releaseRoutes.post(
   if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
 
   const [envRow] = await db
-    .select()
+    .select({ id: environments.id, name: environments.name, activation: sql<string>`xmin::text` })
     .from(environments)
     .where(and(eq(environments.projectId, projectId), eq(environments.name, body.env)))
     .limit(1);
@@ -464,45 +522,34 @@ releaseRoutes.post(
   };
 
   const manifestKey = `${path}/manifest.json`;
-  const previous = await c.env.BUNDLES.head(manifestKey);
-  let createdRelease;
-  if (body.env === 'prod') {
-    createdRelease = await commitProductionRelease(db, projectId, body.reviewToken!, manifest, bundleHashes, body.notes);
-    if (!createdRelease) return c.json(reviewRequired, 409);
-  } else {
-    [createdRelease] = await db
-      .insert(releases)
-      .values({
-        environmentId: envRow.id,
-        versionNumber: nextVersion,
-        manifestJson: manifest,
-        bundleHashes,
-        notes: body.notes ?? null,
-      })
-      .returning();
-    if (!createdRelease) throw new Error('Release not created');
-    const releaseId = createdRelease.id;
-    if (snapshotsToInsert.length > 0) {
-      await db.insert(releaseSnapshots).values(
-        snapshotsToInsert.map(s => ({ releaseId, ...s }))
-      );
-    }
-    await db
-      .update(environments)
-      .set({ activeReleaseId: releaseId })
-      .where(eq(environments.id, envRow.id));
+  const previous = await c.env.BUNDLES.get(manifestKey);
+  const live = await previous?.json<Manifest>().catch(() => null);
+  if (previous && (live?.project !== project.deliveryKey || live.env !== envRow.name ||
+      !Number.isInteger(live.releaseVersion) || live.releaseVersion <= 0 || live.releaseVersion > 2147483647)) {
+    return c.json(deliveryUnconfirmed, 409);
   }
-
-  if (!await deliverManifest(db, c.env.BUNDLES, manifestKey, previous, envRow.id, String(createdRelease.id), manifest)) {
-    return c.json({ ok: false, error: 'A newer action changed the active release' }, 409);
-  }
+  const committed = await commitRelease(
+    db, projectId, manifest, bundleHashes, releaseActor(c.var), notes, snapshotsToInsert,
+    envRow.activation, live?.releaseVersion ?? null, body.reviewToken
+  );
+  const superseded = { ok: false, error: 'A newer action changed the active release' };
+  if (committed?.aligned === false) return c.json(deliveryUnconfirmed, 409);
+  if (!committed?.id) return c.json(body.env === 'prod' ? reviewRequired : superseded, 409);
+  const { aligned, eventId, activation, previousId, ...createdRelease } = committed;
+  const delivery = await deliverAndRecord(
+    db, c.env.BUNDLES, manifestKey, previous, envRow.id, committed.id, manifest,
+    { eventId, activation, previousId }
+  );
+  if (delivery === 'failed') return c.json({ ok: false, error: 'Could not update release manifest' }, 503);
+  if (delivery === 'superseded') return c.json(superseded, 409);
 
   if (project.slackWebhookUrl) {
     c.executionCtx.waitUntil(
       sendSlackNotification(project.slackWebhookUrl, {
         title: `🚀 [LingoPulse] ${project.name} (${body.env}) v${nextVersion} 배포 완료`,
-        body: body.notes
-          ? `배포 메모: ${body.notes}`
+        plainBody: !!notes,
+        body: notes
+          ? `배포 메모: ${notes}`
           : 'R2 Edge CDN 번들과 manifest 포인터가 즉시 갱신되었습니다.',
         fields: [
           { label: 'Project', value: `\`${project.slug}\`` },
@@ -528,7 +575,9 @@ releaseRoutes.post(
   const projectId = c.req.param('projectId');
   const releaseId = c.req.param('releaseId');
   if (!releaseIdPattern.test(releaseId)) return c.json({ ok: false, error: 'Invalid release ID' }, 400);
-  const body = await c.req.json<{ reviewToken?: string }>().catch(() => null);
+  const body = await c.req.json<{ reviewToken?: string; notes?: string }>().catch(() => null);
+  const notes = releaseNotes(body?.notes);
+  if (notes === undefined) return c.json(invalidNotes, 400);
   const stale = {
     ok: false, error: 'Review the latest rollback impact before confirming.',
     details: { code: 'REVIEW_REQUIRED' },
@@ -547,36 +596,21 @@ releaseRoutes.post(
     .from(projects).where(eq(projects.id, projectId)).limit(1);
   if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
 
-  // Only the reviewed source may still be active. A concurrent publish or
-  // rollback invalidates this request before it can write the CDN pointer.
-  // Bind both the approval and any compensation to this row revision.
-  // Switching away and back to the same release invalidates a prior review.
-  const movePointer = (from: string, to: string, activation: string) => db.update(environments)
-    .set({ activeReleaseId: to })
-    .where(and(eq(environments.id, pair.environment_id), eq(environments.projectId, projectId),
-      eq(environments.activeReleaseId, from), sql`xmin::text = ${activation}`))
-    .returning({ activation: sql<string>`xmin::text` });
   const manifestKey = `${deliveryPath(pair.delivery_key, pair.env_name)}/manifest.json`;
   // Do not start a reversal while a prior write is still in flight. A rapid
   // A → B → A could otherwise leave the original ETag unchanged.
   const previous = await c.env.BUNDLES.get(manifestKey);
   const live = await previous?.json<Manifest>().catch(() => null);
   if (live?.project !== pair.delivery_key || live.env !== pair.env_name || live.releaseVersion !== pair.from_version) {
-    return c.json(stale, 409);
+    return c.json(deliveryUnconfirmed, 409);
   }
-  const [moved] = await movePointer(pair.from_id, pair.to_id, pair.activation);
+  const moved = await commitRollback(db, projectId, pair, releaseActor(c.var), notes);
   if (!moved) return c.json(stale, 409);
-
-  try {
-    if (!await deliverManifest(db, c.env.BUNDLES, manifestKey, previous, pair.environment_id, pair.to_id, pair.to_manifest)) {
-      return c.json(stale, 409);
-    }
-  } catch {
-    // Allow another review of this target after an upload failure, without
-    // undoing an intervening release.
-    await movePointer(pair.to_id, pair.from_id, moved.activation);
-    return c.json({ ok: false, error: 'Could not update rollback manifest' }, 503);
-  }
+  const delivery = await deliverAndRecord(
+    db, c.env.BUNDLES, manifestKey, previous, pair.environment_id, pair.to_id, pair.to_manifest, moved
+  );
+  if (delivery === 'failed') return c.json({ ok: false, error: 'Could not update rollback manifest' }, 503);
+  if (delivery === 'superseded') return c.json(stale, 409);
 
   if (project.slackWebhookUrl) {
     c.executionCtx.waitUntil(

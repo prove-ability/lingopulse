@@ -28,6 +28,13 @@ describe('Slack webhook SSRF guard & notifier', () => {
     expect(maskSlackWebhookUrl(null)).toBeNull();
   });
 
+  it('keeps release notes out of notification markup and the Slack fallback', () => {
+    const note = '<!channel> <@user>';
+    const payload = buildSlackPayload({ title: 'Release', body: note, plainBody: true });
+    expect(payload.text).toBe('Release');
+    expect(payload.blocks).toContainEqual({ type: 'section', text: { type: 'plain_text', text: note } });
+  });
+
   it('builds Block Kit payload and sends POST via fetchImpl', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response('ok', { status: 200 }));
     const payload = buildSlackPayload({

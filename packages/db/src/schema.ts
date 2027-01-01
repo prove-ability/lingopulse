@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -10,6 +11,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -187,6 +189,40 @@ export const releaseSnapshots = pgTable(
     messages: jsonb('messages').$type<Record<string, string>>().notNull(),
   },
   (t) => [primaryKey({ columns: [t.releaseId, t.namespaceName, t.locale] })]
+);
+
+export const releaseAuditEvents = pgTable(
+  'release_audit_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    environmentId: uuid('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    action: text('action', { enum: ['publish', 'rollback'] }).notNull(),
+    fromVersion: integer('from_version'),
+    toVersion: integer('to_version').notNull(),
+    actorType: text('actor_type', { enum: ['user', 'secret', 'admin'] }).notNull(),
+    actorId: uuid('actor_id'),
+    actorName: text('actor_name'),
+    notes: text('notes'),
+    status: text('status', { enum: ['pending', 'succeeded', 'failed', 'superseded'] }).notNull().default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+  },
+  (t) => [
+    index('idx_release_audit_history').on(t.environmentId, t.createdAt.desc(), t.id.desc()),
+    uniqueIndex('idx_release_audit_publish').on(t.environmentId, t.toVersion).where(sql`${t.action} = 'publish'`),
+    check('release_audit_events_action_check', sql`${t.action} IN ('publish', 'rollback')`),
+    check('release_audit_events_actor_type_check', sql`${t.actorType} IN ('user', 'secret', 'admin')`),
+    check('release_audit_events_notes_check', sql`char_length(${t.notes}) <= 500`),
+    check('release_audit_events_status_check', sql`${t.status} IN ('pending', 'succeeded', 'failed', 'superseded')`),
+    check('release_audit_actor', sql`
+      (${t.actorType} = 'admin') = (${t.actorId} IS NULL) AND (${t.actorType} = 'user' OR ${t.actorName} IS NULL)
+    `),
+    check('release_audit_versions', sql`
+      ${t.toVersion} > 0 AND (${t.fromVersion} IS NULL OR (${t.fromVersion} > 0 AND ${t.fromVersion} <> ${t.toVersion}))
+      AND (${t.action} = 'publish' OR ${t.fromVersion} IS NOT NULL)
+    `),
+  ]
 );
 
 export const glossaryTerms = pgTable('glossary_terms', {

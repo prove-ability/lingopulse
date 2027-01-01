@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EnvironmentName } from '@lingopulse/core';
 import {
-  LingoPulseApiError, type LingoPulseApiClient, type ProjectSummary, type ReleaseRecord,
+  deliveryUnconfirmed, LingoPulseApiError, type LingoPulseApiClient, type ProjectSummary, type ReleaseRecord,
   type RollbackReview, type VersionComparison,
 } from '../lib/api';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { ChangeSummary, ReleaseChanges } from './ReleaseDiffPanel';
+import { Actor, DeliveryBadge } from './ReleaseAudit';
+import { ReleaseNote } from './ReleaseNote';
 import { ReleaseReviewDialog } from './ReleaseReviewDialog';
 import { Badge, Banner, Button, Select } from './ui';
 
 export interface HistoryActions {
   client: Pick<LingoPulseApiClient, 'compareReleases'>;
   canRollback: boolean;
-  onRollback: (releaseId: string, reviewToken: string) => Promise<void>;
+  onRollback: (releaseId: string, reviewToken: string, notes?: string) => Promise<void>;
   onRefresh: () => void;
 }
 
@@ -41,13 +43,22 @@ export function ReleaseHistory(props: Props) {
         {releases.map(rel => (
           <li key={rel.id} data-version={rel.versionNumber} data-active={rel.isActive}
             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-4 py-3 text-sm">
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <div className="flex min-w-0 flex-[1_1_22rem] flex-wrap items-center gap-x-2.5 gap-y-1.5">
               <span className="font-mono font-semibold text-brand">v{rel.versionNumber}</span>
               {rel.isActive && <Badge tone="success">{activeLabel}</Badge>}
               <time className="text-xs text-ink-muted" dateTime={rel.publishedAt}>
                 {new Date(rel.publishedAt).toLocaleString(locale)}
               </time>
-              {rel.notes && <span className="text-xs">{rel.notes}</span>}
+              {rel.publishStatus && rel.publishStatus !== 'succeeded' && (
+                <span className="flex flex-wrap items-center gap-1 text-xs text-ink-muted">
+                  {t('audit.initial')} <DeliveryBadge status={rel.publishStatus} />
+                </span>
+              )}
+              <span data-publisher="" className="min-w-0 text-xs">
+                <span className="mr-1.5 text-ink-muted">{t('audit.publisher')}</span>
+                <Actor actor={rel.publisher} />
+              </span>
+              {rel.notes && <p className="w-full whitespace-pre-wrap text-sm [overflow-wrap:anywhere]" dir="auto">{rel.notes}</p>}
             </div>
             {active && !rel.isActive && canRollback && (
               <Button id={'rollback-v' + rel.versionNumber} variant="secondary" size="sm"
@@ -155,11 +166,12 @@ export function VersionImpact({ diff, rollback = false }: { diff: VersionCompari
   );
 }
 
-type ReviewState = RollbackReview | 'loading' | 'failed' | 'stale' | 'already' | 'uncertain';
+type ReviewState = RollbackReview | 'loading' | 'failed' | 'stale' | 'already' | 'uncertain' | 'unconfirmed';
 
 function RollbackDialog({ client, project, env, active, target, busy, onRollback, onRefresh, close }:
   Props & { active: ReleaseRecord; target: ReleaseRecord; close: () => void }) {
   const { t } = useDashboardCopy();
+  const [notes, setNotes] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [review, setReview] = useState<ReviewState>('loading');
   const submitting = useRef(false);
@@ -188,10 +200,11 @@ function RollbackDialog({ client, project, env, active, target, busy, onRollback
     if (typeof review === 'string' || busy || submitting.current) return;
     submitting.current = true;
     try {
-      await onRollback(target.id, review.reviewToken);
+      await onRollback(target.id, review.reviewToken, notes.trim() || undefined);
       close();
     } catch (err) {
-      setReview(err instanceof LingoPulseApiError && err.status === 409 ? 'stale' : 'uncertain');
+      if (deliveryUnconfirmed(err)) setReview('unconfirmed');
+      else setReview(err instanceof LingoPulseApiError && err.status === 409 ? 'stale' : 'uncertain');
     } finally {
       submitting.current = false;
     }
@@ -207,7 +220,7 @@ function RollbackDialog({ client, project, env, active, target, busy, onRollback
     <ReleaseReviewDialog action="rollback" title={t('rollback.title')} project={project} env={env}
       busy={busy} blocked={typeof review === 'string'} onDismiss={cancel} onConfirm={() => void confirm()}
       confirm={busy ? t('rollback.pending') : t('rollback.confirm', { version: target.versionNumber })}
-      terminal={review === 'already' || review === 'uncertain'}
+      terminal={review === 'already' || review === 'uncertain' || review === 'unconfirmed'}
       onReload={review === 'failed' || review === 'stale' ? () => {
         setReview('loading');
         setAttempt(n => n + 1);
@@ -215,7 +228,7 @@ function RollbackDialog({ client, project, env, active, target, busy, onRollback
       {review === 'loading' ? (
         <p role="status" className="text-sm">{t('history.loading')}</p>
       ) : typeof review === 'string' ? (
-        <Banner kind="err">{t(`rollback.${review}`)}</Banner>
+        <Banner kind="err">{t(review === 'unconfirmed' ? 'audit.delivery' : `rollback.${review}`)}</Banner>
       ) : (
         <>
           <VersionImpact diff={review} rollback />
@@ -227,6 +240,7 @@ function RollbackDialog({ client, project, env, active, target, busy, onRollback
               </div>
             </details>
           ) : <p className="text-sm">{t('history.same')}</p>}
+          <ReleaseNote id="rollback-notes" value={notes} onChange={setNotes} disabled={busy} />
         </>
       )}
     </ReleaseReviewDialog>

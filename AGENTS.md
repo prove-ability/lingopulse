@@ -20,7 +20,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 - `packages/core` — `@lingopulse/core`: zero-dependency runtime (BCP 47 fallback chains, `Intl.PluralRules`, RTL detection, Korean particle/조사 engine, QA rules, FNV-1a bucketing, two-proportion Z-test).
 - `packages/react` — `@lingopulse/react`: `CopyProvider` (`ssrSafe: true` by default), `useT`, `<T />` (`checkOverflow`, `trackClick`), `InContextOverlay`.
 - `packages/i18next-adapter` — `@lingopulse/i18next-adapter`: drop-in `i18next` backend plugin.
-- `packages/db` — Drizzle ORM schema & `schema.sql` for Neon PostgreSQL (16 tables).
+- `packages/db` — Drizzle ORM schema & `schema.sql` for Neon PostgreSQL (17 tables).
 - `packages/cli` — Node 22+ JSON sync CLI. See `packages/cli/README.md`. Push must use `/import/checked` with expected values and never retry via the dashboard's legacy import.
 - `apps/api` — Hono API on Cloudflare Workers (`wrangler.toml`, R2 binding `BUNDLES` → `lingopulse-bundles`, Neon Postgres via `@neondatabase/serverless`).
 - `apps/dashboard` — Vite + React 19 + Tailwind CSS v4 SPA (`wrangler.jsonc`, static assets deployed to `lingopulse-dashboard`). Seven locale options on landing and sign-in, bundled KO/EN/zh-Hans/zh-Hant project editor with `@lingopulse/react`, 32 regional locale presets.
@@ -58,6 +58,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 7. **CLI permissions** — Keep management routes closed to CLI keys. The three sync reads accept both CLI grants. Only `cli_write` adds checked import. Existing databases need [migration 002](./packages/db/migrations/002-cli-key-types.sql) before enabling issuance. See the [CLI permissions guide](./packages/cli/README.md#choose-a-cli-key).
 8. **Production review** — Require the prod diff's `reviewToken` for every prod publish. Recheck the reviewed data before activation. A 409 requires a fresh review and explicit confirmation. Never auto-retry with a new token. Keep direct dev and staging publishing intact.
 9. **Rollback review** — Compare immutable snapshots within one project and environment. All rollbacks require a fresh active-to-target review. Reject stale approvals and guard the R2 manifest against out-of-order writes. Preserve drafts, snapshots and immutable bundles.
+10. **Release audit** — Apply [migration 003](./packages/db/migrations/003-release-audit.sql) before deploying the API. Bind attribution to authenticated principals, insert the event with the activation, and record success only after R2 delivery. Never copy credentials or audit metadata into public manifests or bundles.
 
 ## Current Project Handoff State
 
