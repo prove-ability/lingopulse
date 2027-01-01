@@ -9,6 +9,8 @@ export const help = `LingoPulse — sync editable translations (never publishes 
   lingopulse init --project-id <uuid> [--dir ./locales] [--format nested|flat]
   lingopulse pull [--locale en] [--namespace common] [--overwrite]
   lingopulse push [--locale ko] [--namespace common] [--overwrite]
+  lingopulse --help       (-h, help)
+  lingopulse --version    (-v, version)
 
 Set LINGOPULSE_SECRET_KEY to a CLI read key for init, pull, --check or --dry-run.
 Use a CLI write key to push changes. Both keys can read unpublished drafts.

@@ -8,9 +8,14 @@ before the next release, which can include unapproved translations.
 ## Install
 
 ```sh
-npm install --save-dev --save-exact @lingopulse/cli@0.3.1
+npm install --save-dev --save-exact @lingopulse/cli@0.3.2
+npx lingopulse --version
 npx lingopulse --help
 ```
+
+`--version`, `-v` and `version` print the installed CLI version. `--help`, `-h`,
+`help` and running without arguments show usage. Both work before `init`,
+without a project or API key.
 
 ## Choose a CLI key
 
@@ -155,14 +160,14 @@ format cannot represent both `a` and `a.b`. Changed files use sorted keys and tw
 ### Placeholder QA
 
 Run `lingopulse push --dry-run` to check the affected translations before saving.
-CLI 0.3.1 treats `{{price}}` and `{{ price, number }}` as the same
+CLI 0.3.1 and later treat `{{price}}` and `{{ price, number }}` as the same
 variable. Keep dotted names and case intact. SDK `{name}` and i18next `{{name}}`
 are separate requirements, even in the same message. In Korean, pair a particle
 with its value, for example `{name}{name|이/가}`.
 
 Upgrading from **0.3.0**? Use the [install command](#install) above and commit
-your updated lockfile so CI uses the same checks. Version 0.3.1 includes the
-QA rules in the CLI bundle. Your app's SDK version and CLI configuration can
+your updated lockfile so CI uses the same checks. The CLI has bundled the QA
+rules since 0.3.1. Your app's SDK version and CLI configuration can
 stay the same. Publishing remains a separate dashboard action.
 
 ### CI checks and exit codes
