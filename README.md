@@ -166,7 +166,7 @@ If the saved translations or active release change after comparison, select **Re
 
 Open **Locales · Releases · Keys → Release history** in the environment you want to inspect. Pick two versions and choose **Compare versions**. Swap them to reverse the comparison. An addition exists only in the destination, a removal only in the starting version. Each key and locale counts separately. Search and filters narrow the list without changing the totals. The dashboard lists up to 30 releases per environment, including the active one.
 
-**Review rollback** always compares the current live release with the selected target. Check the direction, removals, changed translations, default locale and any change in the published A/B test configuration. Cancel or press Escape to leave without a write. Confirming changes the active release and CDN manifest for all locales. It leaves drafts, experiment editor settings, release history and immutable bundles intact. Cache and SDK settings affect when clients see the change.
+**Review rollback** always compares the current live release with the selected target. Check the direction, removals, changed translations, default locale and any change in the published A/B test configuration. Cancel or press Escape to leave without a write. Confirming changes the active release and CDN manifest for all locales. It preserves drafts, experiment editor settings, the original release records and immutable bundles. The audit log records the rollback separately. Cache and SDK settings affect when clients see the change.
 
 For API clients, all paths below are relative to `/api/v1/projects/:id`. Use release UUIDs from `GET /releases?env=prod`.
 
@@ -175,6 +175,18 @@ For API clients, all paths below are relative to `/api/v1/projects/:id`. Use rel
 3. After confirmation, send `{"reviewToken":"<token from step 2>"}` to `POST /releases/<target-id>/rollback`. All environments require this token. A missing or stale review returns HTTP 409 with `REVIEW_REQUIRED`. Refresh the history, review again and obtain a new confirmation. Never automatically retry the action.
 
 Project viewers can compare releases. Rollback requires an owner, admin, editor or full secret key. CLI keys cannot use these routes.
+
+## Release audit log
+
+Open **Locales · Releases · Keys → Release audit log** to see who published or rolled back an environment, when it happened, and which versions were involved. The log shows the newest 20 actions first. Select **Load older activity** for earlier pages. Release history still shows the original publisher and release note when a version is reactivated. Older releases without attribution show **Not recorded**.
+
+- Add an optional release note in the prod review dialog or use **Add a release note** next to the dev or staging publish controls. You can enter a separate reason when confirming a rollback. Each field accepts up to 500 UTF-16 code units. Project members can read both. Connected Slack webhooks also receive publish notes. Keep credentials and sensitive information out of these fields.
+- A signed-in action uses the session identity. Secret-key activity uses the key’s database ID. The dashboard abbreviates IDs to distinguish actors with similar names. Bootstrap admin activity has a separate label. No credential material is used for attribution.
+- Each activation starts as `pending` and becomes `succeeded` after the manifest write. Delivery errors are `failed`, and a newer action can leave an older one `superseded`. An interrupted operation may remain unconfirmed. Refresh the history and check delivery before taking further action. Cancellation and rejections before activation leave no execution record.
+
+Both publish and rollback requests accept the optional JSON field `notes`. Read the log with `GET /api/v1/projects/:id/releases/audit?env=prod`. For the next page, send the returned `nextCursor` as `cursor` with the same environment. Project members and full secret keys can read the log. CLI keys cannot. Audit data stays out of public CDN files.
+
+**Self-hosting** requires [migration 003](./packages/db/migrations/003-release-audit.sql) before deploying the updated API to an existing database. New installations use [schema.sql](./packages/db/schema.sql). No history is inferred for past actions.
 
 ## Dashboard languages
 
@@ -189,7 +201,7 @@ lingopulse/
 │   ├── core/              # @lingopulse/core — zero-dep runtime, BCP 47 fallback, Intl.PluralRules, Korean josa, QA, FNV-1a, Z-test
 │   ├── react/             # @lingopulse/react — CopyProvider (SSR-safe), useT (with dir), <T />, InContextOverlay
 │   ├── i18next-adapter/   # @lingopulse/i18next-adapter — drop-in i18next backend plugin
-│   └── db/                # PostgreSQL schema.sql & Drizzle ORM schema (16 tables)
+│   └── db/                # PostgreSQL schema.sql & Drizzle ORM schema (17 tables)
 ├── apps/
 │   ├── api/               # Hono Workers API (Auth, RBAC, R2 publish/rollback, QA, A/B, Slack webhooks)
 │   ├── dashboard/         # Landing, Free JSON QA Checker, and multi-tenant Dashboard SPA

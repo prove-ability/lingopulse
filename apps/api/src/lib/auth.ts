@@ -12,6 +12,7 @@ export interface AuthVariables {
   authUser?: UserSessionPayload;
   memberRole?: OrgRole;
   isBootstrapAdmin?: boolean;
+  projectKeyId?: string;
   projectKeyType?: Exclude<ApiKeyType, 'publishable'>;
 }
 
@@ -198,6 +199,7 @@ async function authenticateProject(
     c.header('Cache-Control', 'no-store');
   }
   c.set('projectKeyType', keyRow.keyType);
+  c.set('projectKeyId', keyRow.id);
   c.executionCtx.waitUntil(
     db
       .update(apiKeys)

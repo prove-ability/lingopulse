@@ -21,6 +21,11 @@ export class LingoPulseApiError extends Error {
   }
 }
 
+export function deliveryUnconfirmed(error: unknown): boolean {
+  return error instanceof LingoPulseApiError && error.status === 409 &&
+    (error.details as { code?: string } | null)?.code === 'DELIVERY_UNCONFIRMED';
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -140,7 +145,48 @@ export interface ExperimentRecord {
   };
 }
 
+export type ReleaseActor = {
+  type: 'user' | 'secret' | 'admin';
+  id: string | null;
+  name: string | null;
+};
+
+export type DeliveryStatus = 'pending' | 'succeeded' | 'failed' | 'superseded';
+
+export interface ReleaseEvent {
+  id: string;
+  action: 'publish' | 'rollback';
+  fromVersion: number | null;
+  toVersion: number;
+  createdAt: string;
+  actor: ReleaseActor;
+  notes: string | null;
+  status: DeliveryStatus;
+}
+
+interface AuditPage {
+  env: EnvironmentName;
+  events: ReleaseEvent[];
+  nextCursor: string | null;
+}
+
+function validEvent(event: ReleaseEvent) {
+  if (!event || !event.actor) return false;
+  const { action, actor, fromVersion, toVersion, notes } = event;
+  return typeof event.id === 'string' && !!event.id && (action === 'publish' || action === 'rollback') &&
+    (fromVersion === null ? action === 'publish' : Number.isSafeInteger(fromVersion) && fromVersion > 0 && fromVersion !== toVersion) &&
+    Number.isSafeInteger(toVersion) && toVersion > 0 &&
+    ['pending', 'succeeded', 'failed', 'superseded'].includes(event.status) &&
+    ['user', 'secret', 'admin'].includes(actor.type) &&
+    (actor.type === 'admin' ? actor.id === null : typeof actor.id === 'string' && !!actor.id) &&
+    (actor.name === null || typeof actor.name === 'string') &&
+    (notes === null || typeof notes === 'string') &&
+    typeof event.createdAt === 'string' && Number.isFinite(Date.parse(event.createdAt));
+}
+
 export interface ReleaseRecord {
+  publisher?: ReleaseActor | null;
+  publishStatus?: DeliveryStatus | null;
   id: string;
   environmentId: string;
   environmentName: EnvironmentName;
@@ -451,6 +497,20 @@ export class LingoPulseApiClient {
     return res.releases;
   }
 
+  async getReleaseAudit(projectId: string, env: EnvironmentName, cursor?: string): Promise<AuditPage> {
+    const query = new URLSearchParams({ env });
+    if (cursor) query.set('cursor', cursor);
+    const page = await this.request<AuditPage & { ok: true }>(
+      'GET', `/api/v1/projects/${encodeURIComponent(projectId)}/releases/audit?${query}`
+    );
+    if (!page?.ok || page.env !== env || !Array.isArray(page.events) || !page.events.every(validEvent) ||
+        (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || !page.nextCursor ||
+          !page.events.length || page.nextCursor === cursor))) {
+      throw new Error('Invalid release audit page');
+    }
+    return page;
+  }
+
   getReleaseDiff(projectId: string, env: 'prod'): Promise<ProdReview>;
   getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseDiff>;
   async getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseDiff> {
@@ -494,12 +554,13 @@ export class LingoPulseApiClient {
   async rollbackRelease(
     projectId: string,
     releaseId: string,
-    reviewToken: string
+    reviewToken: string,
+    notes?: string
   ): Promise<{ ok: true; rolledBackTo: number }> {
     return this.request(
       'POST',
       `/api/v1/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(releaseId)}/rollback`,
-      { reviewToken }
+      { reviewToken, notes: notes?.trim() || undefined }
     );
   }
 

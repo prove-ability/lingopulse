@@ -89,7 +89,7 @@ function Screens({ deliveryKey }: { deliveryKey?: string }) {
       />
       <SettingsTab
         project={{ ...project, deliveryKey }} busy={false} env="staging" releases={[]} keys={cliKeys} members={[]}
-        revision={1} client={{ compareReleases: noRequest }} canRollback onRefresh={noRequest}
+        revision={1} client={{ compareReleases: noRequest, getReleaseAudit: noRequest }} canRollback onRefresh={noRequest}
         onRollback={noRequest} onCreateKey={noRequest} onRevokeKey={noRequest}
         onInviteMember={noRequest} onUpdateMemberRole={noRequest} onRemoveMember={noRequest}
         onUpdateProject={noRequest} onTestSlackWebhook={noRequest}

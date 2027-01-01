@@ -8,6 +8,7 @@ import { GlossaryTab } from './components/GlossaryTab';
 import { LandingView } from './components/LandingView';
 import { LegalView, type LegalDocKind } from './components/LegalView';
 import { OnboardingCoachmark } from './components/OnboardingCoachmark';
+import { ReleaseNote } from './components/ReleaseNote';
 import { ProdReviewDialog } from './components/ProdReviewDialog';
 import { QaTab } from './components/QaTab';
 import { ReleaseDiffPanel } from './components/ReleaseDiffPanel';
@@ -22,6 +23,7 @@ import {
   type UiLocale,
 } from './lib/uiLocale';
 import {
+  deliveryUnconfirmed,
   LingoPulseApiClient,
   LingoPulseApiError,
   type ApiKeyRecord,
@@ -366,6 +368,7 @@ function ProjectWorkspace({
   const { t, locale } = useDashboardCopy();
   const [dirty, setDirty] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
+  const [publishNote, setPublishNote] = useState('');
   const [comparedProd, setComparedProd] = useState<string>();
   const [review, setReview] = useState<{ comparedToken?: string } | null>(null);
   const [loaded, setLoaded] = useState<{ env: EnvironmentName; revision: number } | null>(null);
@@ -470,6 +473,7 @@ function ProjectWorkspace({
     setBanner(null);
     try {
       const res = await client.publishRelease(selectedProject.id, input);
+      setPublishNote('');
       setReview(null);
       if (env === 'prod') setComparedProd(undefined);
       setBanner({
@@ -478,7 +482,7 @@ function ProjectWorkspace({
       });
       await refreshProjectData(selectedProject.id, env);
     } catch (err) {
-      if (env === 'prod' && err instanceof LingoPulseApiError && err.status === 409) {
+      if (env === 'prod' && err instanceof LingoPulseApiError && err.status === 409 && !deliveryUnconfirmed(err)) {
         return 'stale' as const;
       }
       setReview(null);
@@ -490,8 +494,13 @@ function ProjectWorkspace({
       } else {
         setBanner({
           kind: 'err',
-          text: uiError(err, locale, t('app.publishFailed')),
+          text: deliveryUnconfirmed(err) ? t('audit.delivery') : uiError(err, locale, t('app.publishFailed')),
         });
+        // The server may have recorded a failed or unconfirmed delivery.
+        // Refresh the visible audit trail without retrying the publish.
+        if (activeTab === 'settings' && (!(err instanceof LingoPulseApiError) || err.status >= 500 || err.status === 409)) {
+          await refreshProjectData(selectedProject.id, env);
+        }
       }
     } finally {
       setBusy(false);
@@ -526,6 +535,7 @@ function ProjectWorkspace({
                 disabled={projectBusy}
                 onClick={() => {
                   if (eName === env) return;
+                  setPublishNote('');
                   setReleases([]);
                   setExperiments([]);
                   setBanner(null);
@@ -647,12 +657,22 @@ function ProjectWorkspace({
               aria-haspopup={env === 'prod' ? 'dialog' : undefined}
               onClick={() => {
                 if (env === 'prod') setReview({ comparedToken: comparedProd });
-                else void handlePublish({ env });
+                else void handlePublish({ env, notes: publishNote.trim() || undefined });
               }}
             >
               {t('app.publish', { env })}
             </Button>
           </div>
+          {env !== 'prod' && (
+            <details id="publish-note-options" key={env} className="w-full">
+              <summary className="ml-auto w-fit cursor-pointer text-xs font-medium text-brand">
+                {t(publishNote.trim() ? 'audit.edit' : 'audit.add')}
+              </summary>
+              <div className="ml-auto mt-2 max-w-lg">
+                <ReleaseNote id="publish-notes" value={publishNote} onChange={setPublishNote} disabled={busy} />
+              </div>
+            </details>
+          )}
           {publishHint && (
             <p id="publish-hint" role="status" className="w-full text-sm text-ink-muted">
               {publishHint}
@@ -675,7 +695,7 @@ function ProjectWorkspace({
                 void refreshProjectData(selectedProject.id, env);
               }
             }}
-            onConfirm={reviewToken => handlePublish({ env: 'prod', reviewToken })}
+            onConfirm={(reviewToken, notes) => handlePublish({ env: 'prod', reviewToken, notes })}
           />
         )}
 
@@ -916,18 +936,18 @@ function ProjectWorkspace({
             project={selectedProject}
             env={env}
             client={client}
-            revision={loaded?.revision ?? 0}
+            revision={loadedEnv === env ? loaded?.revision ?? 0 : 0}
             releases={loadedEnv === env ? releases : []}
             canRollback={!currentUser || !members.some(m => m.userId === currentUser.id && m.role === 'viewer')}
             onRefresh={() => { void refreshProjectData(selectedProject.id, env); }}
             keys={keyList?.projectId === selectedProject.id ? keyList.items : []}
             members={members}
             busy={busy}
-            onRollback={async (releaseId, reviewToken) => {
+            onRollback={async (releaseId, reviewToken, notes) => {
               setBusy(true);
               setBanner(null);
               try {
-                const res = await client.rollbackRelease(selectedProject.id, releaseId, reviewToken);
+                const res = await client.rollbackRelease(selectedProject.id, releaseId, reviewToken, notes);
                 if (env === 'prod') setComparedProd(undefined);
                 setBanner({ kind: 'ok', text: t('app.rolledBack', { version: res.rolledBackTo }) });
                 await refreshProjectData(selectedProject.id, env);

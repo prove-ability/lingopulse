@@ -9,12 +9,14 @@ import {
   type EnvironmentName,
 } from '@lingopulse/core';
 import type {
+  LingoPulseApiClient,
   ApiKeyRecord,
   ApiKeyType,
   OrgMemberRecord,
   ProjectSummary,
   ReleaseRecord,
 } from '../lib/api';
+import { ReleaseAudit } from './ReleaseAudit';
 import { ReleaseHistory, type HistoryActions } from './ReleaseHistory';
 import { InfoTooltip } from './InfoTooltip';
 import { Badge, Button, Card, CardHeader, Input, Select } from './ui';
@@ -48,6 +50,7 @@ const KEY_TYPES = [
 type IssuedKey = { id: string; rawKey: string };
 
 interface SettingsTabProps extends HistoryActions {
+  client: Pick<LingoPulseApiClient, 'getReleaseAudit' | 'compareReleases'>;
   project: ProjectSummary;
   env: EnvironmentName;
   releases: ReleaseRecord[];
@@ -353,6 +356,11 @@ export function SettingsTab({
 
       <Card id="release-history">
         <CardHeader
+          action={revision > 0 && (
+            <a className="text-xs font-semibold text-brand hover:underline" href="#release-audit">
+              {t('audit.title')} <span aria-hidden="true">↓</span>
+            </a>
+          )}
           title={
             <>
               {t('settings.releases', { env })}
@@ -364,6 +372,10 @@ export function SettingsTab({
           releases={releases} activeLabel={labels.active} busy={busy} canRollback={canRollback}
           onRollback={onRollback} onRefresh={onRefresh} />
       </Card>
+
+      {revision > 0 && (
+        <ReleaseAudit key={env + '-' + revision} client={client} projectId={project.id} env={env} />
+      )}
 
       <Card>
         <CardHeader

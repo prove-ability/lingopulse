@@ -1,6 +1,7 @@
 import type { EnvironmentName, Manifest } from '@lingopulse/core';
 import { sql } from 'drizzle-orm';
 import type { Database } from './db.js';
+import { insertAudit, type Activation, type ReleaseActor } from './releaseAudit.js';
 
 interface TranslationChange {
   namespace: string;
@@ -40,7 +41,7 @@ function releaseInputs(projectId: string, env: EnvironmentName, lock = false) {
   return sql`
     scope AS (
       SELECT e.project_id, e.id AS environment_id, e.name AS env_name,
-             e.active_release_id, p.delivery_key, p.default_locale
+             e.active_release_id, e.xmin::text AS activation, p.delivery_key, p.default_locale
       FROM environments e
       JOIN projects p ON p.id = e.project_id
       WHERE e.project_id = ${projectId} AND e.name = ${env}
@@ -191,35 +192,68 @@ export async function readReleasePair(
   return result.rows[0];
 }
 
-/**
- * Bundle upload can overlap another save, publish or rollback. Revalidate at
- * commit and change history, snapshots and the active pointer together. On
- * conflict the uploaded content-addressed objects remain unreferenced.
- */
-export async function commitProductionRelease(
-  db: Database, projectId: string, expected: string, manifest: Manifest,
-  bundleHashes: Record<string, string>, notes?: string
+type Snapshot = { namespaceName: string; locale: string; messages: Record<string, string> };
+
+// Use one atomic insert / snapshot / activation / audit statement in every
+// environment. Prod rechecks its exact reviewed snapshot under the lock.
+// In other environments preserve the exact messages sent to R2, even if a
+// teammate changed a draft during the upload.
+export async function commitRelease(
+  db: Database, projectId: string, manifest: Manifest, bundleHashes: Record<string, string>,
+  actor: ReleaseActor, notes: string | null, snapshots: Snapshot[],
+  sourceActivation: string, deliveredVersion: number | null, expected?: string
 ) {
-  const result = await db.execute(sql`
-    WITH ${releaseInputs(projectId, 'prod', true)}, created AS (
-      INSERT INTO releases (environment_id, version_number, manifest_json, bundle_hashes, notes)
+  const prod = manifest.env === 'prod';
+  const saved = prod ? sql`
+    SELECT c.id, d.namespace, d.locale, jsonb_object_agg(d.key, d.value)
+    FROM created c CROSS JOIN draft d GROUP BY c.id, d.namespace, d.locale
+  ` : sql`
+    SELECT c.id, s."namespaceName", s.locale, s.messages
+    FROM created c CROSS JOIN jsonb_to_recordset(${JSON.stringify(snapshots)}::jsonb)
+      AS s("namespaceName" text, locale text, messages jsonb)
+  `;
+  // Match the strongly consistent R2 source under the environment lock. If
+  // an earlier writer is still delivering, compensation must never point to
+  // its undelivered release. Allow an empty first publish or a legacy active
+  // release with no audit entry and a missing manifest to recover. Check
+  // xmin too, since A → B → A could otherwise make a stale R2 read match.
+  const aligned = deliveredVersion !== null ? sql`
+    EXISTS (SELECT FROM releases r WHERE r.id = s.active_release_id
+      AND r.environment_id = s.environment_id AND r.version_number = ${deliveredVersion})
+  ` : sql`
+    s.active_release_id IS NULL OR EXISTS (
+      SELECT FROM releases r
+      WHERE r.id = s.active_release_id AND r.environment_id = s.environment_id
+        AND NOT EXISTS (
+          SELECT FROM release_audit_events a WHERE a.environment_id = s.environment_id
+            AND (a.status = 'pending' OR a.to_version = r.version_number)
+        )
+    )
+  `;
+  const result = await db.execute<Activation & { id: string | null; aligned: boolean }>(sql`
+    WITH ${releaseInputs(projectId, manifest.env, true)}, source AS (
+      SELECT s.*, (${aligned}) AS aligned FROM scope s
+    ), created AS (
+      INSERT INTO releases (environment_id, version_number, manifest_json, bundle_hashes, notes, published_by)
       SELECT environment_id, ${manifest.releaseVersion}, ${JSON.stringify(manifest)}::jsonb,
-             ${JSON.stringify(bundleHashes)}::jsonb, ${notes ?? null}
-      FROM scope WHERE ${reviewToken} = ${expected}
+             ${JSON.stringify(bundleHashes)}::jsonb, ${notes}, ${actor.type === 'user' ? actor.id : null}
+      FROM source WHERE aligned AND activation = ${sourceActivation} AND ${prod ? sql`${reviewToken} = ${expected ?? null}` : sql`TRUE`}
       ON CONFLICT (environment_id, version_number) DO NOTHING
       RETURNING *
     ), saved AS (
-      INSERT INTO release_snapshots (release_id, namespace_name, locale, messages)
-      SELECT c.id, d.namespace, d.locale, jsonb_object_agg(d.key, d.value)
-      FROM created c CROSS JOIN draft d GROUP BY c.id, d.namespace, d.locale
+      INSERT INTO release_snapshots (release_id, namespace_name, locale, messages) ${saved}
     ), activated AS (
       UPDATE environments e SET active_release_id = c.id
-      FROM created c WHERE e.id = c.environment_id
-    )
-    SELECT id, environment_id AS "environmentId", version_number AS "versionNumber",
-           manifest_json AS "manifestJson", bundle_hashes AS "bundleHashes", notes,
-           published_by AS "publishedBy", published_at AS "publishedAt"
-    FROM created
+      FROM created c JOIN scope s ON c.environment_id = s.environment_id
+      WHERE e.id = c.environment_id
+      RETURNING e.id AS environment_id, e.xmin::text AS activation,
+                s.active_release_id AS previous_id, c.version_number AS to_version
+    ), logged AS (${insertAudit('publish', actor, notes)})
+    SELECT source.aligned, c.id, c.environment_id AS "environmentId", c.version_number AS "versionNumber",
+           c.manifest_json AS "manifestJson", c.bundle_hashes AS "bundleHashes", c.notes,
+           c.published_by AS "publishedBy", c.published_at AS "publishedAt",
+           logged.id AS "eventId", a.activation, a.previous_id AS "previousId"
+    FROM source LEFT JOIN (created c CROSS JOIN logged CROSS JOIN activated a) ON true
   `);
   return result.rows[0];
 }

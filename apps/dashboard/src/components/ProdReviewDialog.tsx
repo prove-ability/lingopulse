@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { LingoPulseApiClient, ProdReview, ProjectSummary } from '../lib/api';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { ChangeSummary, ReleaseChanges } from './ReleaseDiffPanel';
+import { ReleaseNote } from './ReleaseNote';
 import { ReleaseReviewDialog } from './ReleaseReviewDialog';
 import { Banner } from './ui';
 
@@ -13,13 +14,14 @@ interface Props {
   busy: boolean;
   canPublish: boolean;
   onDismiss: (refresh: boolean) => void;
-  onConfirm: (token: string) => Promise<'stale' | void>;
+  onConfirm: (token: string, notes?: string) => Promise<'stale' | void>;
 }
 
 export function ProdReviewDialog({
   client, project, activeVersion, comparedToken, busy, canPublish, onDismiss, onConfirm,
 }: Props) {
   const { t } = useDashboardCopy();
+  const [notes, setNotes] = useState('');
   const submitting = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [review, setReview] = useState<ProdReview | 'loading' | 'failed' | 'stale'>('loading');
@@ -47,7 +49,7 @@ export function ProdReviewDialog({
     if (!ready || submitting.current) return;
     submitting.current = true;
     try {
-      if (await onConfirm(review.reviewToken) === 'stale') {
+      if (await onConfirm(review.reviewToken, notes.trim() || undefined) === 'stale') {
         // Never retry a publish automatically. Discard the stale token and
         // require a fresh review even when the change counts are identical.
         setReview('stale');
@@ -70,7 +72,10 @@ export function ProdReviewDialog({
       ) : typeof review === 'string' ? (
         <Banner kind="err">{t(`review.${review}`)}</Banner>
       ) : (
-        <ProdSummary review={review} expanded={attempt > 0} />
+        <>
+          <ProdSummary review={review} expanded={attempt > 0} />
+          <ReleaseNote id="prod-notes" value={notes} onChange={setNotes} disabled={busy} />
+        </>
       )}
     </ReleaseReviewDialog>
   );

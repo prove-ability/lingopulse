@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LingoPulseApiClient, LingoPulseApiError } from '../api.js';
+import { deliveryUnconfirmed, LingoPulseApiClient, LingoPulseApiError } from '../api.js';
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -7,6 +7,54 @@ function jsonRes(body: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+describe('release audit trail', () => {
+  const event = {
+    id: 'first', action: 'rollback', fromVersion: 2, toVersion: 1, status: 'succeeded',
+    actor: { type: 'user', id: 'member', name: 'Tester' }, notes: 'Undo a typo', createdAt: '2027-01-01T00:01:00Z',
+  };
+  const page = { ok: true, env: 'prod', events: [event], nextCursor: 'next/one' };
+  it('scopes the first and following pages and never writes on a read', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonRes(page))
+      .mockResolvedValueOnce(jsonRes({ ...page, events: [], nextCursor: null }));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    const first = await client.getReleaseAudit('p/q', 'prod');
+    expect(first.events).toEqual([event]);
+    await client.getReleaseAudit('p/q', 'prod', first.nextCursor!);
+    expect(fetchMock.mock.calls.map(([path, options]) => [path, options?.method])).toEqual([
+      ['/api/v1/projects/p%2Fq/releases/audit?env=prod', 'GET'],
+      ['/api/v1/projects/p%2Fq/releases/audit?env=prod&cursor=next%2Fone', 'GET'],
+    ]);
+  });
+  it('rejects mismatched scope, malformed records and looping pages', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    for (const invalid of [
+      { env: 'dev' }, { events: [{ ...event, status: 'ok' }] }, { events: [{ ...event, fromVersion: null }] },
+      { events: [{ ...event, actor: null }] }, { events: [{ ...event, createdAt: 'invalid' }] }, { nextCursor: 'again' },
+    ]) {
+      fetchMock.mockResolvedValueOnce(jsonRes({ ...page, ...invalid }));
+      await expect(client.getReleaseAudit('p', 'prod', 'again')).rejects.toThrow('Invalid release audit');
+    }
+  });
+  it('distinguishes an unconfirmed delivery from an outdated review', () => {
+    expect(deliveryUnconfirmed(new LingoPulseApiError('check delivery', 409, { code: 'DELIVERY_UNCONFIRMED' }))).toBe(true);
+    expect(deliveryUnconfirmed(new LingoPulseApiError('check review', 409, { code: 'REVIEW_REQUIRED' }))).toBe(false);
+    expect(deliveryUnconfirmed(new LingoPulseApiError('conflict', 409))).toBe(false);
+  });
+  it('keeps the rollback reason separate from the original publish note', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonRes({ ok: true }));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    const reviewToken = 'a'.repeat(64);
+    await client.publishRelease('p', { env: 'prod', reviewToken, notes: 'Initial release' });
+    await client.rollbackRelease('p', 'r', reviewToken, '  Undo a typo  ');
+    await client.rollbackRelease('p', 'r', reviewToken, '  ');
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { env: 'prod', reviewToken, notes: 'Initial release' }, { reviewToken, notes: 'Undo a typo' }, { reviewToken },
+    ]);
+  });
+});
 
 describe('release history API', () => {
   const pair = {
