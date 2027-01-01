@@ -127,6 +127,8 @@ it.each(scopes)('rejects project management for %s before route handlers run', a
     ['GET', '/keys'], ['POST', '/keys', { name: 'extra', keyType: 'secret' }], ['DELETE', '/keys/' + id],
     ['GET', '/members'], ['POST', '/members'], ['PATCH', '/members/' + id], ['DELETE', '/members/' + id],
     ['GET', '/releases'], ['GET', '/releases/diff?env=staging'],
+    ['GET', '/releases/compare?env=prod&from=active&to=' + id],
+    ['GET', '/releases/compare?env=staging&from=' + id + '&to=' + crypto.randomUUID()],
     ['GET', '/releases/diff?env=prod'], ['POST', '/releases', { env: 'prod' }],
     ['POST', '/releases', { env: 'staging' }], ['POST', '/releases/' + id + '/rollback'],
     ['PUT', '/strings', draft], ['DELETE', '/strings/' + id],

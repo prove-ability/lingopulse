@@ -68,6 +68,23 @@ const reviewToken = sql`
   )::text, 'UTF8')), 'hex')
 `;
 
+// Both comparisons join on the full identity. SQL NULL means a missing
+// translation, while an empty JSON string is still a real translation.
+const changes = sql`
+  changes AS (
+    SELECT namespace, key, locale,
+           CASE WHEN live.value IS NULL THEN 'added'
+                WHEN incoming.value IS NULL THEN 'removed' ELSE 'changed' END AS kind,
+           live.value AS "before", incoming.value AS "after"
+    FROM live FULL JOIN incoming USING (namespace, key, locale)
+    WHERE live.value IS DISTINCT FROM incoming.value
+  )
+`;
+const orderedChanges = sql`
+  COALESCE((SELECT jsonb_agg(changes ORDER BY namespace COLLATE "C", key COLLATE "C", locale COLLATE "C")
+            FROM changes), '[]')
+`;
+
 /**
  * Read the active pointer, immutable snapshots and saved translations in one
  * PostgreSQL statement so concurrent saves or rollbacks cannot mix revisions.
@@ -77,10 +94,6 @@ const reviewToken = sql`
 export async function readReleaseDiff(
   db: Database, projectId: string, env: EnvironmentName, mode: 'compare' | 'publish' = 'compare'
 ) {
-  const changes = sql`
-    COALESCE((SELECT jsonb_agg(changes ORDER BY namespace COLLATE "C", key COLLATE "C", locale COLLATE "C")
-              FROM changes), '[]')
-  `;
   const result = await db.execute<ReleaseComparison>(sql`
     WITH ${releaseInputs(projectId, env)}, active AS (
       SELECT scope.*, r.id AS release_id, r.version_number, r.manifest_json
@@ -92,14 +105,9 @@ export async function readReleaseDiff(
     ), live AS (
       SELECT namespace, locale, m.key, m.value
       FROM snapshots CROSS JOIN LATERAL jsonb_each(messages) m
-    ), changes AS (
-      SELECT namespace, key, locale,
-             CASE WHEN live.value IS NULL THEN 'added'
-                  WHEN draft.value IS NULL THEN 'removed' ELSE 'changed' END AS kind,
-             live.value AS "before", draft.value AS "after"
-      FROM live FULL JOIN draft USING (namespace, key, locale)
-      WHERE live.value IS DISTINCT FROM to_jsonb(draft.value)
-    )
+    ), incoming AS (
+      SELECT namespace, key, locale, to_jsonb(value) AS value FROM draft
+    ), ${changes}
     SELECT delivery_key, default_locale, environment_id, active_release_id IS NOT NULL AS has_active,
            version_number, manifest_json,
            ${env === 'prod' ? reviewToken : sql`NULL`} AS review_token,
@@ -107,8 +115,78 @@ export async function readReleaseDiff(
            COALESCE((SELECT jsonb_agg(jsonb_build_array(locale, namespace)) FROM snapshots), '[]') AS snapshot_bundles,
            EXISTS (SELECT FROM snapshots WHERE messages IS NULL OR messages = '{}')
              OR EXISTS (SELECT FROM live WHERE jsonb_typeof(value) <> 'string') AS invalid_snapshot,
-           ${mode === 'compare' ? changes : sql`'[]'::jsonb`} AS changes
+           ${mode === 'compare' ? orderedChanges : sql`'[]'::jsonb`} AS changes
     FROM active
+  `);
+  return result.rows[0];
+}
+
+export type ReleasePair = {
+  activation: string;
+  environment_id: string;
+  env_name: EnvironmentName;
+  delivery_key: string;
+  from_id: string;
+  from_version: number;
+  from_manifest: Manifest;
+  from_bundles: [string, string][];
+  to_id: string;
+  to_version: number;
+  to_manifest: Manifest;
+  to_bundles: [string, string][];
+  invalid_snapshot: boolean;
+  experiments_changed: boolean;
+  changes: TranslationChange[];
+  review_token: string | null;
+};
+
+/**
+ * Read two immutable releases in the same project and environment, independent
+ * of current drafts. Only an explicit active → target review gets a revision
+ * identifier. Include both manifests and snapshots so any change invalidates
+ * the review. At commit the target ID determines the environment.
+ */
+export async function readReleasePair(
+  db: Database, projectId: string, from: string, to: string, env?: EnvironmentName
+) {
+  const sourceId = from === 'active' ? sql`e.active_release_id` : from;
+  const token = sql`
+    encode(sha256(convert_to(jsonb_build_array(
+      'rollback', pair,
+      (SELECT jsonb_agg(snapshots ORDER BY release_id, namespace COLLATE "C", locale COLLATE "C") FROM snapshots)
+    )::text, 'UTF8')), 'hex')
+  `;
+  const result = await db.execute<ReleasePair>(sql`
+    WITH pair AS (
+      SELECT e.project_id, e.id AS environment_id, e.xmin::text AS activation, e.name AS env_name, p.delivery_key,
+             a.id AS from_id, a.version_number AS from_version, a.manifest_json AS from_manifest,
+             b.id AS to_id, b.version_number AS to_version, b.manifest_json AS to_manifest
+      FROM environments e
+      JOIN projects p ON p.id = e.project_id
+      JOIN releases a ON a.environment_id = e.id AND a.id = ${sourceId}
+      JOIN releases b ON b.environment_id = e.id AND b.id = ${to}
+      WHERE e.project_id = ${projectId} ${env ? sql`AND e.name = ${env}` : sql``}
+    ), snapshots AS (
+      SELECT release_id, namespace_name AS namespace, locale,
+             CASE WHEN jsonb_typeof(messages) = 'object' THEN messages END AS messages
+      FROM pair JOIN release_snapshots ON release_id IN (from_id, to_id)
+    ), entries AS (
+      SELECT release_id, namespace, locale, m.key, m.value
+      FROM snapshots CROSS JOIN LATERAL jsonb_each(messages) m
+    ), live AS (
+      SELECT namespace, key, locale, value FROM entries JOIN pair ON release_id = from_id
+    ), incoming AS (
+      SELECT namespace, key, locale, value FROM entries JOIN pair ON release_id = to_id
+    ), ${changes}
+    SELECT pair.*,
+           COALESCE((SELECT jsonb_agg(jsonb_build_array(locale, namespace)) FROM snapshots WHERE release_id = from_id), '[]') AS from_bundles,
+           COALESCE((SELECT jsonb_agg(jsonb_build_array(locale, namespace)) FROM snapshots WHERE release_id = to_id), '[]') AS to_bundles,
+           EXISTS (SELECT FROM snapshots WHERE messages IS NULL OR messages = '{}')
+             OR EXISTS (SELECT FROM entries WHERE jsonb_typeof(value) <> 'string') AS invalid_snapshot,
+           from_manifest->'activeExperiments' IS DISTINCT FROM to_manifest->'activeExperiments' AS experiments_changed,
+           ${env ? orderedChanges : sql`'[]'::jsonb`} AS changes,
+           ${from === 'active' ? token : sql`NULL`} AS review_token
+    FROM pair
   `);
   return result.rows[0];
 }

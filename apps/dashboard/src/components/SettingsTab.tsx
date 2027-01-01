@@ -15,6 +15,7 @@ import type {
   ProjectSummary,
   ReleaseRecord,
 } from '../lib/api';
+import { ReleaseHistory, type HistoryActions } from './ReleaseHistory';
 import { InfoTooltip } from './InfoTooltip';
 import { Badge, Button, Card, CardHeader, Input, Select } from './ui';
 
@@ -46,14 +47,14 @@ const KEY_TYPES = [
 
 type IssuedKey = { id: string; rawKey: string };
 
-interface SettingsTabProps {
+interface SettingsTabProps extends HistoryActions {
   project: ProjectSummary;
   env: EnvironmentName;
   releases: ReleaseRecord[];
   keys: ApiKeyRecord[];
   members: OrgMemberRecord[];
   busy: boolean;
-  onRollback: (releaseId: string) => Promise<void>;
+  revision: number;
   onCreateKey: (input: Pick<ApiKeyRecord, 'name' | 'keyType'>) => Promise<IssuedKey>;
   onRevokeKey: (keyId: string) => Promise<void>;
   onInviteMember: (input: {
@@ -83,7 +84,11 @@ export function SettingsTab({
   keys,
   members,
   busy,
+  client,
+  revision,
+  canRollback,
   onRollback,
+  onRefresh,
   onCreateKey,
   onRevokeKey,
   onInviteMember,
@@ -346,7 +351,7 @@ export function SettingsTab({
         </form>
       </Card>
 
-      <Card>
+      <Card id="release-history">
         <CardHeader
           title={
             <>
@@ -355,38 +360,9 @@ export function SettingsTab({
             </>
           }
         />
-        <div className="mt-4 space-y-2">
-          {releases.length === 0 ? (
-            <p className="text-sm text-ink-faint">{t('settings.noReleases')}</p>
-          ) : (
-            releases.map((rel) => (
-              <div
-                key={rel.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-4 py-3 text-sm"
-              >
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-mono font-semibold text-brand">v{rel.versionNumber}</span>
-                  {rel.isActive && <Badge tone="success">{labels.active}</Badge>}
-                  <span className="text-xs text-ink-muted">
-                    {new Date(rel.publishedAt).toLocaleString(locale)}
-                  </span>
-                  {rel.notes && <span className="text-xs text-ink">{rel.notes}</span>}
-                </div>
-                {!rel.isActive && (
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    disabled={busy}
-                    aria-label={`${t('settings.rollback')} · v${rel.versionNumber}`}
-                    onClick={() => void onRollback(rel.id)}
-                  >
-                    {t('settings.rollback')}
-                  </Button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
+        <ReleaseHistory key={env + '-' + revision} env={env} project={project} client={client}
+          releases={releases} activeLabel={labels.active} busy={busy} canRollback={canRollback}
+          onRollback={onRollback} onRefresh={onRefresh} />
       </Card>
 
       <Card>

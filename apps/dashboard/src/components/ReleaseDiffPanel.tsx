@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getLocaleDirection, type EnvironmentName } from '@lingopulse/core';
-import type { LingoPulseApiClient, ReleaseDiff, TranslationChange } from '../lib/api';
+import type { LingoPulseApiClient, ReleaseDiff, TranslationChange, VersionComparison } from '../lib/api';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { Badge, Button, Card, Input, Select } from './ui';
 
@@ -59,13 +59,53 @@ const kinds = ['all', 'added', 'changed', 'removed'] as const;
 const tone = { added: 'success', changed: 'brand', removed: 'danger' } as const;
 const pageSize = 10;
 
-export function ReleaseChanges({ diff, prefix = 'diff' }: { diff: ReleaseDiff; prefix?: string }) {
+export function ChangeSummary({ changes, removalId }: { changes: TranslationChange[]; removalId?: string }) {
+  const { t } = useDashboardCopy();
+  const removed = changes.filter(c => c.kind === 'removed');
+  const counts = {
+    total: changes.length,
+    added: changes.filter(c => c.kind === 'added').length,
+    changed: changes.filter(c => c.kind === 'changed').length,
+    removed: removed.length,
+  };
+  return (
+    <>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {(['total', 'added', 'changed', 'removed'] as const).map(key => (
+          <div key={key} className="rounded-lg border border-line bg-canvas px-3 py-2">
+            <dt className="text-xs font-medium text-ink-muted">{key === 'total' ? t('review.total') : t(`diff.${key}`)}</dt>
+            <dd data-count={key} className={`text-xl font-semibold tabular-nums ${key === 'removed' && counts.removed ? 'text-danger' : ''}`}>
+              {counts[key]}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {removalId && removed.length > 0 && (
+        <section aria-labelledby={removalId} className="rounded-lg border border-danger/35 bg-rose-500/5 p-3">
+          <h3 id={removalId} className="mb-2 text-sm font-semibold text-danger">{t('review.deleted')}</h3>
+          <ul className="max-h-40 space-y-2 overflow-auto overscroll-contain" tabIndex={0}>
+            {removed.map(({ namespace, key, locale }) => (
+              <li data-removed="" key={JSON.stringify([namespace, key, locale])}
+                className="flex flex-wrap items-center justify-between gap-1.5 text-xs [overflow-wrap:anywhere]">
+                <code><bdi>{namespace}:{key}</bdi></code>
+                <Badge tone="danger">{locale}</Badge>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+export function ReleaseChanges({ diff, prefix = 'diff' }: { diff: ReleaseDiff | VersionComparison; prefix?: string }) {
   const { t } = useDashboardCopy();
   const [kind, setKind] = useState<typeof kinds[number]>('all');
   const [locale, setLocale] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
-  const { changes, activeVersion } = diff;
+  const { changes } = diff;
+  const versions = 'from' in diff ? diff : null;
   const locales = useMemo(() => Array.from(new Set(changes.map(c => c.locale))).sort(), [changes]);
   const { counts, rows } = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -83,12 +123,12 @@ export function ReleaseChanges({ diff, prefix = 'diff' }: { diff: ReleaseDiff; p
   const end = Math.min(start + pageSize, rows.length);
 
   if (!changes.length) {
-    return <p role="status" className="text-sm">{t(activeVersion === null ? 'diff.empty' : 'diff.same')}</p>;
+    return <p role="status" className="text-sm">{t('activeVersion' in diff ? (diff.activeVersion === null ? 'diff.empty' : 'diff.same') : 'history.same')}</p>;
   }
 
   return (
     <>
-      {activeVersion === null && <p className="text-sm">{t('diff.first')}</p>}
+      {'activeVersion' in diff && diff.activeVersion === null && <p className="text-sm">{t('diff.first')}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5">
           {kinds.map(k => (
@@ -114,7 +154,7 @@ export function ReleaseChanges({ diff, prefix = 'diff' }: { diff: ReleaseDiff; p
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
         <p role="status">
           {rows.length ? t('diff.range', { start: start + 1, end, total: rows.length }) : t('diff.noMatch')}
-          {rows.length < changes.length && <span className="ml-2 font-medium text-ink">{t('diff.filtered')}</span>}
+          {rows.length < changes.length && <span className="ml-2 font-medium text-ink">{t(versions ? 'history.filtered' : 'diff.filtered')}</span>}
         </p>
         {rows.length > pageSize && (
           <div className="flex gap-2">
@@ -138,7 +178,9 @@ export function ReleaseChanges({ diff, prefix = 'diff' }: { diff: ReleaseDiff; p
                 return (
                   <div key={side} className="min-w-0 px-3 py-2.5">
                     <dt className="mb-1 text-xs font-medium text-ink-muted">
-                      {t(side === 'before' ? 'diff.live' : 'diff.saved')}
+                      {versions
+                        ? 'v' + (side === 'before' ? versions.from : versions.to).versionNumber
+                        : t(side === 'before' ? 'diff.live' : 'diff.saved')}
                     </dt>
                     <dd data-side={side} className="whitespace-pre-wrap text-sm">
                       {value === null || value === '' ? (

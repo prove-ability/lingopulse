@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import {
   environments,
   experimentVariants,
@@ -24,9 +24,11 @@ import {
   type AuthVariables,
 } from '../lib/auth.js';
 import { shortHash } from '../lib/crypto.js';
-import { createDb } from '../lib/db.js';
+import { createDb, type Database } from '../lib/db.js';
 import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
-import { commitProductionRelease, readReleaseDiff, type ReleaseComparison } from '../lib/releaseDiff.js';
+import {
+  commitProductionRelease, readReleaseDiff, readReleasePair, type ReleaseComparison, type ReleasePair,
+} from '../lib/releaseDiff.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -91,6 +93,33 @@ function ownsManifest(
   );
 }
 
+// Read the R2 revision before activating a version. If two approved writes
+// finish in reverse order, R2 must reject the delayed writer. A conditional
+// retry only syncs an already committed DB pointer, never a new activation.
+async function deliverManifest(
+  db: Database, bucket: R2Bucket, key: string, previous: R2Object | null,
+  environmentId: string, releaseId: string, manifest: Manifest
+) {
+  let expected = previous;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) {
+      expected = await bucket.head(key);
+      const [current] = await db.select({ active: environments.activeReleaseId })
+        .from(environments).where(eq(environments.id, environmentId));
+      if (current?.active !== releaseId) return false;
+    }
+    const written = await bucket.put(key, JSON.stringify(manifest), {
+      onlyIf: expected ? { etagMatches: expected.etag } : new Headers({ 'If-None-Match': '*' }),
+      httpMetadata: {
+        contentType: 'application/json; charset=utf-8',
+        cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      },
+    });
+    if (written !== null) return true;
+  }
+  throw new Error('Concurrent manifest updates');
+}
+
 /**
  * Lists release history for a project (optionally filtered by environment name).
  */
@@ -134,14 +163,66 @@ releaseRoutes.get('/:projectId/releases', async (c) => {
   });
 });
 
-function validSnapshot(diff: ReleaseComparison, env: EnvironmentName) {
-  if (!diff.has_active) return true;
-  const { version_number: version, manifest_json: manifest, snapshot_bundles: bundles } = diff;
-  return version !== null && !!manifest && ownsManifest(manifest, null, diff.delivery_key, env, version) &&
-    !diff.invalid_snapshot &&
+function completeSnapshot(
+  manifest: Manifest, bundles: [string, string][], deliveryKey: string, env: EnvironmentName,
+  version: number, cdn: string | null = null
+) {
+  return ownsManifest(manifest, cdn, deliveryKey, env, version) &&
     bundles.length === Object.values(manifest.locales).reduce((n, refs) => n + Object.keys(refs).length, 0) &&
     bundles.every(([locale, namespace]) => Object.hasOwn(manifest.locales[locale] ?? {}, namespace));
 }
+
+function validSnapshot(diff: ReleaseComparison, env: EnvironmentName) {
+  if (!diff.has_active) return true;
+  const { version_number: version, manifest_json: manifest, snapshot_bundles: bundles } = diff;
+  return version !== null && !!manifest && !diff.invalid_snapshot &&
+    completeSnapshot(manifest, bundles, diff.delivery_key, env, version);
+}
+
+const releaseIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+function validPair(pair: ReleasePair, targetCdn: string | null) {
+  const { from_manifest: from, to_manifest: to, delivery_key: key, env_name: env } = pair;
+  return !pair.invalid_snapshot &&
+    [from, to].every(m => m?.schemaVersion === 1 && validBundlePart(m.defaultLocale) && Array.isArray(m.activeExperiments)) &&
+    completeSnapshot(from, pair.from_bundles, key, env, pair.from_version) &&
+    completeSnapshot(to, pair.to_bundles, key, env, pair.to_version, targetCdn);
+}
+
+function releaseInfo(id: string, versionNumber: number, manifest: Manifest) {
+  return { id, versionNumber, defaultLocale: manifest.defaultLocale, experimentCount: manifest.activeExperiments.length };
+}
+
+releaseRoutes.get('/:projectId/releases/compare', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const single = (name: string) => {
+    const values = c.req.queries(name);
+    return values?.length === 1 ? values[0] : undefined;
+  };
+  const env = single('env');
+  const from = single('from');
+  const to = single('to');
+  if (!isEnvironment(env) || !from || !to || (from !== 'active' && !releaseIdPattern.test(from)) ||
+      !releaseIdPattern.test(to) || from.toLowerCase() === to.toLowerCase()) {
+    return c.json({ ok: false, error: 'Specify one environment and two different releases' }, 400);
+  }
+
+  const pair = await readReleasePair(createDb(c.env.DATABASE_URL), c.req.param('projectId'), from, to, env);
+  if (!pair) return c.json({ ok: false, error: 'Release not found' }, 404);
+  if (pair.from_id === pair.to_id) {
+    return c.json({ ok: false, error: 'Release is already active', details: { code: 'ALREADY_ACTIVE' } }, 409);
+  }
+  const cdn = from === 'active' ? resolveCdnBase(c.req.url, c.env.CDN_BASE_URL) : null;
+  if (!validPair(pair, cdn)) return c.json({ ok: false, error: 'Release snapshot is unavailable' }, 409);
+  return c.json({
+    ok: true, env,
+    from: releaseInfo(pair.from_id, pair.from_version, pair.from_manifest),
+    to: releaseInfo(pair.to_id, pair.to_version, pair.to_manifest),
+    experimentsChanged: pair.experiments_changed,
+    changes: pair.changes,
+    ...(from === 'active' ? { reviewToken: pair.review_token } : {}),
+  });
+});
 
 releaseRoutes.get('/:projectId/releases/diff', async (c) => {
   c.header('Cache-Control', 'no-store');
@@ -382,6 +463,8 @@ releaseRoutes.post(
     activeExperiments,
   };
 
+  const manifestKey = `${path}/manifest.json`;
+  const previous = await c.env.BUNDLES.head(manifestKey);
   let createdRelease;
   if (body.env === 'prod') {
     createdRelease = await commitProductionRelease(db, projectId, body.reviewToken!, manifest, bundleHashes, body.notes);
@@ -410,14 +493,9 @@ releaseRoutes.post(
       .where(eq(environments.id, envRow.id));
   }
 
-  // Flip short-TTL manifest pointer last so clients never see half-uploaded releases
-  const manifestKey = `${path}/manifest.json`;
-  await c.env.BUNDLES.put(manifestKey, JSON.stringify(manifest), {
-    httpMetadata: {
-      contentType: 'application/json; charset=utf-8',
-      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
-    },
-  });
+  if (!await deliverManifest(db, c.env.BUNDLES, manifestKey, previous, envRow.id, String(createdRelease.id), manifest)) {
+    return c.json({ ok: false, error: 'A newer action changed the active release' }, 409);
+  }
 
   if (project.slackWebhookUrl) {
     c.executionCtx.waitUntil(
@@ -449,62 +527,70 @@ releaseRoutes.post(
   async (c) => {
   const projectId = c.req.param('projectId');
   const releaseId = c.req.param('releaseId');
+  if (!releaseIdPattern.test(releaseId)) return c.json({ ok: false, error: 'Invalid release ID' }, 400);
+  const body = await c.req.json<{ reviewToken?: string }>().catch(() => null);
+  const stale = {
+    ok: false, error: 'Review the latest rollback impact before confirming.',
+    details: { code: 'REVIEW_REQUIRED' },
+  };
 
   const db = createDb(c.env.DATABASE_URL);
+  const pair = await readReleasePair(db, projectId, 'active', releaseId);
+  if (!pair) return c.json({ ok: false, error: 'Release not found' }, 404);
+  const cdnBase = resolveCdnBase(c.req.url, c.env.CDN_BASE_URL);
+  if (pair.from_id === pair.to_id || !validPair(pair, cdnBase) ||
+      typeof body?.reviewToken !== 'string' || pair.review_token !== body.reviewToken) {
+    return c.json(stale, 409);
+  }
   const [project] = await db
-    .select()
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .limit(1);
+    .select({ name: projects.name, slug: projects.slug, slackWebhookUrl: projects.slackWebhookUrl })
+    .from(projects).where(eq(projects.id, projectId)).limit(1);
   if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
 
-  const [targetRelease] = await db
-    .select()
-    .from(releases)
-    .where(eq(releases.id, releaseId))
-    .limit(1);
-  if (!targetRelease) return c.json({ ok: false, error: 'Release not found' }, 404);
-
-  const [envRow] = await db
-    .select()
-    .from(environments)
-    .where(
-      and(eq(environments.id, targetRelease.environmentId), eq(environments.projectId, projectId))
-    )
-    .limit(1);
-  if (!envRow) return c.json({ ok: false, error: 'Environment mismatch' }, 404);
-
-  const cdnBase = resolveCdnBase(c.req.url, c.env.CDN_BASE_URL);
-  if (!ownsManifest(targetRelease.manifestJson, cdnBase, project.deliveryKey, envRow.name, targetRelease.versionNumber)) {
-    return c.json({ ok: false, error: 'Release does not match this CDN delivery path' }, 409);
+  // Only the reviewed source may still be active. A concurrent publish or
+  // rollback invalidates this request before it can write the CDN pointer.
+  // Bind both the approval and any compensation to this row revision.
+  // Switching away and back to the same release invalidates a prior review.
+  const movePointer = (from: string, to: string, activation: string) => db.update(environments)
+    .set({ activeReleaseId: to })
+    .where(and(eq(environments.id, pair.environment_id), eq(environments.projectId, projectId),
+      eq(environments.activeReleaseId, from), sql`xmin::text = ${activation}`))
+    .returning({ activation: sql<string>`xmin::text` });
+  const manifestKey = `${deliveryPath(pair.delivery_key, pair.env_name)}/manifest.json`;
+  // Do not start a reversal while a prior write is still in flight. A rapid
+  // A → B → A could otherwise leave the original ETag unchanged.
+  const previous = await c.env.BUNDLES.get(manifestKey);
+  const live = await previous?.json<Manifest>().catch(() => null);
+  if (live?.project !== pair.delivery_key || live.env !== pair.env_name || live.releaseVersion !== pair.from_version) {
+    return c.json(stale, 409);
   }
+  const [moved] = await movePointer(pair.from_id, pair.to_id, pair.activation);
+  if (!moved) return c.json(stale, 409);
 
-  await db
-    .update(environments)
-    .set({ activeReleaseId: targetRelease.id })
-    .where(eq(environments.id, envRow.id));
-
-  const manifestKey = `${deliveryPath(project.deliveryKey, envRow.name)}/manifest.json`;
-  await c.env.BUNDLES.put(manifestKey, JSON.stringify(targetRelease.manifestJson), {
-    httpMetadata: {
-      contentType: 'application/json; charset=utf-8',
-      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
-    },
-  });
+  try {
+    if (!await deliverManifest(db, c.env.BUNDLES, manifestKey, previous, pair.environment_id, pair.to_id, pair.to_manifest)) {
+      return c.json(stale, 409);
+    }
+  } catch {
+    // Allow another review of this target after an upload failure, without
+    // undoing an intervening release.
+    await movePointer(pair.to_id, pair.from_id, moved.activation);
+    return c.json({ ok: false, error: 'Could not update rollback manifest' }, 503);
+  }
 
   if (project.slackWebhookUrl) {
     c.executionCtx.waitUntil(
       sendSlackNotification(project.slackWebhookUrl, {
-        title: `⏪ [LingoPulse] ${project.name} (${envRow.name}) v${targetRelease.versionNumber} 롤백`,
-        body: `Edge CDN manifest 포인터가 이전 Immutable 릴리스(*v${targetRelease.versionNumber}*)로 복구되었습니다.`,
+        title: `⏪ [LingoPulse] ${project.name} (${pair.env_name}) v${pair.to_version} 롤백`,
+        body: `Edge CDN manifest 포인터가 이전 Immutable 릴리스(*v${pair.to_version}*)로 복구되었습니다.`,
         fields: [
           { label: 'Project', value: `\`${project.slug}\`` },
-          { label: 'Rolled Back To', value: `\`${envRow.name}\` · *v${targetRelease.versionNumber}*` },
+          { label: 'Rolled Back To', value: `\`${pair.env_name}\` · *v${pair.to_version}*` },
         ],
         dashboardUrl: c.env.DASHBOARD_URL,
       }).catch(() => {})
     );
   }
 
-  return c.json({ ok: true, rolledBackTo: targetRelease.versionNumber });
+  return c.json({ ok: true, rolledBackTo: pair.to_version });
 });

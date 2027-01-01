@@ -193,13 +193,13 @@ html {
   scroll-behavior: smooth;
 }
 
-#prod-review:modal,
-#prod-review::backdrop {
+dialog:modal,
+dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-#prod-review:modal {
-  scroll-padding-bottom: 6rem;
+dialog::backdrop {
+  overflow: hidden;
 }
 
 :focus-visible {

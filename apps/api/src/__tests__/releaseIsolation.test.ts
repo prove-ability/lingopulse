@@ -13,18 +13,26 @@ const migration = new URL('../../../../packages/db/migrations/001-project-delive
 
 // Use the real Hono routes, auth, PostgreSQL schema and SDK. Only storage is local.
 const objects = new Map<string, string>();
-const put = vi.fn(async (key: string, body: string) => {
+type WriteOptions = { onlyIf?: Headers | { etagMatches: string } };
+async function writeObject(key: string, body: string, options?: WriteOptions) {
+  const condition = options?.onlyIf;
+  if (condition instanceof Headers) {
+    if (condition.get('If-None-Match') === '*' && objects.has(key)) return null;
+  } else if (condition && condition.etagMatches !== objects.get(key)) return null;
   objects.set(key, body);
-});
+  return { etag: body };
+}
+const put = vi.fn<(key: string, body: string, options?: WriteOptions) => Promise<unknown>>(writeObject);
 const env = {
   ADMIN_BOOTSTRAP_TOKEN: 'local-release-test',
   AUTH_SESSION_SECRET: 'local-release-session-test',
   CDN_BASE_URL: 'https://edge.example.test',
   BUNDLES: {
     put,
+    async head(key: string) { return objects.has(key) ? { etag: objects.get(key) } : null; },
     async get(key: string) {
       const body = objects.get(key);
-      return body ? { body, httpEtag: '"test"', writeHttpMetadata() {} } : null;
+      return body ? { body, etag: body, httpEtag: '"test"', async json() { return JSON.parse(body); }, writeHttpMetadata() {} } : null;
     },
   },
 } as unknown as Env;
@@ -138,6 +146,24 @@ async function activeRelease(project: Project) {
   const res = await request(`/projects/${project.id}/releases?env=staging`);
   const { releases } = await res.json() as { releases: { id: string; isActive: boolean }[] };
   return releases.filter((row) => row.isActive).map((row) => row.id);
+}
+
+function comparePath(project: Project, from: string, to: string, environment = 'staging') {
+  return `/projects/${project.id}/releases/compare?env=${environment}&from=${from}&to=${to}`;
+}
+
+async function rollbackReview(project: Project, target: string, environment = 'staging', token?: string) {
+  const response = await request(comparePath(project, 'active', target, environment), undefined, token);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  const result = await response.json() as { reviewToken: string; changes: unknown[] };
+  expect(result.reviewToken).toMatch(/^[a-f0-9]{64}$/);
+  return result;
+}
+
+async function reviewedRollback(project: Project, target: string, environment = 'staging') {
+  const { reviewToken } = await rollbackReview(project, target, environment);
+  return request(`/projects/${project.id}/releases/${target}/rollback`, { reviewToken });
 }
 
 it('compares only saved, publishable translations by namespace, key and locale', async () => {
@@ -282,7 +308,7 @@ it('rejects stale additions, same-count edits, archives, prior releases and roll
   expect((await deploy(removed.reviewToken)).status).toBe(201);
   const second = await productionReview(project);
   expect(second).toMatchObject({ activeVersion: 2, changes: [] });
-  expect((await request(base + '/releases/' + release.id + '/rollback', {})).status).toBe(200);
+  expect((await reviewedRollback(project, release.id, 'prod')).status).toBe(200);
   await stale(second.reviewToken);
   expect(await productionReview(project)).toMatchObject({ activeVersion: 1, changes: removed.changes });
   expect(JSON.parse(objects.get(key + '/manifest.json')!)).toEqual(manifest);
@@ -333,6 +359,263 @@ it('preserves literal key names in both the draft and the published snapshot', a
   expect(await compare()).toMatchObject({ activeVersion: 1, changes: [] });
 });
 
+it('compares snapshots in either direction even when neither version is active and drafts have changed', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  const edit = async (namespace: string, key: string, translations: Record<string, string>) => {
+    const res = await request(base + '/strings', { namespace, key, translations }, undefined, 'PUT');
+    expect(res.status).toBe(200);
+    return (await res.json() as { id: string }).id;
+  };
+  const title = { namespace: 'common', key: 'title' };
+  const legacy = { namespace: 'checkout/buttons', key: 'title' };
+  const archived = await edit(legacy.namespace, legacy.key, { en: '' });
+  await edit('common', '__proto__', { ar: 'خصم' });
+  const first = await publish(project, 1, '구매');
+  expect((await request(base + '/strings/' + archived, undefined, undefined, 'DELETE')).status).toBe(200);
+  await edit('common', '__proto__', { ar: 'سعر' });
+  await edit('common', 'title', { en: '' });
+  const second = await publish(project, 2, '결제');
+  const third = await publish(project, 3, '결제');
+  await edit('common', 'title', { ko: 'unpublished' });
+  put.mockClear();
+  const compare = async (from: string, to: string) => {
+    const res = await request(comparePath(project, from, to));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    return res.json();
+  };
+  const changes = [
+    { ...legacy, locale: 'en', kind: 'removed', before: '', after: null },
+    { namespace: 'common', key: '__proto__', locale: 'ar', kind: 'changed', before: 'خصم', after: 'سعر' },
+    { ...title, locale: 'en', kind: 'added', before: null, after: '' },
+    { ...title, locale: 'ko', kind: 'changed', before: '구매', after: '결제' },
+  ];
+  expect(await compare(first.id, second.id)).toEqual({
+    ok: true, env: 'staging', experimentsChanged: false,
+    from: { id: first.id, versionNumber: 1, experimentCount: 0, defaultLocale: 'ko' },
+    to: { id: second.id, versionNumber: 2, experimentCount: 0, defaultLocale: 'ko' }, changes,
+  });
+  const reverse = changes.map(({ before, after, ...row }) => ({
+    ...row, before: after, after: before,
+    kind: after === null ? 'added' : before === null ? 'removed' : 'changed',
+  }));
+  expect(await compare(second.id, first.id)).toMatchObject({ changes: reverse });
+  expect(await rollbackReview(project, first.id)).toMatchObject({
+    from: { id: third.id, versionNumber: 3 }, changes: reverse,
+  });
+  expect(await compare(third.id, second.id)).toMatchObject({ changes: [] });
+  expect(await activeRelease(project)).toEqual([third.id]);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('reviews a genuinely empty target as removing every live translation', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}/releases`;
+  const { release } = await (await request(base, { env: 'dev' })).json() as { release: { id: string } };
+  await request(`/projects/${project.id}/strings`, { key: 'title', translations: { en: 'One', ko: '' } }, undefined, 'PUT');
+  expect((await request(base, { env: 'dev' })).status).toBe(201);
+  const review = await rollbackReview(project, release.id, 'dev');
+  expect(review.changes).toEqual([
+    { namespace: 'common', key: 'title', locale: 'en', before: 'One', after: null, kind: 'removed' },
+    { namespace: 'common', key: 'title', locale: 'ko', before: '', after: null, kind: 'removed' },
+  ]);
+  expect((await reviewedRollback(project, release.id, 'dev')).status).toBe(200);
+  expect(JSON.parse(objects.get(`v1/${project.deliveryKey}/dev/manifest.json`)!)).toMatchObject({ releaseVersion: 1, locales: {} });
+});
+
+it('shows default locale and A/B differences even when translation and experiment counts are identical', async () => {
+  const project = await bootstrap('alpha');
+  const first = await publish(project, 1, 'Same');
+  const second = await publish(project, 2, 'Same');
+  const experiment = { id: crypto.randomUUID(), namespace: 'common', stringKey: 'title', variants: [] };
+  for (const [release, trafficPercent, defaultLocale] of [[first, 5, 'ko'], [second, 15, 'en']] as const) {
+    const manifest = { ...release.manifest, defaultLocale, activeExperiments: [{ ...experiment, trafficPercent }] };
+    await pg.query('UPDATE releases SET manifest_json = $1 WHERE id = $2', [JSON.stringify(manifest), release.id]);
+  }
+  const review = await rollbackReview(project, first.id);
+  expect(review).toMatchObject({
+    changes: [], experimentsChanged: true,
+    from: { defaultLocale: 'en', experimentCount: 1 }, to: { defaultLocale: 'ko', experimentCount: 1 },
+  });
+  expect(JSON.stringify(review)).not.toContain(experiment.id);
+  await pg.query("UPDATE releases SET manifest_json = jsonb_set(manifest_json, '{activeExperiments}', '[]') WHERE id = $1", [first.id]);
+  put.mockClear();
+  await expectReviewRequired(await request(`/projects/${project.id}/releases/${first.id}/rollback`, { reviewToken: review.reviewToken }));
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('binds rollback to the reviewed active and target releases, never drafts, and can reactivate newer versions', async () => {
+  const project = await bootstrap('alpha');
+  const first = await publish(project, 1, 'One');
+  const second = await publish(project, 2, 'Two');
+  const old = await rollbackReview(project, first.id);
+  const third = await publish(project, 3, 'Three');
+  const current = await rollbackReview(project, first.id);
+  expect(current.reviewToken).not.toEqual(old.reviewToken);
+  const path = `/projects/${project.id}/releases`;
+  const rollback = (id: string, reviewToken?: unknown) => request(path + '/' + id + '/rollback', { reviewToken });
+  const stored = new Map(objects);
+  put.mockClear();
+  for (const token of [undefined, null, ['a'], 123, 'bad', '0'.repeat(64), old.reviewToken]) {
+    await expectReviewRequired(await rollback(first.id, token));
+  }
+  await expectReviewRequired(await rollback(second.id, current.reviewToken));
+  await expectReviewRequired(await rollback(third.id, current.reviewToken));
+  const alreadyActive = await request(comparePath(project, 'active', third.id));
+  expect(alreadyActive.status).toBe(409);
+  expect(await alreadyActive.json()).toMatchObject({ details: { code: 'ALREADY_ACTIVE' } });
+  expect(await activeRelease(project)).toEqual([third.id]);
+  expect(put).not.toHaveBeenCalled();
+  expect(objects).toEqual(stored);
+
+  await pg.exec("UPDATE translations SET value = 'draft after review'");
+  expect(await rollbackReview(project, first.id)).toEqual(current);
+  const attempts = await Promise.all([rollback(first.id, current.reviewToken), rollback(first.id, current.reviewToken)]);
+  expect(attempts.map(res => res.status).sort()).toEqual([200, 409]);
+  expect(await activeRelease(project)).toEqual([first.id]);
+  expect(put).toHaveBeenCalledTimes(1);
+  expect(await (await request(path + '/diff?env=staging')).json()).toMatchObject({
+    activeVersion: 1, changes: [{ before: 'One', after: 'draft after review' }],
+  });
+  const response = await reviewedRollback(project, third.id);
+  expect(await response.json()).toEqual({ ok: true, rolledBackTo: 3 });
+  expect(await activeRelease(project)).toEqual([third.id]);
+  expect(put.mock.calls.map(([key]) => key)).toEqual([manifestKey(project), manifestKey(project)]);
+  expect((await pg.query('SELECT id FROM releases')).rows).toHaveLength(3);
+  expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(third.manifest);
+});
+
+it('blocks an in-flight reversal and invalidates reviews after switching away and back', async () => {
+  const project = await bootstrap('alpha');
+  const first = await publish(project, 1, 'One');
+  const second = await publish(project, 2, 'Two');
+  const old = await rollbackReview(project, first.id);
+  put.mockImplementationOnce(async (key, body, options) => {
+    await expectReviewRequired(await reviewedRollback(project, second.id));
+    return writeObject(key, body, options);
+  });
+  expect((await reviewedRollback(project, first.id)).status).toBe(200);
+  expect((await reviewedRollback(project, second.id)).status).toBe(200);
+  await expectReviewRequired(await request(`/projects/${project.id}/releases/${first.id}/rollback`, old));
+  expect(await activeRelease(project)).toEqual([second.id]);
+  expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(second.manifest);
+});
+
+it('prevents a delayed rollback from overwriting a newer published manifest', async () => {
+  const project = await bootstrap('alpha');
+  const first = await publish(project, 1, 'One');
+  await publish(project, 2, 'Two');
+  put.mockImplementationOnce(async (key, body, options) => {
+    await publish(project, 3, 'Three');
+    return writeObject(key, body, options);
+  });
+  await expectReviewRequired(await reviewedRollback(project, first.id));
+  const { releases } = await (await request('/projects/' + project.id + '/releases?env=staging')).json() as {
+    releases: { versionNumber: number; isActive: boolean }[];
+  };
+  expect(releases.find(r => r.isActive)?.versionNumber).toBe(3);
+  expect(JSON.parse(objects.get(manifestKey(project))!).releaseVersion).toBe(3);
+});
+
+it('rechecks the active release on a storage conflict without repeating the rollback', async () => {
+  const project = await bootstrap('alpha');
+  const first = await publish(project, 1, 'One');
+  await publish(project, 2, 'Two');
+  put.mockClear();
+  put.mockImplementationOnce(async (key, body, options) => {
+    objects.set(key, 'changed while waiting');
+    return writeObject(key, body, options);
+  });
+  expect((await reviewedRollback(project, first.id)).status).toBe(200);
+  expect(await activeRelease(project)).toEqual([first.id]);
+  expect(put).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(first.manifest);
+});
+
+it('does not leave the DB pointing to a failed rollback after a rejected manifest write', async () => {
+  const project = await bootstrap('alpha');
+  const first = await publish(project, 1, 'One');
+  const second = await publish(project, 2, 'Two');
+  const stored = new Map(objects);
+  put.mockRejectedValueOnce(new Error('temporary storage failure'));
+  expect((await reviewedRollback(project, first.id)).status).toBe(503);
+  expect(await activeRelease(project)).toEqual([second.id]);
+  expect(objects).toEqual(stored);
+  expect((await reviewedRollback(project, first.id)).status).toBe(200);
+});
+
+it('scopes both releases to the same project and environment, requiring editor role to confirm', async () => {
+  const { token } = await signUserSession({
+    userId: crypto.randomUUID(), name: 'Owner', email: 'owner@example.test',
+  }, env.AUTH_SESSION_SECRET!);
+  const project = await bootstrap('alpha', token);
+  const other = await bootstrap('beta');
+  const first = await publish(project, 1, 'One');
+  const second = await publish(project, 2, 'Two');
+  const foreign = await publish(other, 1, 'Foreign text');
+  const base = `/projects/${project.id}/releases`;
+  const dev = await (await request(base, { env: 'dev' })).json() as { release: { id: string } };
+  put.mockClear();
+  const valid = comparePath(project, first.id, second.id);
+  for (const invalid of [
+    base + '/compare', valid + '&env=staging', valid + '&from=active', valid + '&to=' + second.id,
+    comparePath(project, first.id, first.id), comparePath(project, first.id, 'active'),
+    comparePath(project, '123', second.id), comparePath(project, 'active', first.id, 'production'),
+  ]) {
+    expect((await request(invalid)).status).toBe(400);
+  }
+  for (const ref of [foreign, dev.release]) {
+    for (const url of [comparePath(project, 'active', ref.id), comparePath(project, first.id, ref.id),
+      comparePath(project, ref.id, first.id)]) {
+      const res = await request(url);
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain('Foreign text');
+    }
+  }
+  expect((await request(comparePath(other, 'active', foreign.id), undefined, token)).status).toBe(403);
+  expect((await request(valid, undefined, 'invalid')).status).toBe(401);
+  await pg.exec("UPDATE org_members SET role = 'viewer'");
+  const { reviewToken } = await rollbackReview(project, first.id, 'staging', token);
+  const confirm = () => request(base + '/' + first.id + '/rollback', { reviewToken }, token);
+  expect((await confirm()).status).toBe(403);
+  expect(put).not.toHaveBeenCalled();
+  await pg.exec("UPDATE org_members SET role = 'editor'");
+  expect((await confirm()).status).toBe(200);
+});
+
+it('fails closed for corrupted or incomplete inputs and incompatible rollback CDN paths', async () => {
+  const project = await bootstrap('alpha');
+  const first = await publish(project, 1, 'One');
+  const second = await publish(project, 2, 'Two');
+  const compare = () => request(comparePath(project, second.id, first.id));
+  const review = () => request(comparePath(project, 'active', first.id));
+  const { reviewToken } = await rollbackReview(project, first.id);
+  const confirm = () => request(`/projects/${project.id}/releases/${first.id}/rollback`, { reviewToken });
+  put.mockClear();
+  const otherCdn = JSON.stringify(first.manifest).replace(env.CDN_BASE_URL!, 'https://old.example.test');
+  await pg.query('UPDATE releases SET manifest_json = $1 WHERE id = $2', [otherCdn, first.id]);
+  expect((await compare()).status).toBe(200);
+  expect((await review()).status).toBe(409);
+  await expectReviewRequired(await confirm());
+  await pg.query('UPDATE releases SET manifest_json = $1 WHERE id = $2', [JSON.stringify(first.manifest), first.id]);
+  for (const [id, value] of [[first.id, 'One'], [second.id, 'Two']] as const) {
+    for (const invalid of ['[]', '{"title":true}', '{}']) {
+      await pg.query('UPDATE release_snapshots SET messages = $1 WHERE release_id = $2', [invalid, id]);
+      expect((await compare()).status).toBe(409);
+      expect((await review()).status).toBe(409);
+      await expectReviewRequired(await confirm());
+    }
+    await pg.query('UPDATE release_snapshots SET messages = $1 WHERE release_id = $2', [JSON.stringify({ title: value }), id]);
+  }
+  await pg.query('DELETE FROM release_snapshots WHERE release_id = $1', [first.id]);
+  expect((await compare()).status).toBe(409);
+  expect((await review()).status).toBe(409);
+  await expectReviewRequired(await confirm());
+  expect(await activeRelease(project)).toEqual([second.id]);
+  expect(put).not.toHaveBeenCalled();
+});
+
 it('reports the active release in history and diff even after a deep rollback', async () => {
   const project = await bootstrap('alpha');
   const path = `/projects/${project.id}/releases`;
@@ -342,7 +625,7 @@ it('reports the active release in history and diff even after a deep rollback', 
     INSERT INTO releases(environment_id, version_number, manifest_json, bundle_hashes)
     SELECT environment_id, generate_series(3, 32), '{}', '{}' FROM releases WHERE id = $1
   `, [first.id]);
-  expect((await request(path + '/' + first.id + '/rollback', {})).status).toBe(200);
+  expect((await reviewedRollback(project, first.id)).status).toBe(200);
   const history = await (await request(path + '?env=staging')).json() as {
     releases: { versionNumber: number; isActive: boolean }[];
   };
@@ -443,7 +726,7 @@ it('isolates two releases and rollbacks for different organizations sharing one 
   expect(attempt.status).toBe(404);
   expect(put).not.toHaveBeenCalled();
   for (const [project, target] of [[b, firstB], [a, firstA]] as const) {
-    const response = await request(`/projects/${project.id}/releases/${target.id}/rollback`, {});
+    const response = await reviewedRollback(project, target.id);
     expect(response.status).toBe(200);
     expect(await activeRelease(project)).toEqual([target.id]);
     expect(JSON.parse(objects.get(manifestKey(project))!)).toEqual(target.manifest);
@@ -470,7 +753,7 @@ it('keeps pre-migration slug URLs serving their original project', async () => {
   await publish(fresh, 1, 'New');
   const freshPointer = objects.get(manifestKey(fresh));
   await publish(legacy, 2, 'Legacy 2');
-  const rollback = await request(`/projects/${legacy.id}/releases/${first.id}/rollback`, {});
+  const rollback = await reviewedRollback(legacy, first.id);
   expect(rollback.status).toBe(200);
   expect(JSON.parse(objects.get('v1/shop/staging/manifest.json')!)).toEqual(first.manifest);
   expect(objects.get(manifestKey(fresh))).toBe(freshPointer);
@@ -486,13 +769,15 @@ it('rejects a foreign manifest identity or bundle URL before changing either poi
   const second = await publish(a, 2, 'Alpha 2');
   const other = await publish(b, 1, 'Beta');
   const before = new Map(objects);
+  const { reviewToken } = await rollbackReview(a, first.id);
   put.mockClear();
   for (const invalid of [
     { ...first.manifest, project: b.deliveryKey },
     { ...first.manifest, locales: other.manifest.locales },
   ]) {
     await pg.query('UPDATE releases SET manifest_json = $1::jsonb WHERE id = $2', [JSON.stringify(invalid), first.id]);
-    const response = await request(`/projects/${a.id}/releases/${first.id}/rollback`, {});
+    expect((await request(comparePath(a, 'active', first.id))).status).toBe(409);
+    const response = await request(`/projects/${a.id}/releases/${first.id}/rollback`, { reviewToken });
     expect(response.status).toBe(409);
     expect(await activeRelease(a)).toEqual([second.id]);
     expect(put).not.toHaveBeenCalled();
@@ -517,7 +802,8 @@ it('preserves nested namespaces and rejects unsafe writes before creating a draf
   const release = await request(base + '/releases', { env: 'staging' });
   expect(release.status).toBe(201);
   const { release: { id } } = await release.json() as { release: { id: string } };
-  expect((await request(base + '/releases/' + id + '/rollback', {})).status).toBe(200);
+  expect((await request(base + '/releases', { env: 'staging' })).status).toBe(201);
+  expect((await reviewedRollback(project, id)).status).toBe(200);
   expect([...objects.keys()].some(k => k.includes('/bundles/v1/ko.checkout/buttons.'))).toBe(true);
 });
 

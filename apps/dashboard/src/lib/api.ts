@@ -168,6 +168,30 @@ export interface ReleaseDiff {
   reviewToken?: string;
 }
 
+interface ReleaseVersion {
+  id: string;
+  versionNumber: number;
+  defaultLocale: string;
+  experimentCount: number;
+}
+
+export interface VersionComparison {
+  env: EnvironmentName;
+  from: ReleaseVersion;
+  to: ReleaseVersion;
+  changes: TranslationChange[];
+  experimentsChanged: boolean;
+}
+
+export type RollbackReview = VersionComparison & { reviewToken: string };
+
+function validVersion(version: ReleaseVersion) {
+  return version && typeof version.id === 'string' && !!version.id &&
+    Number.isSafeInteger(version.versionNumber) && version.versionNumber > 0 &&
+    typeof version.defaultLocale === 'string' && !!version.defaultLocale &&
+    Number.isSafeInteger(version.experimentCount) && version.experimentCount >= 0;
+}
+
 export type ProdReview = ReleaseDiff & { env: 'prod'; reviewToken: string };
 export type PublishInput = { notes?: string } & (
   | { env: 'prod'; reviewToken: string }
@@ -450,14 +474,32 @@ export class LingoPulseApiClient {
     );
   }
 
+  compareReleases(projectId: string, env: EnvironmentName, from: 'active', to: string): Promise<RollbackReview>;
+  compareReleases(projectId: string, env: EnvironmentName, from: string, to: string): Promise<VersionComparison>;
+  async compareReleases(projectId: string, env: EnvironmentName, from: string, to: string): Promise<VersionComparison> {
+    const query = new URLSearchParams({ env, from, to });
+    const result = await this.request<VersionComparison & { ok: true; reviewToken?: string }>(
+      'GET', `/api/v1/projects/${encodeURIComponent(projectId)}/releases/compare?${query}`
+    );
+    if (!result?.ok || result.env !== env || !validVersion(result.from) || !validVersion(result.to) ||
+        result.to.id !== to || result.from.id === to || result.from.versionNumber === result.to.versionNumber ||
+        typeof result.experimentsChanged !== 'boolean' || !Array.isArray(result.changes) || !result.changes.every(validChange) ||
+        (from === 'active' ? typeof result.reviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(result.reviewToken)
+                           : result.from.id !== from)) {
+      throw new Error('Invalid version comparison');
+    }
+    return result;
+  }
+
   async rollbackRelease(
     projectId: string,
-    releaseId: string
+    releaseId: string,
+    reviewToken: string
   ): Promise<{ ok: true; rolledBackTo: number }> {
     return this.request(
       'POST',
       `/api/v1/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(releaseId)}/rollback`,
-      {}
+      { reviewToken }
     );
   }
 
