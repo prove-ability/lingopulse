@@ -147,7 +147,13 @@ npx lingopulse push --locale ko --namespace common
 npx lingopulse pull --locale en --namespace common
 ```
 
-Sync reads and writes editable translations, including drafts. Review them in the dashboard and publish a release separately to update your users' apps. See the [CLI guide](./packages/cli/README.md) for conflict handling and CI checks.
+Sync reads and writes editable translations, including drafts. See the [CLI guide](./packages/cli/README.md) for conflict handling and CI checks.
+
+### Review saved drafts before publishing
+
+In the dashboard, select **dev**, **staging** or **prod** and open **Compare drafts** beside **Publish**. Search by namespace, key or text and filter by locale or change type. Each row shows one translation in the active release alongside its saved value. An empty string and an absent translation are different.
+
+Before the first release, every saved translation appears as an addition. After a rollback the comparison follows the restored version. Use **Refresh** to pick up changes from a teammate or CLI push. Unsaved edits, project settings and A/B tests are excluded. Publishing is a separate action and includes all saved translations, even when you filter the comparison.
 
 ## Dashboard languages
 

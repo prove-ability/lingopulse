@@ -26,6 +26,7 @@ import {
 import { shortHash } from '../lib/crypto.js';
 import { createDb } from '../lib/db.js';
 import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
+import { readReleaseDiff } from '../lib/releaseDiff.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -58,7 +59,7 @@ function bundlePath(path: string, version: number, locale: string, namespace: st
 }
 
 function ownsManifest(
-  value: unknown, cdn: string, key: string, env: string, version: number
+  value: unknown, cdn: string | null, key: string, env: string, version: number
 ) {
   const manifest = value as Manifest | null;
   if (manifest?.project !== key || manifest.env !== env || manifest.releaseVersion !== version ||
@@ -68,10 +69,14 @@ function ownsManifest(
   const path = deliveryPath(key, env);
   return Object.entries(manifest.locales).every(([locale, bundles]) =>
     validBundlePart(locale) && bundles && typeof bundles === 'object' && !Array.isArray(bundles) &&
-    Object.entries(bundles).every(([namespace, ref]) =>
-      validBundleNamespace(namespace) && typeof ref?.hash === 'string' && /^[a-f0-9]{8}$/.test(ref.hash) &&
-      ref.url === `${cdn}/${bundlePath(path, version, locale, namespace, ref.hash)}`
-    )
+    Object.entries(bundles).every(([namespace, ref]) => {
+      if (!validBundleNamespace(namespace) || typeof ref?.hash !== 'string' || !/^[a-f0-9]{8}$/.test(ref.hash) ||
+          typeof ref.url !== 'string') return false;
+      const suffix = `/${bundlePath(path, version, locale, namespace, ref.hash)}`;
+      // Read-only comparisons can use snapshots published on a previous CDN
+      // host. Rollback still requires an exact match to the configured URL.
+      return cdn === null ? ref.url.endsWith(suffix) : ref.url === cdn + suffix;
+    })
   );
 }
 
@@ -101,9 +106,14 @@ releaseRoutes.get('/:projectId/releases', async (c) => {
         ? and(eq(environments.projectId, projectId), eq(environments.name, envName))
         : eq(environments.projectId, projectId)
     )
-    .orderBy(desc(releases.versionNumber))
+    .orderBy(
+      ...(envName ? [desc(eq(releases.id, environments.activeReleaseId))] : []),
+      desc(releases.versionNumber)
+    )
     .limit(30);
 
+  // Reserve a slot for a deep rollback, but keep the newest version first.
+  if (envName) rows.sort((a, b) => b.versionNumber - a.versionNumber);
   return c.json({
     ok: true,
     releases: rows.map((r) => ({
@@ -111,6 +121,30 @@ releaseRoutes.get('/:projectId/releases', async (c) => {
       isActive: r.activeReleaseId === r.id,
     })),
   });
+});
+
+releaseRoutes.get('/:projectId/releases/diff', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const names = c.req.queries('env');
+  const env = names?.[0];
+  if (names?.length !== 1 || (env !== 'dev' && env !== 'staging' && env !== 'prod')) {
+    return c.json({ ok: false, error: 'Specify one env (dev, staging or prod)' }, 400);
+  }
+
+  const diff = await readReleaseDiff(createDb(c.env.DATABASE_URL), c.req.param('projectId'), env);
+  if (!diff) return c.json({ ok: false, error: 'Environment not found' }, 404);
+
+  const { version_number: activeVersion, manifest_json: manifest, snapshot_bundles: bundles } = diff;
+  if (diff.has_active) {
+    // A missing or mismatched snapshot must never look like newly added text.
+    if (activeVersion === null || !manifest || !ownsManifest(manifest, null, diff.delivery_key, env, activeVersion) ||
+        diff.invalid_snapshot ||
+        bundles.length !== Object.values(manifest.locales).reduce((n, refs) => n + Object.keys(refs).length, 0) ||
+        bundles.some(([locale, namespace]) => !Object.hasOwn(manifest.locales[locale] ?? {}, namespace))) {
+      return c.json({ ok: false, error: 'Active release snapshot is unavailable' }, 409);
+    }
+  }
+  return c.json({ ok: true, env, activeVersion, changes: diff.changes });
 });
 
 /**
@@ -172,7 +206,7 @@ releaseRoutes.post(
     if (row.locale === project.defaultLocale) sources.set(row.keyId, row.value);
   }
   const placeholderErrors: Array<{ key: string; locale: string; missing: string[] }> = [];
-  const grouped = new Map<string, Record<string, string>>();
+  const grouped = new Map<string, Map<string, string>>();
 
   for (const row of rows) {
     if (!validBundlePart(row.locale) || !validBundleNamespace(row.namespaceName)) {
@@ -189,8 +223,9 @@ releaseRoutes.post(
     }
 
     const groupKey = `${row.locale}::${row.namespaceName}`;
-    const map = grouped.get(groupKey) ?? {};
-    map[row.key] = row.value;
+    // Saved keys are literal strings, including names inherited from Object.
+    const map = grouped.get(groupKey) ?? new Map<string, string>();
+    map.set(row.key, row.value);
     grouped.set(groupKey, map);
   }
 
@@ -220,10 +255,11 @@ releaseRoutes.post(
     messages: Record<string, string>;
   }> = [];
 
-  for (const [groupKey, messages] of grouped.entries()) {
+  for (const [groupKey, entries] of grouped.entries()) {
     const [locale, namespaceName] = groupKey.split('::');
     if (!locale || !namespaceName) continue;
 
+    const messages = Object.fromEntries(entries);
     const payload: BundlePayload = {
       locale,
       namespace: namespaceName,

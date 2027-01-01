@@ -140,6 +140,122 @@ async function activeRelease(project: Project) {
   return releases.filter((row) => row.isActive).map((row) => row.id);
 }
 
+it('compares only saved, publishable translations by namespace, key and locale', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  const compare = async (env: string) => {
+    const res = await request(base + '/releases/diff?env=' + env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    return res.json();
+  };
+  const edit = async (namespace: string, translations: Record<string, string>) => {
+    const res = await request(base + '/strings', { namespace, key: 'cart.title', translations }, undefined, 'PUT');
+    expect(res.status).toBe(200);
+    return (await res.json() as { id: string }).id;
+  };
+  expect(await compare('staging')).toEqual({ ok: true, env: 'staging', activeVersion: null, changes: [] });
+  expect((await request(base + '/releases', { env: 'dev' })).status).toBe(201);
+  await edit('common', { ko: '구매', en: 'Shop', ar: 'تسوق' });
+  const id = await edit('checkout/buttons', { en: '' });
+  expect((await request(base + '/releases', { env: 'staging' })).status).toBe(201);
+  expect(await compare('staging')).toEqual({ ok: true, env: 'staging', activeVersion: 1, changes: [] });
+  await edit('common', { 'zh-Hant': '', en: 'Shop \n', ko: '' });
+  expect((await request(base + '/strings/' + id, undefined, undefined, 'DELETE')).status).toBe(200);
+  put.mockClear();
+  const common = { namespace: 'common', key: 'cart.title' };
+  expect(await compare('staging')).toEqual({
+    ok: true, env: 'staging', activeVersion: 1,
+    changes: [
+      { namespace: 'checkout/buttons', key: 'cart.title', locale: 'en', kind: 'removed', before: '', after: null },
+      { ...common, locale: 'en', kind: 'changed', before: 'Shop', after: 'Shop \n' },
+      { ...common, locale: 'ko', kind: 'changed', before: '구매', after: '' },
+      { ...common, locale: 'zh-Hant', kind: 'added', before: null, after: '' },
+    ],
+  });
+  const additions = [
+    { ...common, locale: 'ar', kind: 'added', before: null, after: 'تسوق' },
+    { ...common, locale: 'en', kind: 'added', before: null, after: 'Shop \n' },
+    { ...common, locale: 'ko', kind: 'added', before: null, after: '' },
+    { ...common, locale: 'zh-Hant', kind: 'added', before: null, after: '' },
+  ];
+  expect(await compare('prod')).toEqual({ ok: true, env: 'prod', activeVersion: null, changes: additions });
+  expect(await compare('dev')).toEqual({ ok: true, env: 'dev', activeVersion: 1, changes: additions });
+  expect(put).not.toHaveBeenCalled();
+  expect((await request(base + '/releases', { env: 'staging' })).status).toBe(201);
+  expect(await compare('staging')).toEqual({ ok: true, env: 'staging', activeVersion: 2, changes: [] });
+});
+
+it('preserves literal key names in both the draft and the published snapshot', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  const edit = await request(base + '/strings', {
+    key: '__proto__', translations: { ko: 'literal' },
+  }, undefined, 'PUT');
+  expect(edit.status).toBe(200);
+  const compare = async () => (await request(base + '/releases/diff?env=staging')).json();
+  expect(await compare()).toMatchObject({ changes: [{ key: '__proto__', kind: 'added', after: 'literal' }] });
+  expect((await request(base + '/releases', { env: 'staging' })).status).toBe(201);
+  expect(await compare()).toMatchObject({ activeVersion: 1, changes: [] });
+});
+
+it('reports the active release in history and diff even after a deep rollback', async () => {
+  const project = await bootstrap('alpha');
+  const path = `/projects/${project.id}/releases`;
+  const first = await publish(project, 1, 'One');
+  await publish(project, 2, 'Two');
+  await pg.query(`
+    INSERT INTO releases(environment_id, version_number, manifest_json, bundle_hashes)
+    SELECT environment_id, generate_series(3, 32), '{}', '{}' FROM releases WHERE id = $1
+  `, [first.id]);
+  expect((await request(path + '/' + first.id + '/rollback', {})).status).toBe(200);
+  const history = await (await request(path + '?env=staging')).json() as {
+    releases: { versionNumber: number; isActive: boolean }[];
+  };
+  expect(history.releases.map(r => r.versionNumber)).toEqual([...Array.from({ length: 29 }, (_, i) => 32 - i), 1]);
+  expect(history.releases.filter(r => r.isActive)).toMatchObject([{ versionNumber: 1 }]);
+  const modified = JSON.stringify(first.manifest).replace(env.CDN_BASE_URL!, 'https://old.example.test');
+  await pg.query('UPDATE releases SET manifest_json = $1 WHERE id = $2', [modified, first.id]);
+  expect((await request(path + '/' + first.id + '/rollback', {})).status).toBe(409);
+  put.mockClear();
+  expect(await (await request(path + '/diff?env=staging')).json()).toEqual({
+    ok: true, env: 'staging', activeVersion: 1,
+    changes: [{ namespace: 'common', key: 'title', locale: 'ko', kind: 'changed', before: 'One', after: 'Two' }],
+  });
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('requires a single environment and membership, and refuses incomplete or foreign snapshots', async () => {
+  const { token } = await signUserSession({
+    userId: crypto.randomUUID(), name: 'Owner', email: 'owner@example.test',
+  }, env.AUTH_SESSION_SECRET!);
+  const a = await bootstrap('alpha', token);
+  const b = await bootstrap('beta');
+  const diff = `/projects/${a.id}/releases/diff`;
+  for (const query of ['', '?env=', '?env=stg', '?env=prod&env=dev']) {
+    expect((await request(diff + query, undefined, token)).status).toBe(400);
+  }
+  await pg.query("DELETE FROM environments WHERE project_id = $1 AND name = 'dev'", [a.id]);
+  expect((await request(diff + '?env=dev', undefined, token)).status).toBe(404);
+  const first = await publish(a, 1, 'Alpha');
+  const foreign = await publish(b, 1, 'Beta');
+  expect((await request(`/projects/${b.id}/releases/diff?env=staging`, undefined, token)).status).toBe(403);
+  const compare = () => request(diff + '?env=staging', undefined, token);
+  expect((await compare()).status).toBe(200);
+  put.mockClear();
+  for (const invalid of ['[]', '{"title":true}', '{}']) {
+    await pg.query('UPDATE release_snapshots SET messages = $1 WHERE release_id = $2', [invalid, first.id]);
+    expect((await compare()).status).toBe(409);
+  }
+  await pg.query('DELETE FROM release_snapshots WHERE release_id = $1', [first.id]);
+  expect((await compare()).status).toBe(409);
+  await pg.query("UPDATE environments SET active_release_id = $1 WHERE project_id = $2 AND name = 'staging'", [foreign.id, a.id]);
+  const response = await compare();
+  expect(response.status).toBe(409);
+  expect(await response.text()).not.toContain('Beta');
+  expect(put).not.toHaveBeenCalled();
+});
+
 function sdk(project: Project) {
   return new LingoPulseClient({
     project: project.deliveryKey, env: 'staging', locale: 'ko', publishableKey: 'pk_test',

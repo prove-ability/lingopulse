@@ -9,6 +9,28 @@ function jsonRes(body: unknown, status = 200): Response {
 }
 
 describe('LingoPulseApiClient', () => {
+  it('requests an authenticated, environment-specific comparison without sending editor input', async () => {
+    const result = { ok: true, env: 'staging', activeVersion: 2, changes: [] };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonRes(result));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    expect(await client.getReleaseDiff('org/project', 'staging')).toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/org%2Fproject/releases/diff?env=staging',
+      expect.objectContaining({
+        method: 'GET', body: undefined, headers: expect.objectContaining({ Authorization: 'Bearer fixture' }),
+      }));
+  });
+
+  it('never turns a missing snapshot or a response for a different environment into zero changes', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonRes({ ok: false, error: 'No snapshot' }, 409))
+      .mockResolvedValueOnce(jsonRes({ ok: true, env: 'dev', activeVersion: null, changes: [] }))
+      .mockResolvedValueOnce(jsonRes({ ok: true, env: 'prod', activeVersion: 3 }));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    await expect(client.getReleaseDiff('p', 'prod')).rejects.toMatchObject({ status: 409 });
+    await expect(client.getReleaseDiff('p', 'prod')).rejects.toThrow('Invalid release comparison');
+    await expect(client.getReleaseDiff('p', 'prod')).rejects.toThrow('Invalid release comparison');
+  });
+
   it.each(['cli_read', 'cli_write', 'publishable', 'secret'] as const)(
     'creates, lists and revokes a %s key for just the selected project',
     async (keyType) => {
