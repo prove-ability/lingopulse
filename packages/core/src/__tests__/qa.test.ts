@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { runTranslationQa } from '../qa.js';
+import { placeholderCases } from '../../../../tests/placeholder-cases.js';
+import { missingPlaceholders, requiredPlaceholders, runTranslationQa } from '../qa.js';
+
+describe('source-aware placeholder QA', () => {
+  it.each(placeholderCases)('compares %s with %s', (sourceText, targetText, expected) => {
+    expect(missingPlaceholders(sourceText, targetText)).toEqual(expected);
+    const errors = runTranslationQa({ sourceText, targetText, expectedPlaceholders: [], targetLocale: 'en' })
+      .filter(f => f.type === 'placeholder_mismatch');
+    expect(errors.map(f => f.metadata?.missing)).toEqual(expected.length ? [expected] : []);
+  });
+
+  it('recovers i18next syntax from source while retaining extra stored requirements', () => {
+    const source = '{{price}} {{user.name}}';
+    const stored = ['price', 'ref', 'ref'];
+    expect(requiredPlaceholders(source, stored)).toEqual(['{{price}}', '{{user.name}}', 'ref']);
+    expect(missingPlaceholders(source, '{{ price, number }} {{user.name}}', stored)).toEqual(['ref']);
+    expect(missingPlaceholders('', '{{ref}}', ['ref'])).toEqual(['ref']);
+  });
+});
 
 describe('runTranslationQa', () => {
   it('flags missing placeholders as release-blocking errors', () => {

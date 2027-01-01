@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { uiError, useDashboardCopy } from '../lib/dashboardMessages';
-import { getLocaleDirection, interpolate } from '@lingopulse/core';
+import { getLocaleDirection, interpolate, placeholderLabel } from '@lingopulse/core';
 import type { StringItem } from '../lib/api';
 import { Badge, Button, Card, Input, Select, TextArea } from './ui';
 
@@ -374,7 +374,7 @@ export function StringsTab({
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           {item.placeholders.map((p) => (
                             <Badge key={p} tone="neutral" className="font-mono text-[10px]">
-                              {`{${p}}`}
+                              {placeholderLabel(p)}
                             </Badge>
                           ))}
                         </div>
@@ -382,19 +382,22 @@ export function StringsTab({
                     </td>
                     {locales.map((loc) => {
                       const missing = item.qa.missingPlaceholders[loc];
+                      const errorId = missing ? `missing-${item.id}-${loc}` : undefined;
                       return (
                         <td key={loc} className="px-4 py-3 align-top">
                           <Input
                             dir={getLocaleDirection(loc)}
                             lang={loc}
                             aria-label={`${item.namespace}:${item.key} (${loc})`}
+                            aria-invalid={missing ? true : undefined}
+                            aria-describedby={errorId}
                             value={getDraftValue(item, loc)}
                             onChange={(e) => setDraftValue(item.id, loc, e.target.value)}
                             className={`min-w-44 py-1.5 text-sm ${missing ? 'border-danger' : ''}`}
                           />
                           {missing && (
-                            <div className="mt-1 text-[11px] font-medium text-danger">
-                              {t('strings.missing')}: {missing.join(', ')}
+                            <div id={errorId} className="mt-1 text-[11px] font-medium text-danger">
+                              {t('strings.missing')}: {missing.map(placeholderLabel).join(', ')}
                             </div>
                           )}
                         </td>

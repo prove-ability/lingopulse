@@ -1,6 +1,6 @@
 import {
-  extractPlaceholders,
   flattenMessages,
+  placeholderLabel,
   runTranslationQa,
   type QaFinding,
 } from '@lingopulse/core';
@@ -88,20 +88,6 @@ const pairs: Record<string, string> = {
   로: '으로/로',
 };
 
-// Consume i18next tokens first so their inner braces cannot satisfy a LingoPulse variable.
-function tokens(text: string, side: 'source' | 'target'): Set<string> {
-  const found = new Set<string>();
-  const rest = text.replace(/\{\{([^{}]+)\}\}/g, (_, body: string) => {
-    const name = body.split(',', 1)[0]?.trim().replace(/^-\s*/, '');
-    if (name) found.add(`{{${name}}}`);
-    return ' ';
-  });
-  // A particle selector emits only a particle, not the substituted value.
-  const values = side === 'target' ? rest.replace(/\{\w+\|[^:{}|/]+\/[^:{}|/]+\}/g, ' ') : rest;
-  for (const name of extractPlaceholders(values)) found.add(`{${name}}`);
-  return found;
-}
-
 function parse(json: string, side: 'source' | 'target', language: DashboardLocale) {
   const copy = diagnostics[language];
   const label = copy[side];
@@ -167,18 +153,6 @@ export function analyzeJson(
       continue;
     }
 
-    const actual = tokens(targetText, 'target');
-    const missing = [...tokens(sourceText, 'source')].filter((token) => !actual.has(token));
-    if (missing.length) {
-      rows.push({
-        key,
-        severity: 'error',
-        code: 'placeholder_mismatch',
-        message: copy.placeholders + missing.join(', '),
-      });
-    }
-
-    // Variable syntax is checked above. Keep the core length and Korean-particle rules.
     const findings = runTranslationQa({
       sourceText,
       targetText,
@@ -186,7 +160,14 @@ export function analyzeJson(
       expectedPlaceholders: [],
     });
     for (const { type, severity, metadata } of findings) {
-      if (type === 'length_overflow') {
+      if (type === 'placeholder_mismatch' && Array.isArray(metadata?.missing)) {
+        rows.push({
+          key,
+          severity,
+          code: type,
+          message: copy.placeholders + metadata.missing.map(placeholderLabel).join(', '),
+        });
+      } else if (type === 'length_overflow') {
         const lengths = `${metadata?.sourceLen} → ${metadata?.targetLen}`;
         rows.push({
           key,

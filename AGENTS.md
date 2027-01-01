@@ -52,7 +52,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 2. **Next.js App Router safety in `@lingopulse/react`:** Preserve `'use client'` banners in bundled outputs and keep `ssrSafe: true` as the default to prevent hydration mismatches.
 3. **Immutable OTA rollback model:** Never mutate published content-hashed JSON bundles in R2; rollbacks must only update `manifest.json`.
    Use `projects.deliveryKey` for all CDN paths and SDK configuration. Slugs are organization-scoped. See [the migration and rollout guide](./docs/cdn-delivery.md).
-4. **Release-blocking QA:** Preserve `HTTP 422` validation when required `{placeholder}` variables are missing across locales.
+4. **Release-blocking QA:** Preserve HTTP 422 for missing SDK `{name}` or i18next `{{name}}` variables. Use the source-aware helpers in `packages/core/src/qa.ts` across the free checker, CLI and API. Add shared examples in `tests/placeholder-cases.ts`.
 5. **Secrets hygiene:** Never read, print, or commit `.env.local` or `apps/api/.dev.vars`.
 6. **Before pushing:** Husky runs `pnpm typecheck && pnpm test` on `pre-push`. Always run `pnpm build && pnpm typecheck && pnpm test` after cross-package changes.
 7. **CLI permissions** — Keep management routes closed to CLI keys. The three sync reads accept both CLI grants. Only `cli_write` adds checked import. Existing databases need [migration 002](./packages/db/migrations/002-cli-key-types.sql) before enabling issuance. See the [CLI permissions guide](./packages/cli/README.md#choose-a-cli-key).

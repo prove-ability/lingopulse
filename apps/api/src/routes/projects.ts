@@ -16,6 +16,7 @@ import {
   extractPlaceholders,
   flattenMessages,
   normalizeLocale,
+  requiredPlaceholders,
   runTranslationQa,
   unflattenMessages,
   type QaFinding,
@@ -476,7 +477,8 @@ syncRoutes.get('/:projectId/strings', requireSyncRead, async (c) => {
   const projectId = c.req.param('projectId');
   const namespaceFilter = c.req.query('namespace');
   const db = createDb(c.env.DATABASE_URL);
-  const cli = c.get('projectKeyType')?.startsWith('cli_');
+  const keyType = c.get('projectKeyType');
+  const cli = keyType?.startsWith('cli_');
 
   const [projectRow] = cli ? [] : await db
     .select({ defaultLocale: projects.defaultLocale })
@@ -547,14 +549,8 @@ syncRoutes.get('/:projectId/strings', requireSyncRead, async (c) => {
     const findings: Record<string, QaFinding[]> = {};
 
     for (const [locale, entry] of Object.entries(locMap)) {
-      const actual = extractPlaceholders(entry.value);
-      const missing = expected.filter((token) => !actual.includes(token));
-      if (missing.length > 0) {
-        missingPlaceholders[locale] = missing;
-      }
-
       const localeFindings = runTranslationQa({
-        sourceText: sourceText || entry.value,
+        sourceText,
         targetText: entry.value,
         targetLocale: locale,
         expectedPlaceholders: expected,
@@ -563,11 +559,16 @@ syncRoutes.get('/:projectId/strings', requireSyncRead, async (c) => {
       });
       if (localeFindings.length > 0) {
         findings[locale] = localeFindings;
+        // Keep the editor's inline errors identical to the QA Center findings.
+        const missing = localeFindings.find((f) => f.type === 'placeholder_mismatch')?.metadata?.missing;
+        if (Array.isArray(missing)) missingPlaceholders[locale] = missing;
       }
     }
 
     return {
       ...k,
+      // CLI 0.3.0 also accepts full Secret keys and expects the stored bare names.
+      placeholders: keyType === 'secret' ? expected : requiredPlaceholders(sourceText, expected),
       translations: locMap,
       qa: {
         missingPlaceholders,

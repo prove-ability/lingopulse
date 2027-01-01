@@ -12,7 +12,7 @@ import {
   translations,
 } from '@lingopulse/db';
 import {
-  extractPlaceholders,
+  missingPlaceholders,
   type ActiveExperiment,
   type BundlePayload,
   type EnvironmentName,
@@ -153,6 +153,7 @@ releaseRoutes.post(
 
   const rows = await db
     .select({
+      keyId: stringKeys.id,
       namespaceName: namespaces.name,
       key: stringKeys.key,
       placeholders: stringKeys.placeholders,
@@ -164,7 +165,12 @@ releaseRoutes.post(
     .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
     .where(and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false)));
 
-  // Guard: reject release if any translation breaks expected placeholders
+  // Read source text from this same snapshot. Older metadata may omit i18next
+  // tokens or store their names without the double braces.
+  const sources = new Map<string, string>();
+  for (const row of rows) {
+    if (row.locale === project.defaultLocale) sources.set(row.keyId, row.value);
+  }
   const placeholderErrors: Array<{ key: string; locale: string; missing: string[] }> = [];
   const grouped = new Map<string, Record<string, string>>();
 
@@ -173,8 +179,7 @@ releaseRoutes.post(
       return c.json({ ok: false, error: 'Invalid locale or namespace for CDN delivery' }, 422);
     }
     const expected = Array.isArray(row.placeholders) ? row.placeholders : [];
-    const actual = extractPlaceholders(row.value);
-    const missing = expected.filter((token) => !actual.includes(token));
+    const missing = missingPlaceholders(sources.get(row.keyId) ?? '', row.value, expected);
     if (missing.length > 0) {
       placeholderErrors.push({
         key: `${row.namespaceName}:${row.key}`,

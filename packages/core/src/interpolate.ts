@@ -7,8 +7,8 @@
  *   (`#` is replaced with the numeric value)
  *
  * NOTE for maintainers/agents:
- * Keep `TOKEN_PATTERN` in sync with `extractPlaceholders` because the release gate
- * in `apps/api/src/routes/releases.ts` relies on it to block deploys with missing vars.
+ * This pattern serves SDK rendering and stored bare variable names. Use
+ * missingPlaceholders in qa.ts for comparisons that also support i18next.
  */
 const TOKEN_PATTERN = /\{([a-zA-Z0-9_]+)(?:\|([^}]+))?\}/g;
 
@@ -129,7 +129,7 @@ export function pickKoreanJosa(value: string, pair: string): string {
 }
 
 /**
- * Extracts unique placeholder variable names for QA validation.
+ * Extracts unique SDK variable names for stored placeholder metadata.
  * Example: `"{planName} {planName|으로/로} {count}명"` -> `["planName", "count"]`
  */
 export function extractPlaceholders(template: string): string[] {

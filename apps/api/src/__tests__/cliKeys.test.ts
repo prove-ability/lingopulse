@@ -205,6 +205,20 @@ it('preserves full project secrets, dashboard sessions and publishable SDK keys'
   expect(telemetry.status).toBe(202);
 });
 
+it('shows normalized i18next badges to the editor without changing legacy CLI metadata', async () => {
+  const read = await issue('cli_read');
+  const write = await issue('cli_write');
+  const save = await api(owner, base + '/strings', 'PUT', {
+    key: 'title', translations: { ko: '{{price}} {{user.name}}' },
+  });
+  expect(save.status).toBe(200);
+  const list = async (token: string) => (await api(token, base + '/strings')).json();
+  expect(await list(owner)).toMatchObject({ items: [{ placeholders: ['{{price}}', '{{user.name}}'] }] });
+  for (const token of [read.token, write.token, fixture.keys.secretKey]) {
+    expect(await list(token)).toMatchObject({ items: [{ placeholders: ['price'] }] });
+  }
+});
+
 it('runs CLI init, pull and preview with read access but only applies a push with write access', async () => {
   const read = await issue('cli_read');
   const write = await issue('cli_write');
