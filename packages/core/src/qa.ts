@@ -40,6 +40,45 @@ export interface TranslationQaInput {
 const HARDCODED_KO_JOSA_PATTERN =
   /\{([a-zA-Z0-9_]+)\}(으로|로|이|가|을|를|은|는|과|와)(?=\s|[.,!?)\]}"']|$)/g;
 
+// The wire format keeps bare SDK names. Keep i18next braces so the two
+// syntaxes remain distinct even if the same name occurs in both forms.
+function qaTokens(text: string, target: boolean): Set<string> {
+  const found = new Set<string>();
+  const sdk = text.replace(/\{\{([^{}]+)\}\}/g, (_, body: string) => {
+    const name = body.split(',', 1)[0]!.trim().replace(/^-\s*/, '');
+    if (name) found.add(`{{${name}}}`);
+    return ' ';
+  });
+  // A particle selector alone emits only a particle. Plurals carry the value.
+  const values = target ? sdk.replace(/\{\w+\|[^:{}|/]+\/[^:{}|/]+\}/g, ' ') : sdk;
+  for (const name of extractPlaceholders(values)) found.add(name);
+  return found;
+}
+
+/** Read the actual source, including variables absent from older stored lists. */
+export function requiredPlaceholders(sourceText: string, expected: readonly string[] = []): string[] {
+  const required = qaTokens(sourceText, false);
+  for (const name of expected) {
+    // Legacy extraction stored the inner name of {{name}} as an SDK variable.
+    // If the source also uses {name}, it is already in the set independently.
+    if (!required.has(`{{${name}}}`)) required.add(name);
+  }
+  return [...required];
+}
+
+export function missingPlaceholders(
+  sourceText: string, targetText: string, expected: readonly string[] = []
+): string[] {
+  const required = requiredPlaceholders(sourceText, expected);
+  if (!required.length) return [];
+  const actual = qaTokens(targetText, true);
+  return required.filter(name => !actual.has(name));
+}
+
+export function placeholderLabel(name: string): string {
+  return name.startsWith('{{') ? name : `{${name}}`;
+}
+
 /**
  * Zero-cost deterministic translation QA engine shared by both the API and Dashboard.
  *
@@ -61,17 +100,14 @@ export function runTranslationQa(input: TranslationQaInput): QaFinding[] {
   } = input;
 
   // 1. Placeholder validation (release-blocking error)
-  if (expectedPlaceholders.length > 0) {
-    const actual = extractPlaceholders(targetText);
-    const missing = expectedPlaceholders.filter((token) => !actual.includes(token));
-    if (missing.length > 0) {
-      findings.push({
-        type: 'placeholder_mismatch',
-        severity: 'error',
-        message: `필수 변수 누락: ${missing.join(', ')}`,
-        metadata: { missing },
-      });
-    }
+  const missing = missingPlaceholders(sourceText, targetText, expectedPlaceholders);
+  if (missing.length > 0) {
+    findings.push({
+      type: 'placeholder_mismatch',
+      severity: 'error',
+      message: `필수 변수 누락: ${missing.join(', ')}`,
+      metadata: { missing },
+    });
   }
 
   // 2. Glossary rules (case-insensitive substring match against sourceText)

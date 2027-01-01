@@ -281,3 +281,59 @@ it('rejects unsafe legacy data before writing release objects', async () => {
   expect(put).not.toHaveBeenCalled();
   expect((await pg.query('SELECT id FROM releases')).rows).toEqual([]);
 });
+
+it('uses the project source per namespace for identical editor and publish QA on legacy rows', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  await pg.query("UPDATE projects SET default_locale = 'en' WHERE id = $1", [project.id]);
+  const save = async (namespace: string, translations: Record<string, string>, placeholders?: string[]) => {
+    const res = await request(base + '/strings', { namespace, key: 'title', translations, placeholders }, undefined, 'PUT');
+    expect(res.status).toBe(200);
+  };
+  // Target inserted before the source. Older metadata can omit formatted or dotted variables.
+  await save('cart', { ko: '가격 {{ price, number }}', en: 'Price {{price}}' }, ['price']);
+  await save('profile', { ko: '회원 {name}', en: 'User {{- user.name}}' }, []);
+  const editor = await request(base + '/strings');
+  const data = await editor.json() as { items: { qa: unknown }[] };
+  expect(data.items[0]?.qa).toEqual({ missingPlaceholders: {}, findings: {} });
+  expect(data).toMatchObject({
+    items: [
+      { namespace: 'cart', placeholders: ['{{price}}'] },
+      { namespace: 'profile', placeholders: ['{{user.name}}'], qa: {
+        missingPlaceholders: { ko: ['{{user.name}}'] },
+        findings: { ko: [{ type: 'placeholder_mismatch', metadata: { missing: ['{{user.name}}'] } }] },
+      } },
+    ],
+  });
+  const blocked = await request(base + '/releases', { env: 'staging' });
+  expect(blocked.status).toBe(422);
+  expect(await blocked.json()).toEqual({
+    ok: false, error: 'Placeholder validation failed',
+    details: [{ key: 'profile:title', locale: 'ko', missing: ['{{user.name}}'] }],
+  });
+  expect(put).not.toHaveBeenCalled();
+  expect(await activeRelease(project)).toEqual([]);
+
+  await save('profile', { ko: '회원 {{ user.name }}' });
+  const released = await request(base + '/releases', { env: 'staging' });
+  expect(released.status).toBe(201);
+  expect(await released.json()).toMatchObject({ manifest: { defaultLocale: 'en', releaseVersion: 1 } });
+});
+
+it('rejects mixed syntax and keeps explicit requirements before any bundle write', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  const edit = await request(base + '/strings', {
+    key: 'welcome', translations: { ko: '{name} {{name}}', en: '{{name}}' }, placeholders: ['name', 'extra'],
+  }, undefined, 'PUT');
+  expect(edit.status).toBe(200);
+  const res = await request(base + '/releases', { env: 'staging' });
+  expect(res.status).toBe(422);
+  expect(await res.json()).toMatchObject({
+    details: expect.arrayContaining([
+      { key: 'common:welcome', locale: 'ko', missing: ['extra'] },
+      { key: 'common:welcome', locale: 'en', missing: expect.arrayContaining(['name', 'extra']) },
+    ]),
+  });
+  expect(put).not.toHaveBeenCalled();
+});

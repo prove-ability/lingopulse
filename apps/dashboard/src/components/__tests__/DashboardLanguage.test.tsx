@@ -175,6 +175,12 @@ describe('LingoPulse project dashboard', () => {
     expect(html).toContain('Welcome');
   });
 
+  it('links an invalid translation to its visible missing variable', () => {
+    const html = render('en');
+    expect(html).toMatch(/<input[^>]*aria-invalid="true"[^>]*aria-describedby="missing-id-en"/);
+    expect(html).toMatch(/id="missing-id-en"[^>]*>[^<]*\{name\}/);
+  });
+
   it.each(['en', 'ja', 'es', 'de'])('renders all five tabs in English for %s', (locale) => {
     const html = render(locale);
     for (const label of [

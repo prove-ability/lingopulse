@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { placeholderCases } from '../../../tests/placeholder-cases.js';
 import { run, formatReport, help } from './cli.js';
 import { configFile, save } from './files.js';
 import type { Change } from './api.js';
@@ -167,21 +168,16 @@ it('checks omitted languages and refuses missing files, source keys and placehol
   await put('ko', '{"pay":"{name} 결제"}');
   const failed = await execute('push', '--locale', 'ko', '--overwrite');
   expect(failed.code).toBe(1);
-  expect(failed.errors[0]).toContain('[en] missing placeholders: name');
+  expect(failed.errors[0]).toContain('[en] missing placeholders: {name}');
   expect(writes).toHaveLength(0);
 });
 
-it.each([
-  ['Hello {{user.name}}', 'Hello', 1],
-  ['Hi {{name}}', 'Hello {name}', 1],
-  ['Hello {name}', '{name|이/가}', 1],
-  ['{{price, number}}', '{{ price }}', 0],
-  ['{{price}}', '{{price, number}}', 1], // server release gate still requires the original syntax
-  ['{count} files', '{count|one:# item/other:# items}', 0],
-] as const)('checks placeholder syntax for %s and %s', async (source, target, code) => {
+it.each(placeholderCases)('checks placeholder syntax for %s and %s', async (source, target, missing) => {
   remote.ko = { greeting: source };
   await put('en', JSON.stringify({ greeting: target }));
-  expect((await execute('push', '--locale', 'en', '--dry-run')).code).toBe(code);
+  const preview = await execute('push', '--locale', 'en', '--dry-run');
+  expect(preview.code).toBe(missing.length ? 1 : 0);
+  for (const token of missing) expect(preview.errors[0]).toContain(token);
   expect(writes).toHaveLength(0);
 });
 

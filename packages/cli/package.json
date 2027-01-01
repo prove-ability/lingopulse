@@ -14,14 +14,14 @@
   "files": ["dist", "README.md"],
   "publishConfig": { "access": "public" },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/bin.js', 0o755)\"",
+    "build": "tsc -p tsconfig.json --noEmit && tsup && node -e \"require('node:fs').chmodSync('dist/bin.js', 0o755)\"",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@lingopulse/core": "workspace:^",
     "jsonc-parser": "^3.3.1"
   },
   "devDependencies": {
+    "@lingopulse/core": "workspace:*",
     "@types/node": "^22.0.0"
   }
 }

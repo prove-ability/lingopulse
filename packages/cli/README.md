@@ -142,8 +142,6 @@ format cannot represent both `a` and `a.b`. Changed files use sorted keys and tw
   across locales. Server release checks still apply. The server rejects a value
   changed since the comparison or an archived key (HTTP 409), even with overwrite.
   Archived keys are invisible in previews. A new namespace can be created by push.
-  Keep i18next variable syntax consistent across languages. For example, the current
-  release check can reject `{{price, number}}` when the source uses `{{price}}`.
 - Each upload is atomic for one file. On failure, earlier files can remain applied.
   Inspect `files[].status` for applied, failed, unchanged, or pending files.
   Recheck after an interrupted write. Avoid editing local files during pull.
@@ -153,6 +151,22 @@ format cannot represent both `a` and `a.b`. Changed files use sorted keys and tw
 - `--json` emits one JSON object with command, mode, counts, files, errors, and code.
   Counts describe planned differences. The report includes key names and paths,
   without translations or credentials.
+
+### Placeholder QA
+
+Run `lingopulse push --dry-run` to check the affected translations before saving.
+The CLI in this checkout treats `{{price}}` and `{{ price, number }}` as the same
+variable. Keep dotted names and case intact. SDK `{name}` and i18next `{{name}}`
+are separate requirements, even in the same message. In Korean, pair a particle
+with its value, for example `{name}{name|이/가}`.
+
+The published npm CLI **0.3.0** predates these rules and can still reject a
+formatter change locally. To try the updated check before the next npm release,
+run `pnpm build` in the LingoPulse repository, then run
+`node /path/to/lingopulse/packages/cli/dist/bin.js push --dry-run` in your
+configured project. Publishing remains a separate dashboard action.
+
+### CI checks and exit codes
 
 ```sh
 # In a trusted checkout with a CLI read key injected as LINGOPULSE_SECRET_KEY

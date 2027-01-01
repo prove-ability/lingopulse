@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { placeholderCases } from '../../../../../tests/placeholder-cases.js';
 import { analyzeJson, countLabel, type TargetLocale } from '../freeJsonQa.js';
 
 function check(source: string, target: string, lang: TargetLocale = 'ko') {
@@ -38,23 +39,15 @@ describe('Free JSON QA', () => {
       .toMatchObject({ state: 'checked', rows: [] });
   });
 
-  it.each([
-    ['Hello {{ name }}', '안녕하세요', 1],
-    ['Hello {{name}}', '안녕하세요 {{ name }}', 0],
-    ['Hello {{name}}', '안녕하세요 {name}', 1],
-    ['Hello {name}', '안녕하세요 {{name}}', 1],
-    ['Hello {{name}} {name}', '안녕하세요 {{name}}', 1],
-    ['Hi {{user.name}}', 'Hi {{user.id}}', 1],
-    ['{{price, number}}', '{{ price }}', 0],
-    ['{{- name}}', 'Hello', 1],
-    ['{{user}} {{user}}', '{{user}}', 0],
-    ['Start with {planName}', '{planName}{planName|으로/로} 시작하기', 0],
-    ['Start with {planName}', '{planName|으로/로} 시작하기', 1],
-    ['{count} files', '{count|one:# file/other:# files}', 0],
-  ] as const)('compares %s with %s', (src, tgt, errors) => {
+  it.each(placeholderCases)('compares %s with %s', (src, tgt, missing) => {
     const result = check(src, tgt);
-    expect(result.errorCount).toBe(errors);
-    if (errors) expect(result.rows[0]?.code).toBe('placeholder_mismatch');
+    expect(result.errorCount).toBe(missing.length ? 1 : 0);
+    if (missing.length) expect(result.rows[0]?.code).toBe('placeholder_mismatch');
+  });
+
+  it('shows the exact missing syntax when an SDK name is also an i18next key', () => {
+    expect(check('{{name}} {name}', '{name}').rows[0]?.message).toBe('Missing or changed placeholders: {{name}}');
+    expect(check('{{name}} {name}', '{{name}}').rows[0]?.message).toBe('Missing or changed placeholders: {name}');
   });
 
   it('keeps the original variable and the matching particle pair', () => {

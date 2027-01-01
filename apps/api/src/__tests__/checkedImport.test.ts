@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from '../../../../packages/cli/src/cli.js';
+import { placeholderCases } from '../../../../tests/placeholder-cases.js';
 import app from '../index.js';
 import { generateApiKey } from '../lib/auth.js';
 import { signUserSession } from '../lib/session.js';
@@ -279,10 +280,68 @@ describe('POST /projects/:projectId/import/checked', () => {
     }
   });
 
+  it.each(placeholderCases)('checks the shared QA case %s and %s', async (source, target, missing) => {
+    expect((await push([{ ...hello, value: source }])).status).toBe(200);
+    const result = await push([{ ...hello, value: target }], 'en');
+    expect(result.status).toBe(missing.length ? 422 : 200);
+    if (missing.length) expect(await result.json()).toMatchObject({ keys: [hello.key] });
+  });
+
+  it('validates i18next variables against the source even with legacy metadata', async () => {
+    const price = { key: 'price', value: '{{price}}', expected: null };
+    const greeting = { key: 'greeting', value: '{{- user.name}}', expected: null };
+    expect((await push([price, greeting])).status).toBe(200);
+    await pg.exec(`UPDATE string_keys SET placeholders = CASE key
+      WHEN 'price' THEN '["price"]'::jsonb ELSE '[]'::jsonb END`);
+    const before = await messages();
+    const amount = { ...price, value: 'Total {{ price, number }}' };
+    const name = { ...greeting, value: 'Hi {{ user.name }}' };
+
+    for (const [changes, key] of [
+      [[amount, { ...name, value: 'Hi {{user.id}}' }], greeting.key],
+      [[{ ...amount, value: 'Total {price}' }, name], price.key],
+    ] as const) {
+      const response = await push([...changes], 'en');
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ keys: [key] });
+      expect(await messages()).toEqual(before);
+    }
+    expect(await (await push([amount, name], 'en')).json()).toEqual({ ok: true, created: 2, updated: 0 });
+  });
+
+  it('keeps additional explicit requirements and both syntaxes of the same name', async () => {
+    await push([{ ...hello, value: '{{name}} {name}' }]);
+    await pg.exec(`UPDATE string_keys SET placeholders = '["name","extra"]'`);
+    for (const value of ['{{name}} {extra}', '{name} {extra}', '{{ name }} {name}']) {
+      expect((await push([{ ...hello, value }], 'en')).status).toBe(422);
+    }
+    expect((await push([{ ...hello, value: '{{ name }} {name} {extra}' }], 'en')).status).toBe(200);
+  });
+
+  it.each([
+    "UPDATE translations SET value = '안녕 {{name}}' WHERE locale = 'ko'",
+    `UPDATE string_keys SET placeholders = '["name","extra"]'`,
+    "UPDATE projects SET default_locale = 'en'",
+  ])('rejects a stale QA snapshot on %s', async (mutation) => {
+    await push([hello]);
+    // Simulate another editor committing between the batch read and the locked write.
+    const query = pg.query.bind(pg);
+    vi.spyOn(pg, 'query').mockImplementationOnce(async (...args) => {
+      const snapshot = await query(...args);
+      await pg.exec(mutation);
+      return snapshot;
+    });
+    const response = await push([{ ...hello, value: 'Hello {name}' }], 'en');
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ conflicts: [hello.key] });
+    expect((await pg.query("SELECT id FROM translations WHERE locale = 'en'")).rows).toEqual([]);
+  });
+
   it('checks target placeholders and retains release validation after a source edit', async () => {
     await push([hello]);
     expect((await push([{ ...hello, value: 'Hello' }], 'en')).status).toBe(422);
-    expect((await push([{ ...hello, value: 'Hello {{name}}' }], 'en')).status).toBe(200);
+    expect((await push([{ ...hello, value: 'Hello {{name}}' }], 'en')).status).toBe(422);
+    expect((await push([{ ...hello, value: 'Hello {name}' }], 'en')).status).toBe(200);
     await push([{ ...hello, expected: hello.value, value: '안녕 {user}' }]);
     const release = await post('/releases', { env: 'prod' });
     expect(release.status).toBe(422);

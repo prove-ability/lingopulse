@@ -1,4 +1,4 @@
-import { extractPlaceholders, type MessageMap } from '@lingopulse/core';
+import { extractPlaceholders, missingPlaceholders, placeholderLabel, type MessageMap } from '@lingopulse/core';
 import { type ProjectApi, type Change, type Source } from './api.js';
 import { read, save, targets, type Config, type Target } from './files.js';
 import { CliError, ensure, messages, parseJson, serialize } from './messages.js';
@@ -45,19 +45,6 @@ function diff(from: MessageMap, to: MessageMap, overwrite: boolean, report: File
   return changes;
 }
 
-// Keep double-brace i18next variables distinct from SDK tokens, as in the free JSON checker.
-// A Korean particle selector by itself does not render the supplied variable.
-function visibleTokens(text: string) {
-  const found = new Set<string>();
-  const plain = text.replace(/\{\{([^{}]+)\}\}/g, (_, body: string) => {
-    const name = body.split(',', 1)[0]?.trim().replace(/^-\s*/, '');
-    if (name) found.add('{{' + name + '}}');
-    return ' ';
-  }).replace(/\{\w+\|[^:{}|/]+\/[^:{}|/]+\}/g, ' ');
-  for (const name of extractPlaceholders(plain)) found.add('{' + name + '}');
-  return found;
-}
-
 async function validatePush(api: ProjectApi, plans: Plan[], defaultLocale: string) {
   const namespaces = new Set(plans.filter((p) => p.changes.length).map((p) => p.target.namespace));
   for (const namespace of namespaces) {
@@ -79,19 +66,9 @@ async function validatePush(api: ProjectApi, plans: Plan[], defaultLocale: strin
       const name = namespace + ':' + key;
       const original = source.values.get(defaultLocale);
       ensure(original !== undefined, name + ': provide the source translation (' + defaultLocale + ') first.');
-      const required = new Set([...source.placeholders, ...extractPlaceholders(original)]);
-      const visible = visibleTokens(original);
       for (const [locale, value] of source.values) {
-        const actual = extractPlaceholders(value);
-        const missing = [...required].filter((token) => !actual.includes(token));
-        const rendered = visibleTokens(value);
-        if (missing.some((t) => rendered.has('{{' + t + '}}'))) {
-          throw new CliError(name + ' [' + locale + '] release QA requires matching placeholder syntax: ' +
-            missing.join(', ') + '. Check spacing and i18next formatting.');
-        }
-        ensure(!missing.length, name + ' [' + locale + '] missing placeholders: ' + missing.join(', '));
-        const lost = [...visible].filter((token) => !rendered.has(token));
-        ensure(!lost.length, name + ' [' + locale + '] missing placeholders: ' + lost.join(', '));
+        const missing = missingPlaceholders(original, value, source.placeholders);
+        ensure(!missing.length, name + ' [' + locale + '] missing placeholders: ' + missing.map(placeholderLabel).join(', '));
       }
     }
   }

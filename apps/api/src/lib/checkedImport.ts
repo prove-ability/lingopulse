@@ -1,4 +1,4 @@
-import { extractPlaceholders } from '@lingopulse/core';
+import { extractPlaceholders, missingPlaceholders } from '@lingopulse/core';
 import { sql } from 'drizzle-orm';
 import type { Database } from './db.js';
 
@@ -58,8 +58,9 @@ interface ImportResult {
 }
 
 /**
- * Neon HTTP cannot pause a transaction for application-side checks. One statement
- * locks existing rows in a stable order and gates every write on the whole file.
+ * Neon HTTP cannot pause a transaction for application-side checks. Read the
+ * source text and requirements in one batch so the same parser runs here as in
+ * the CLI. Recheck every QA input under lock before writing the entire file.
  * Inserts deliberately have no ON CONFLICT clause. If a missing row appears
  * concurrently, the unique constraint rolls back the entire statement.
  */
@@ -69,20 +70,46 @@ export async function checkedImport(
   { locale, namespace, changes }: CheckedImport,
   userId: string | null
 ) {
-  const rows = changes.map(({ key, expected, value }) => ({
-    key, expected, value, tokens: extractPlaceholders(value),
-  }));
+  const scope = sql`
+    SELECT p.id, p.default_locale, ${locale} = p.default_locale AS source,
+           ${locale} = ANY(p.supported_locales) AS supported, n.id AS namespace_id
+    FROM projects p
+    LEFT JOIN namespaces n ON n.project_id = p.id AND n.name = ${namespace}
+    WHERE p.id = ${projectId}
+  `;
+  const snapshot = await db.execute<{
+    default_locale: string;
+    key: string | null;
+    placeholders: string[] | null;
+    value: string | null;
+  }>(sql`
+    WITH scope AS (${scope})
+    SELECT s.default_locale, k.key, k.placeholders, t.value
+    FROM scope s
+    LEFT JOIN string_keys k ON NOT s.source AND s.supported
+      AND k.project_id = s.id AND k.namespace_id = s.namespace_id
+      AND k.key IN (SELECT jsonb_array_elements_text(${JSON.stringify(changes.map(c => c.key))}::jsonb))
+    LEFT JOIN translations t ON t.string_key_id = k.id AND t.locale = s.default_locale
+  `);
+  const defaultLocale = snapshot.rows[0]?.default_locale;
+  if (defaultLocale === undefined) return undefined;
+  const sources = new Map(snapshot.rows.map(row => [row.key, row]));
+  const rows = changes.map(({ key, expected, value }) => {
+    if (locale === defaultLocale) return { key, expected, value, tokens: extractPlaceholders(value) };
+    const source = sources.get(key);
+    return {
+      key, expected, value,
+      source_text: source?.value,
+      requirements: source?.placeholders,
+      qa_failed: source?.value == null || !Array.isArray(source.placeholders) ||
+        missingPlaceholders(source.value, value, source.placeholders).length > 0,
+    };
+  });
   const result = await db.execute(sql`
-    WITH scope AS (
-      SELECT p.id, p.default_locale, ${locale} = p.default_locale AS source,
-             ${locale} = ANY(p.supported_locales) AS supported, n.id AS namespace_id
-      FROM projects p
-      LEFT JOIN namespaces n ON n.project_id = p.id AND n.name = ${namespace}
-      WHERE p.id = ${projectId}
-      FOR SHARE OF p
-    ), incoming AS (
+    WITH scope AS (${scope} FOR SHARE OF p), incoming AS (
       SELECT * FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
-        AS r(key text, expected text, value text, tokens jsonb)
+        AS r(key text, expected text, value text, tokens jsonb,
+             source_text text, requirements jsonb, qa_failed boolean)
     ), locked_keys AS (
       SELECT k.id, k.key, k.is_archived, k.placeholders
       FROM scope s
@@ -98,8 +125,11 @@ export async function checkedImport(
       ORDER BY t.id FOR UPDATE OF t
     ), checked AS (
       SELECT i.*, k.id AS key_id, t.id AS translation_id,
-             k.is_archived IS TRUE OR t.value IS DISTINCT FROM i.expected AS conflict,
-             NOT s.source AND (original.id IS NULL OR NOT (k.placeholders <@ i.tokens)) AS invalid
+             k.is_archived IS TRUE OR t.value IS DISTINCT FROM i.expected
+               OR s.default_locale <> ${defaultLocale}
+               OR (NOT s.source AND (original.value IS DISTINCT FROM i.source_text
+                 OR k.placeholders IS DISTINCT FROM i.requirements)) AS conflict,
+             NOT s.source AND (original.id IS NULL OR i.qa_failed IS NOT FALSE) AS invalid
       FROM incoming i CROSS JOIN scope s
       LEFT JOIN locked_keys k ON k.key = i.key
       LEFT JOIN locked_values t ON t.string_key_id = k.id AND t.locale = ${locale}

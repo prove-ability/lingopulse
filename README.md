@@ -94,6 +94,25 @@ i18next
   .init({ lng: 'en-US', fallbackLng: 'en', ns: ['common'] });
 ```
 
+### Placeholder QA
+
+The free JSON checker, CLI in this checkout, dashboard and API compare required
+variables against the source text. A translation may reorder or repeat variables.
+Missing variables block checked translation imports and OTA releases with HTTP 422.
+
+| Source | Translation | Result |
+| --- | --- | --- |
+| `Total {{price}}` | `합계 {{ price, number }}` | Pass |
+| `Hi {{user.name}}` | `안녕 {{user.id}}` | Missing `{{user.name}}` |
+| `Hi {{name}}` | `안녕 {name}` | Missing `{{name}}` |
+| `Hi {name}` | `안녕 {{name}}` | Missing `{name}` |
+
+Names are case-sensitive. With the default [i18next delimiters](https://www.i18next.com/translation-function/interpolation),
+spacing, the unescape marker (`-`) and [formatters](https://www.i18next.com/translation-function/formatting)
+do not change variable identity. QA does not rewrite the text or check whether
+unescaped output is safe. Keep escaping enabled for untrusted values.
+See the [CLI compatibility note](./packages/cli/README.md#placeholder-qa).
+
 ---
 
 ## Architecture
