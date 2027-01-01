@@ -179,11 +179,145 @@ it('compares only saved, publishable translations by namespace, key and locale',
     { ...common, locale: 'ko', kind: 'added', before: null, after: '' },
     { ...common, locale: 'zh-Hant', kind: 'added', before: null, after: '' },
   ];
-  expect(await compare('prod')).toEqual({ ok: true, env: 'prod', activeVersion: null, changes: additions });
+  expect(await compare('prod')).toEqual({
+    ok: true, env: 'prod', activeVersion: null, changes: additions, reviewToken: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
   expect(await compare('dev')).toEqual({ ok: true, env: 'dev', activeVersion: 1, changes: additions });
   expect(put).not.toHaveBeenCalled();
   expect((await request(base + '/releases', { env: 'staging' })).status).toBe(201);
   expect(await compare('staging')).toEqual({ ok: true, env: 'staging', activeVersion: 2, changes: [] });
+});
+
+async function productionReview(project: Project, token?: string) {
+  const response = await request(`/projects/${project.id}/releases/diff?env=prod`, undefined, token);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  const diff = await response.json() as { activeVersion: number | null; reviewToken: string; changes: unknown[] };
+  expect(diff.reviewToken).toMatch(/^[a-f0-9]{64}$/);
+  return diff;
+}
+
+async function expectReviewRequired(response: Response) {
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ ok: false, details: { code: 'REVIEW_REQUIRED' } });
+}
+
+it('requires a project-specific production review before any upload, including first publish', async () => {
+  const project = await bootstrap('alpha');
+  const other = await bootstrap('beta');
+  const path = `/projects/${project.id}/releases`;
+  const empty = await productionReview(project);
+  expect(empty.changes).toEqual([]);
+  expect(await productionReview(project)).toEqual(empty);
+  const foreign = await productionReview(other);
+  expect(foreign.reviewToken).not.toBe(empty.reviewToken);
+  for (const env of ['production', ['prod'], 1, null]) {
+    expect((await request(path, { env })).status).toBe(400);
+  }
+  for (const reviewToken of [undefined, null, 123, [empty.reviewToken], 'bad', '0'.repeat(64), foreign.reviewToken]) {
+    await expectReviewRequired(await request(path, { env: 'prod', reviewToken }));
+  }
+  expect((await request(path, { env: 'prod', reviewToken: empty.reviewToken }, 'invalid')).status).toBe(401);
+  expect(put).not.toHaveBeenCalled();
+  expect((await pg.query('SELECT id FROM releases')).rows).toEqual([]);
+});
+
+it('keeps production publishing role checks even with a valid review token', async () => {
+  const { token } = await signUserSession({
+    userId: crypto.randomUUID(), name: 'Owner', email: 'owner@example.test',
+  }, env.AUTH_SESSION_SECRET!);
+  const project = await bootstrap('alpha', token);
+  const path = `/projects/${project.id}/releases`;
+  const { reviewToken } = await productionReview(project, token);
+  await pg.exec("UPDATE org_members SET role = 'viewer'");
+  expect((await request(path, { env: 'prod', reviewToken }, token)).status).toBe(403);
+  expect(put).not.toHaveBeenCalled();
+  await pg.exec("UPDATE org_members SET role = 'editor'");
+  await expectReviewRequired(await request(path, { env: 'prod' }, token));
+  expect((await request(path, { env: 'prod', reviewToken }, token)).status).toBe(201);
+  expect(await productionReview(project, token)).toMatchObject({ activeVersion: 1, changes: [] });
+});
+
+it('rejects stale additions, same-count edits, archives, prior releases and rollbacks in prod', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  const edit = async (en: string) => {
+    const res = await request(base + '/strings', { key: 'banner', translations: { en, ko: '안내' } }, undefined, 'PUT');
+    expect(res.status).toBe(200);
+    return (await res.json() as { id: string }).id;
+  };
+  const deploy = (reviewToken: string) => request(base + '/releases', { env: 'prod', reviewToken, notes: 'reviewed' });
+  const stale = async (reviewToken: string) => {
+    put.mockClear();
+    const history = await pg.query('SELECT id FROM releases ORDER BY id');
+    await expectReviewRequired(await deploy(reviewToken));
+    expect(put).not.toHaveBeenCalled();
+    expect((await pg.query('SELECT id FROM releases ORDER BY id')).rows).toEqual(history.rows);
+  };
+  const empty = await productionReview(project);
+  await edit('Alpha');
+  await stale(empty.reviewToken);
+  const initial = await productionReview(project);
+  const id = await edit('Beta');
+  const updated = await productionReview(project);
+  expect(updated.changes).toHaveLength(initial.changes.length);
+  await stale(initial.reviewToken);
+  const first = await deploy(updated.reviewToken);
+  expect(first.status).toBe(201);
+  const { release, manifest } = await first.json() as { release: { id: string }; manifest: Manifest };
+  expect(release).toMatchObject({ versionNumber: 1, notes: 'reviewed' });
+  const key = `v1/${project.deliveryKey}/prod`;
+  expect(JSON.parse(objects.get(`${key}/bundles/v1/en.common.${manifest.locales.en!.common!.hash}.json`)!))
+    .toMatchObject({ messages: { banner: 'Beta' } });
+  await stale(updated.reviewToken);
+  const unchanged = await productionReview(project);
+  expect(unchanged.changes).toEqual([]);
+  expect((await request(base + '/strings/' + id, undefined, undefined, 'DELETE')).status).toBe(200);
+  await stale(unchanged.reviewToken);
+  const removed = await productionReview(project);
+  expect(removed.changes).toMatchObject([
+    { kind: 'removed', key: 'banner', locale: 'en', before: 'Beta' },
+    { kind: 'removed', key: 'banner', locale: 'ko', before: '안내' },
+  ]);
+  expect((await deploy(removed.reviewToken)).status).toBe(201);
+  const second = await productionReview(project);
+  expect(second).toMatchObject({ activeVersion: 2, changes: [] });
+  expect((await request(base + '/releases/' + release.id + '/rollback', {})).status).toBe(200);
+  await stale(second.reviewToken);
+  expect(await productionReview(project)).toMatchObject({ activeVersion: 1, changes: removed.changes });
+  expect(JSON.parse(objects.get(key + '/manifest.json')!)).toEqual(manifest);
+});
+
+it('does not activate a release if another editor saves while its immutable bundles upload', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  await request(base + '/strings', { key: 'title', translations: { ko: '첫 문구' } }, undefined, 'PUT');
+  const { reviewToken } = await productionReview(project);
+  put.mockImplementationOnce(async () => {
+    await pg.exec("UPDATE translations SET value = '나중에 저장한 문구'");
+  });
+  await expectReviewRequired(await request(base + '/releases', { env: 'prod', reviewToken }));
+  expect(put).toHaveBeenCalledTimes(1);
+  expect(put.mock.calls[0]![0]).toContain('/bundles/');
+  expect((await pg.query('SELECT id FROM releases')).rows).toEqual([]);
+  expect(await productionReview(project)).toMatchObject({
+    activeVersion: null, changes: [{ kind: 'added', after: '나중에 저장한 문구' }],
+  });
+});
+
+it('permits only one activation when two requests confirm the same review', async () => {
+  const project = await bootstrap('alpha');
+  const base = `/projects/${project.id}`;
+  await request(base + '/strings', { key: 'title', translations: { ko: '안내' } }, undefined, 'PUT');
+  const { reviewToken } = await productionReview(project);
+  const deploy = () => request(base + '/releases', { env: 'prod', reviewToken });
+  put.mockImplementationOnce(async () => {
+    expect((await deploy()).status).toBe(201);
+  });
+  await expectReviewRequired(await deploy());
+  expect(put.mock.calls.filter(([key]) => key.endsWith('/manifest.json'))).toHaveLength(1);
+  expect((await pg.query('SELECT version_number FROM releases')).rows).toEqual([{ version_number: 1 }]);
+  expect(await productionReview(project)).toMatchObject({ activeVersion: 1, changes: [] });
 });
 
 it('preserves literal key names in both the draft and the published snapshot', async () => {

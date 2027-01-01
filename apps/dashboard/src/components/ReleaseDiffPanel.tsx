@@ -10,23 +10,27 @@ interface PanelProps {
   env: EnvironmentName;
   activeVersion: number | null;
   onRefresh: () => void;
+  onCompared: (token: string) => void;
   busy: boolean;
 }
 
 // The workspace remounts this panel on each successful project read. A late
 // response must never populate another environment or a newer saved revision.
-export function ReleaseDiffPanel({ client, projectId, env, activeVersion, onRefresh, busy }: PanelProps) {
+export function ReleaseDiffPanel({ client, projectId, env, activeVersion, onRefresh, onCompared, busy }: PanelProps) {
   const { t } = useDashboardCopy();
   const [result, setResult] = useState<ReleaseDiff | 'failed' | 'stale' | null>(null);
   useEffect(() => {
     let cancelled = false;
     void client.getReleaseDiff(projectId, env).then(diff => {
-      if (!cancelled) setResult(diff.activeVersion === activeVersion ? diff : 'stale');
+      if (cancelled) return;
+      if (diff.activeVersion !== activeVersion) return setResult('stale');
+      if (env === 'prod' && diff.reviewToken) onCompared(diff.reviewToken);
+      setResult(diff);
     }, () => {
       if (!cancelled) setResult('failed');
     });
     return () => { cancelled = true; };
-  }, [client, projectId, env, activeVersion]);
+  }, [client, projectId, env, activeVersion, onCompared]);
 
   return (
     <Card aria-labelledby="diff-title" padded={false} className="mb-5 space-y-4 p-4 sm:p-5">
@@ -55,7 +59,7 @@ const kinds = ['all', 'added', 'changed', 'removed'] as const;
 const tone = { added: 'success', changed: 'brand', removed: 'danger' } as const;
 const pageSize = 10;
 
-export function ReleaseChanges({ diff }: { diff: ReleaseDiff }) {
+export function ReleaseChanges({ diff, prefix = 'diff' }: { diff: ReleaseDiff; prefix?: string }) {
   const { t } = useDashboardCopy();
   const [kind, setKind] = useState<typeof kinds[number]>('all');
   const [locale, setLocale] = useState('');
@@ -95,12 +99,12 @@ export function ReleaseChanges({ diff }: { diff: ReleaseDiff }) {
           ))}
         </div>
         <div className="flex min-w-0 flex-[1_1_25rem] flex-wrap gap-2 sm:max-w-lg">
-          <label className="sr-only" htmlFor="diff-search">{t('strings.search')}</label>
-          <Input id="diff-search" type="search" className="min-w-0 flex-[2_1_14rem]"
+          <label className="sr-only" htmlFor={prefix + '-search'}>{t('strings.search')}</label>
+          <Input id={prefix + '-search'} type="search" className="min-w-0 flex-[2_1_14rem]"
             value={search} placeholder={t('diff.search')}
             onChange={e => { setSearch(e.target.value); setPage(0); }} />
-          <label className="sr-only" htmlFor="diff-locale">{t('diff.locales')}</label>
-          <Select id="diff-locale" className="min-w-0 flex-[1_1_8rem]" value={locale}
+          <label className="sr-only" htmlFor={prefix + '-locale'}>{t('diff.locales')}</label>
+          <Select id={prefix + '-locale'} className="min-w-0 flex-[1_1_8rem]" value={locale}
             onChange={e => { setLocale(e.target.value); setPage(0); }}>
             <option value="">{t('diff.locales')}</option>
             {locales.map(loc => <option key={loc} value={loc}>{loc}</option>)}

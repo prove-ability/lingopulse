@@ -165,6 +165,20 @@ export interface ReleaseDiff {
   env: EnvironmentName;
   activeVersion: number | null;
   changes: TranslationChange[];
+  reviewToken?: string;
+}
+
+export type ProdReview = ReleaseDiff & { env: 'prod'; reviewToken: string };
+export type PublishInput = { notes?: string } & (
+  | { env: 'prod'; reviewToken: string }
+  | { env: 'staging' | 'dev'; reviewToken?: never }
+);
+
+function validChange(c: TranslationChange) {
+  if (!c || typeof c.namespace !== 'string' || typeof c.key !== 'string' || typeof c.locale !== 'string') return false;
+  if (c.kind === 'added') return c.before === null && typeof c.after === 'string';
+  if (c.kind === 'removed') return typeof c.before === 'string' && c.after === null;
+  return c.kind === 'changed' && typeof c.before === 'string' && typeof c.after === 'string';
 }
 
 export type ApiKeyType = 'publishable' | 'secret' | 'cli_read' | 'cli_write';
@@ -413,27 +427,26 @@ export class LingoPulseApiClient {
     return res.releases;
   }
 
+  getReleaseDiff(projectId: string, env: 'prod'): Promise<ProdReview>;
+  getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseDiff>;
   async getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseDiff> {
     const result = await this.request<ReleaseDiff & { ok: true }>(
       'GET',
       `/api/v1/projects/${encodeURIComponent(projectId)}/releases/diff?env=${encodeURIComponent(env)}`
     );
-    if (!result?.ok || result.env !== env || !Array.isArray(result.changes) ||
+    if (!result?.ok || result.env !== env || !Array.isArray(result.changes) || !result.changes.every(validChange) ||
+        (env === 'prod' && (typeof result.reviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(result.reviewToken))) ||
         (result.activeVersion !== null && !Number.isInteger(result.activeVersion))) {
       throw new Error('Invalid release comparison');
     }
     return result;
   }
 
-  async publishRelease(
-    projectId: string,
-    env: EnvironmentName,
-    notes?: string
-  ): Promise<PublishResponse> {
+  async publishRelease(projectId: string, input: PublishInput): Promise<PublishResponse> {
     return this.request<PublishResponse>(
       'POST',
       `/api/v1/projects/${encodeURIComponent(projectId)}/releases`,
-      { env, notes }
+      input
     );
   }
 

@@ -8,6 +8,7 @@ import { GlossaryTab } from './components/GlossaryTab';
 import { LandingView } from './components/LandingView';
 import { LegalView, type LegalDocKind } from './components/LegalView';
 import { OnboardingCoachmark } from './components/OnboardingCoachmark';
+import { ProdReviewDialog } from './components/ProdReviewDialog';
 import { QaTab } from './components/QaTab';
 import { ReleaseDiffPanel } from './components/ReleaseDiffPanel';
 import { SettingsTab } from './components/SettingsTab';
@@ -29,6 +30,7 @@ import {
   type GlossaryTermRecord,
   type OrgMemberRecord,
   type ProjectSummary,
+  type PublishInput,
   type QaIssueRecord,
   type ReleaseRecord,
   type StringItem,
@@ -364,6 +366,8 @@ function ProjectWorkspace({
   const { t, locale } = useDashboardCopy();
   const [dirty, setDirty] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
+  const [comparedProd, setComparedProd] = useState<string>();
+  const [review, setReview] = useState<{ comparedToken?: string } | null>(null);
   const [loaded, setLoaded] = useState<{ env: EnvironmentName; revision: number } | null>(null);
   const loadedEnv = loaded?.env;
   const latestRead = useRef(0);
@@ -460,18 +464,24 @@ function ProjectWorkspace({
     : loadedEnv === env && !strings.length && !releases.length ? t('app.emptyProject') : null;
   const canPublish = !busy && loadedEnv === env && !publishHint;
 
-  async function handlePublish() {
-    if (!canPublish) return;
+  async function handlePublish(input: PublishInput) {
+    if (!canPublish || input.env !== env) return;
     setBusy(true);
     setBanner(null);
     try {
-      const res = await client.publishRelease(selectedProject.id, env);
+      const res = await client.publishRelease(selectedProject.id, input);
+      setReview(null);
+      if (env === 'prod') setComparedProd(undefined);
       setBanner({
         kind: 'ok',
         text: t('app.published', { env, version: res.manifest.releaseVersion }),
       });
       await refreshProjectData(selectedProject.id, env);
     } catch (err) {
+      if (env === 'prod' && err instanceof LingoPulseApiError && err.status === 409) {
+        return 'stale' as const;
+      }
+      setReview(null);
       if (err instanceof LingoPulseApiError && err.status === 422) {
         setBanner({
           kind: 'err',
@@ -634,7 +644,11 @@ function ProjectWorkspace({
               size="sm"
               disabled={!canPublish}
               aria-describedby={publishHint ? 'publish-hint' : undefined}
-              onClick={() => void handlePublish()}
+              aria-haspopup={env === 'prod' ? 'dialog' : undefined}
+              onClick={() => {
+                if (env === 'prod') setReview({ comparedToken: comparedProd });
+                else void handlePublish({ env });
+              }}
             >
               {t('app.publish', { env })}
             </Button>
@@ -645,6 +659,25 @@ function ProjectWorkspace({
             </p>
           )}
         </header>
+
+        {review && env === 'prod' && (
+          <ProdReviewDialog
+            client={client}
+            project={selectedProject}
+            comparedToken={review.comparedToken}
+            activeVersion={activeRelease?.versionNumber ?? null}
+            busy={busy}
+            canPublish={canPublish}
+            onDismiss={refresh => {
+              setReview(null);
+              if (refresh) {
+                setComparedProd(undefined);
+                void refreshProjectData(selectedProject.id, env);
+              }
+            }}
+            onConfirm={reviewToken => handlePublish({ env: 'prod', reviewToken })}
+          />
+        )}
 
         {banner && (
           <div className="mb-5">
@@ -660,6 +693,7 @@ function ProjectWorkspace({
           {showDiff && loaded?.env === env && (
             <ReleaseDiffPanel
               key={loaded.revision}
+              onCompared={setComparedProd}
               client={client}
               projectId={selectedProject.id}
               env={env}

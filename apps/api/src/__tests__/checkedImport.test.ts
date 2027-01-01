@@ -343,7 +343,12 @@ describe('POST /projects/:projectId/import/checked', () => {
     expect((await push([{ ...hello, value: 'Hello {{name}}' }], 'en')).status).toBe(422);
     expect((await push([{ ...hello, value: 'Hello {name}' }], 'en')).status).toBe(200);
     await push([{ ...hello, expected: hello.value, value: '안녕 {user}' }]);
-    const release = await post('/releases', { env: 'prod' });
+    const review = await app.request(base + '/releases/diff?env=prod', {
+      headers: { Authorization: `Bearer ${env.ADMIN_BOOTSTRAP_TOKEN}` },
+    }, env);
+    expect(review.status).toBe(200);
+    const { reviewToken } = await review.json() as { reviewToken: string };
+    const release = await post('/releases', { env: 'prod', reviewToken });
     expect(release.status).toBe(422);
     expect(await release.json()).toMatchObject({
       details: [{ key: 'common:home.hello', locale: 'en', missing: ['user'] }],

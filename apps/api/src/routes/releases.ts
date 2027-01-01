@@ -26,7 +26,7 @@ import {
 import { shortHash } from '../lib/crypto.js';
 import { createDb } from '../lib/db.js';
 import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
-import { readReleaseDiff } from '../lib/releaseDiff.js';
+import { commitProductionRelease, readReleaseDiff, type ReleaseComparison } from '../lib/releaseDiff.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -37,6 +37,17 @@ releaseRoutes.use('/:projectId/*', requireProjectSecret);
 interface PublishBody {
   env: EnvironmentName;
   notes?: string;
+  reviewToken?: string;
+}
+
+const reviewRequired = {
+  ok: false,
+  error: 'Review the latest production changes before publishing.',
+  details: { code: 'REVIEW_REQUIRED' },
+} as const;
+
+function isEnvironment(env: unknown): env is EnvironmentName {
+  return env === 'dev' || env === 'staging' || env === 'prod';
 }
 
 function resolveCdnBase(reqUrl: string, configuredBase?: string): string {
@@ -123,28 +134,33 @@ releaseRoutes.get('/:projectId/releases', async (c) => {
   });
 });
 
+function validSnapshot(diff: ReleaseComparison, env: EnvironmentName) {
+  if (!diff.has_active) return true;
+  const { version_number: version, manifest_json: manifest, snapshot_bundles: bundles } = diff;
+  return version !== null && !!manifest && ownsManifest(manifest, null, diff.delivery_key, env, version) &&
+    !diff.invalid_snapshot &&
+    bundles.length === Object.values(manifest.locales).reduce((n, refs) => n + Object.keys(refs).length, 0) &&
+    bundles.every(([locale, namespace]) => Object.hasOwn(manifest.locales[locale] ?? {}, namespace));
+}
+
 releaseRoutes.get('/:projectId/releases/diff', async (c) => {
   c.header('Cache-Control', 'no-store');
   const names = c.req.queries('env');
   const env = names?.[0];
-  if (names?.length !== 1 || (env !== 'dev' && env !== 'staging' && env !== 'prod')) {
+  if (names?.length !== 1 || !isEnvironment(env)) {
     return c.json({ ok: false, error: 'Specify one env (dev, staging or prod)' }, 400);
   }
 
   const diff = await readReleaseDiff(createDb(c.env.DATABASE_URL), c.req.param('projectId'), env);
   if (!diff) return c.json({ ok: false, error: 'Environment not found' }, 404);
 
-  const { version_number: activeVersion, manifest_json: manifest, snapshot_bundles: bundles } = diff;
-  if (diff.has_active) {
-    // A missing or mismatched snapshot must never look like newly added text.
-    if (activeVersion === null || !manifest || !ownsManifest(manifest, null, diff.delivery_key, env, activeVersion) ||
-        diff.invalid_snapshot ||
-        bundles.length !== Object.values(manifest.locales).reduce((n, refs) => n + Object.keys(refs).length, 0) ||
-        bundles.some(([locale, namespace]) => !Object.hasOwn(manifest.locales[locale] ?? {}, namespace))) {
-      return c.json({ ok: false, error: 'Active release snapshot is unavailable' }, 409);
-    }
+  if (!validSnapshot(diff, env)) {
+    return c.json({ ok: false, error: 'Active release snapshot is unavailable' }, 409);
   }
-  return c.json({ ok: true, env, activeVersion, changes: diff.changes });
+  return c.json({
+    ok: true, env, activeVersion: diff.version_number, changes: diff.changes,
+    ...(env === 'prod' ? { reviewToken: diff.review_token } : {}),
+  });
 });
 
 /**
@@ -157,8 +173,11 @@ releaseRoutes.post(
   async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json<PublishBody>().catch(() => null);
-  if (!body?.env) {
-    return c.json({ ok: false, error: 'env is required' }, 400);
+  if (!body || !isEnvironment(body.env)) {
+    return c.json({ ok: false, error: 'Specify one env (dev, staging or prod)' }, 400);
+  }
+  if (body.env === 'prod' && (typeof body.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(body.reviewToken))) {
+    return c.json(reviewRequired, 409);
   }
 
   const db = createDb(c.env.DATABASE_URL);
@@ -185,7 +204,13 @@ releaseRoutes.post(
 
   const nextVersion = (latestRelease?.versionNumber ?? 0) + 1;
 
-  const rows = await db
+  const review = body.env === 'prod' ? await readReleaseDiff(db, projectId, body.env, 'publish') : undefined;
+  if (body.env === 'prod' && (!review?.rows || !validSnapshot(review, body.env) ||
+      review.review_token !== body.reviewToken || review.environment_id !== envRow.id ||
+      review.default_locale !== project.defaultLocale || review.delivery_key !== project.deliveryKey)) {
+    return c.json(reviewRequired, 409);
+  }
+  const rows = review?.rows?.map(row => ({ ...row, namespaceName: row.namespace })) ?? await db
     .select({
       keyId: stringKeys.id,
       namespaceName: namespaces.name,
@@ -357,32 +382,31 @@ releaseRoutes.post(
     activeExperiments,
   };
 
-  const [createdRelease] = await db
-    .insert(releases)
-    .values({
-      environmentId: envRow.id,
-      versionNumber: nextVersion,
-      manifestJson: manifest,
-      bundleHashes,
-      notes: body.notes ?? null,
-    })
-    .returning();
-
-  if (createdRelease && snapshotsToInsert.length > 0) {
-    await db.insert(releaseSnapshots).values(
-      snapshotsToInsert.map((s) => ({
-        releaseId: createdRelease.id,
-        namespaceName: s.namespaceName,
-        locale: s.locale,
-        messages: s.messages,
-      }))
-    );
-  }
-
-  if (createdRelease) {
+  let createdRelease;
+  if (body.env === 'prod') {
+    createdRelease = await commitProductionRelease(db, projectId, body.reviewToken!, manifest, bundleHashes, body.notes);
+    if (!createdRelease) return c.json(reviewRequired, 409);
+  } else {
+    [createdRelease] = await db
+      .insert(releases)
+      .values({
+        environmentId: envRow.id,
+        versionNumber: nextVersion,
+        manifestJson: manifest,
+        bundleHashes,
+        notes: body.notes ?? null,
+      })
+      .returning();
+    if (!createdRelease) throw new Error('Release not created');
+    const releaseId = createdRelease.id;
+    if (snapshotsToInsert.length > 0) {
+      await db.insert(releaseSnapshots).values(
+        snapshotsToInsert.map(s => ({ releaseId, ...s }))
+      );
+    }
     await db
       .update(environments)
-      .set({ activeReleaseId: createdRelease.id })
+      .set({ activeReleaseId: releaseId })
       .where(eq(environments.id, envRow.id));
   }
 

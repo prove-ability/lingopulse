@@ -156,6 +156,12 @@ In the dashboard, select **dev**, **staging** or **prod** and open **Compare dra
 
 Before the first release, every saved translation appears as an addition. After a rollback the comparison follows the restored version. Use **Refresh** to pick up changes from a teammate or CLI push. Unsaved edits, project settings and A/B tests are excluded. Publishing is a separate action and includes all saved translations, even when you filter the comparison.
 
+**Publish to prod** opens a final review. Check the project, current version, totals and every translation marked for removal. Removing a key translated into three locales counts as three removals. Expand the full comparison to inspect the text. Cancel or press Escape to leave without publishing.
+
+If the saved translations or active release change after comparison, select **Review latest changes** and confirm again. LingoPulse checks the reviewed revision on the server and never retries a rejected publish automatically. **dev** and **staging** keep their direct publish flow.
+
+**API clients** publishing to prod must first fetch `GET /api/v1/projects/:id/releases/diff?env=prod`. Review the full response, then send its `reviewToken` with `env: "prod"` to `POST /api/v1/projects/:id/releases`. A missing or outdated token returns HTTP 409 with `details.code` set to `REVIEW_REQUIRED`. Fetch a new comparison and obtain a new confirmation. The token does not grant publish access.
+
 ## Dashboard languages
 
 The editor uses `@lingopulse/react` with bundled Korean, English, Simplified Chinese and Traditional Chinese translations. On first visit, Chinese browser preferences select the script by region (CN/SG → zh-Hans, TW/HK/MO → zh-Hant) unless a script is specified. A saved selection takes precedence. Other interface languages fall back to English in the editor. [Watch the 14-second playground demo](./docs/media/LingoPulse-playground.gif) for Korean particles and Arabic plurals.
