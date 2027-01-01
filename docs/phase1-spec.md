@@ -137,10 +137,16 @@ erDiagram
 | `GET /api/v1/projects/:id/export` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | 현재 편집 중인 번역 JSON 조회 (미배포 문구 포함) | 1 |
 | `POST /api/v1/projects/:id/import/checked` | 편집 권한 세션 / 전체 권한 키 / CLI 쓰기 | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
 | `GET /api/v1/projects/:id/releases/diff?env=staging` | 프로젝트 세션 / 전체 권한 키 | 환경별 활성 버전과 저장된 번역의 차이 조회. `env`는 dev, staging, prod 중 하나. 활성 스냅샷이 누락되면 409 | 1 |
-| `POST /api/v1/projects/:id/releases` | 편집 권한 세션 / 전체 권한 키 | 변수 검증 후 Immutable 번들 업로드 + 매니페스트 갱신 | 1 |
+| `POST /api/v1/projects/:id/releases` | 편집 권한 세션 / 전체 권한 키 | prod는 최종 확인한 `reviewToken` 필수. 변수 검증 후 불변 번들 업로드 및 매니페스트 갱신 | 1 |
 | `POST /api/v1/projects/:id/releases/:rid/rollback` | 편집 권한 세션 / 전체 권한 키 | `active_release_id` 포인터를 이전 릴리스로 복귀 | 1 |
 | `POST /api/v1/edit-sessions` | 세션 | 인컨텍스트 편집용 단기 서명 토큰(TTL 30m) 발급 | 3 |
 | `POST /api/v1/ai/translate` | 세션 | 변경분 배치 AI 맥락 번역 (용어집/말투 주입 + 캐싱) | 2 |
+
+### prod 배포 직전 확인
+
+1. `GET /api/v1/projects/:id/releases/diff?env=prod`에서 `activeVersion`, `changes`, `reviewToken`을 받습니다. 배포 대상은 검색 조건과 관계없이 저장된 번역 전체입니다. 네임스페이스·키·언어마다 한 건으로 집계하고 삭제할 항목은 키와 언어를 따로 표시합니다. A/B 실험은 이 번역 비교에 포함되지 않습니다.
+2. 검토 후 `POST /api/v1/projects/:id/releases`에 `{"env":"prod","reviewToken":"<조회한 값>"}`을 보냅니다. 기존 직접 호출도 이 절차가 필요합니다. 토큰은 검토한 데이터의 버전을 식별하며 배포 권한을 부여하지 않습니다. dev와 staging은 기존 호출을 유지합니다.
+3. 검토 값이 누락되거나 저장된 번역·변수·기본 언어·활성 버전이 바뀌면 HTTP 409와 `details.code = REVIEW_REQUIRED`를 반환합니다. 자동 재시도하지 않고 최신 내용을 다시 확인합니다. 번들 업로드 도중 변경되면 새 릴리스와 매니페스트를 반영하지 않습니다. 이때 업로드된 불변 번들은 참조되지 않은 채 남을 수 있습니다. 필수 변수 누락은 기존처럼 HTTP 422로 차단합니다.
 
 ### CLI 키 발급과 전환
 

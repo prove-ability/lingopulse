@@ -56,6 +56,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 5. **Secrets hygiene:** Never read, print, or commit `.env.local` or `apps/api/.dev.vars`.
 6. **Before pushing:** Husky runs `pnpm typecheck && pnpm test` on `pre-push`. Always run `pnpm build && pnpm typecheck && pnpm test` after cross-package changes.
 7. **CLI permissions** — Keep management routes closed to CLI keys. The three sync reads accept both CLI grants. Only `cli_write` adds checked import. Existing databases need [migration 002](./packages/db/migrations/002-cli-key-types.sql) before enabling issuance. See the [CLI permissions guide](./packages/cli/README.md#choose-a-cli-key).
+8. **Production review** — Require the prod diff's `reviewToken` for every prod publish. Recheck the reviewed data before activation. A 409 requires a fresh review and explicit confirmation. Never auto-retry with a new token. Keep direct dev and staging publishing intact.
 
 ## Current Project Handoff State
 

@@ -193,6 +193,15 @@ html {
   scroll-behavior: smooth;
 }
 
+#prod-review:modal,
+#prod-review::backdrop {
+  overscroll-behavior: contain;
+}
+
+#prod-review:modal {
+  scroll-padding-bottom: 6rem;
+}
+
 :focus-visible {
   outline: 2px solid var(--lp-brand);
   outline-offset: 2px;

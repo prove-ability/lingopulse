@@ -127,6 +127,7 @@ it.each(scopes)('rejects project management for %s before route handlers run', a
     ['GET', '/keys'], ['POST', '/keys', { name: 'extra', keyType: 'secret' }], ['DELETE', '/keys/' + id],
     ['GET', '/members'], ['POST', '/members'], ['PATCH', '/members/' + id], ['DELETE', '/members/' + id],
     ['GET', '/releases'], ['GET', '/releases/diff?env=staging'],
+    ['GET', '/releases/diff?env=prod'], ['POST', '/releases', { env: 'prod' }],
     ['POST', '/releases', { env: 'staging' }], ['POST', '/releases/' + id + '/rollback'],
     ['PUT', '/strings', draft], ['DELETE', '/strings/' + id],
     ['POST', '/import', { locale: 'ko', messages: { title: 'legacy' } }],
@@ -204,6 +205,20 @@ it('preserves full project secrets, dashboard sessions and publishable SDK keys'
     events: [{ type: 'key_seen', namespace: 'common', key: 'title', ts: Date.now() }],
   });
   expect(telemetry.status).toBe(202);
+});
+
+it('requires a fresh production review for a full secret after a CLI write', async () => {
+  const { secretKey } = fixture.keys;
+  const write = await issue('cli_write');
+  const path = base + '/releases';
+  const review = await api(secretKey, path + '/diff?env=prod');
+  expect(review.status).toBe(200);
+  const { reviewToken } = await review.json() as { reviewToken: string };
+  expect((await api(secretKey, path, 'POST', { env: 'prod' })).status).toBe(409);
+  expect((await api(write.token, path, 'POST', { env: 'prod', reviewToken })).status).toBe(403);
+  expect((await api(write.token, base + '/import/checked', 'POST', checked)).status).toBe(200);
+  expect((await api(secretKey, path, 'POST', { env: 'prod', reviewToken })).status).toBe(409);
+  expect(env.BUNDLES.put).not.toHaveBeenCalled();
 });
 
 it('shows normalized i18next badges to the editor without changing legacy CLI metadata', async () => {

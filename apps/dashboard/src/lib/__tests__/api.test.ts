@@ -9,6 +9,41 @@ function jsonRes(body: unknown, status = 200): Response {
 }
 
 describe('LingoPulseApiClient', () => {
+  it('sends the reviewed production revision once and surfaces a conflict without retrying', async () => {
+    const reviewToken = 'a'.repeat(64);
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonRes({ ok: true, env: 'prod', reviewToken, activeVersion: null, changes: [] }))
+      .mockResolvedValueOnce(jsonRes({ ok: false, details: { code: 'REVIEW_REQUIRED' } }, 409));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    const review = await client.getReleaseDiff('project', 'prod');
+    await expect(client.publishRelease('project', { env: 'prod', reviewToken: review.reviewToken }))
+      .rejects.toMatchObject({ status: 409, details: { code: 'REVIEW_REQUIRED' } });
+    expect(fetchMock.mock.calls.map(([path, init]) => [path, init?.method, init?.body])).toEqual([
+      ['/api/v1/projects/project/releases/diff?env=prod', 'GET', undefined],
+      ['/api/v1/projects/project/releases', 'POST', JSON.stringify({ env: 'prod', reviewToken })],
+    ]);
+  });
+
+  it('rejects a production review with no valid revision or malformed changes', async () => {
+    const review = { ok: true, env: 'prod', activeVersion: 1, changes: [] };
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonRes(review))
+      .mockResolvedValueOnce(jsonRes({ ...review, reviewToken: 'invalid' }))
+      .mockResolvedValueOnce(jsonRes({ ...review, reviewToken: 'a'.repeat(64), changes: [{ kind: 'removed' }] }));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    for (let i = 0; i < 3; i++) {
+      await expect(client.getReleaseDiff('project', 'prod')).rejects.toThrow('Invalid release comparison');
+    }
+  });
+
+  it.each(['dev', 'staging'] as const)('keeps direct %s publishing unchanged', async env => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonRes({ ok: true }, 201));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    await client.publishRelease('project', { env });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/v1/projects/project/releases',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ env }) }));
+  });
+
   it('requests an authenticated, environment-specific comparison without sending editor input', async () => {
     const result = { ok: true, env: 'staging', activeVersion: 2, changes: [] };
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonRes(result));
@@ -113,7 +148,7 @@ describe('LingoPulseApiClient', () => {
     });
 
     try {
-      await client.publishRelease('proj_1', 'prod', 'v1');
+      await client.publishRelease('proj_1', { env: 'prod', notes: 'v1', reviewToken: 'a'.repeat(64) });
       expect.unreachable('Expected publishRelease to throw');
     } catch (err) {
       expect(err).toBeInstanceOf(LingoPulseApiError);
