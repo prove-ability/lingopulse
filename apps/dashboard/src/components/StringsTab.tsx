@@ -1,19 +1,21 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { uiError, useDashboardCopy } from '../lib/dashboardMessages';
 import { getLocaleDirection, interpolate, placeholderLabel } from '@lingopulse/core';
 import type { StringItem } from '../lib/api';
+import { dirtyRowIds, editTranslation, newStringDraft, type StringDrafts } from '../lib/stringDrafts';
 import { Badge, Button, Card, Input, Select, TextArea } from './ui';
 
 interface StringsTabProps {
   locales: string[];
   items: StringItem[];
   busy: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   onSaveString: (input: {
     namespace: string;
     key: string;
     contextNote?: string;
     translations: Record<string, string>;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onArchiveString: (keyId: string) => Promise<void>;
   onImportJson: (input: {
     locale: string;
@@ -40,13 +42,14 @@ export function StringsTab({
   locales,
   items,
   busy,
+  onDirtyChange,
   onSaveString,
   onArchiveString,
   onImportJson,
   onSeedSample,
 }: StringsTabProps) {
   const { t, locale } = useDashboardCopy();
-  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
+  const [drafts, setDrafts] = useState<StringDrafts>({});
   const [newNs, setNewNs] = useState('common');
   const [newKey, setNewKey] = useState('');
   const [newContext, setNewContext] = useState('');
@@ -66,12 +69,13 @@ export function StringsTab({
     return drafts[item.id]?.[locale] ?? item.translations[locale]?.value ?? '';
   }
 
-  function setDraftValue(itemId: string, locale: string, value: string) {
-    setDrafts((prev) => ({
-      ...prev,
-      [itemId]: { ...(prev[itemId] ?? {}), [locale]: value },
-    }));
-  }
+  const dirtyRows = useMemo(() => dirtyRowIds(items, locales, drafts), [items, locales, drafts]);
+  const addLocales = locales.slice(0, 2);
+  const pending = newStringDraft(newKey, newContext, newValues, addLocales);
+  const dirty = pending.dirty || dirtyRows.size > 0 || (showImport && !!importText.trim());
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   async function handleRowSave(item: StringItem) {
     const merged: Record<string, string> = {};
@@ -81,12 +85,13 @@ export function StringsTab({
         merged[loc] = val;
       }
     }
-    await onSaveString({
+    const saved = await onSaveString({
       namespace: item.namespace,
       key: item.key,
       contextNote: item.contextNote ?? undefined,
       translations: merged,
     });
+    if (!saved) return;
     setDrafts((prev) => {
       const next = { ...prev };
       delete next[item.id];
@@ -96,20 +101,15 @@ export function StringsTab({
 
   async function handleAddSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!newKey.trim()) return;
-    const filtered: Record<string, string> = {};
-    for (const loc of locales) {
-      const v = newValues[loc]?.trim();
-      if (v) filtered[loc] = v;
-    }
-    if (Object.keys(filtered).length === 0) return;
+    if (busy || !newKey.trim() || !pending.hasTranslation) return;
 
-    await onSaveString({
+    const saved = await onSaveString({
       namespace: newNs.trim() || 'common',
       key: newKey.trim(),
       contextNote: newContext.trim() || undefined,
-      translations: filtered,
+      translations: pending.translations,
     });
+    if (!saved) return;
     setNewKey('');
     setNewContext('');
     setNewValues({});
@@ -129,6 +129,7 @@ export function StringsTab({
         namespace: importNs.trim() || 'common',
         messages: parsed,
       });
+      setImportText('');
       setShowImport(false);
     } catch (err) {
       setImportError(err instanceof SyntaxError ? t('strings.invalidJson') : uiError(err, locale, IMPORT_COPY[locale].failed));
@@ -220,6 +221,7 @@ export function StringsTab({
             </div>
             <TextArea
               rows={7}
+              readOnly={busy}
               aria-label={t('strings.json')}
               placeholder={JSON.stringify({ checkout: { cta: IMPORT_COPY[locale].example } })}
               value={importText}
@@ -235,28 +237,34 @@ export function StringsTab({
       )}
 
       <Card className="p-4">
-        <form onSubmit={handleAddSubmit} className="grid gap-2 md:grid-cols-12">
+        <form onSubmit={handleAddSubmit} aria-label={t('strings.newKey')} className="grid gap-2 md:grid-cols-12">
           <Input
             aria-label={t('strings.namespace')}
             value={newNs}
+            readOnly={busy}
             onChange={(e) => setNewNs(e.target.value)}
             placeholder={t('strings.namespace')}
             className="py-1.5 text-xs md:col-span-2"
           />
           <Input
             value={newKey}
+            readOnly={busy}
+            pattern=".*\S.*"
             onChange={(e) => setNewKey(e.target.value)}
             aria-label={t('strings.newKey')}
             placeholder={t('strings.newKey')}
             className="py-1.5 font-mono text-xs md:col-span-3"
             required
           />
-          {locales.slice(0, 2).map((loc) => (
+          {addLocales.map((loc, index) => (
             <Input
               key={loc}
               dir={getLocaleDirection(loc)}
               lang={loc}
               value={newValues[loc] ?? ''}
+              readOnly={busy}
+              required={index === 0 && !pending.hasTranslation}
+              pattern={index === 0 && !pending.hasTranslation ? '.*\\S.*' : undefined}
               onChange={(e) => setNewValues((p) => ({ ...p, [loc]: e.target.value }))}
               aria-label={t('strings.copy', { locale: loc })}
               placeholder={t('strings.copy', { locale: loc })}
@@ -274,6 +282,7 @@ export function StringsTab({
           </Button>
           <Input
             value={newContext}
+            readOnly={busy}
             onChange={(e) => setNewContext(e.target.value)}
             aria-label={t('strings.context')}
             placeholder={t('strings.context')}
@@ -359,7 +368,7 @@ export function StringsTab({
               </tr>
             ) : (
               filteredItems.map((item) => {
-                const isDirty = Boolean(drafts[item.id]);
+                const isDirty = dirtyRows.has(item.id);
                 const hasQaWarn = Object.keys(item.qa.missingPlaceholders).length > 0;
                 return (
                   <tr key={item.id} className={hasQaWarn ? 'bg-rose-500/5' : undefined}>
@@ -392,7 +401,11 @@ export function StringsTab({
                             aria-invalid={missing ? true : undefined}
                             aria-describedby={errorId}
                             value={getDraftValue(item, loc)}
-                            onChange={(e) => setDraftValue(item.id, loc, e.target.value)}
+                            readOnly={busy}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setDrafts(prev => editTranslation(prev, item, loc, value));
+                            }}
                             className={`min-w-44 py-1.5 text-sm ${missing ? 'border-danger' : ''}`}
                           />
                           {missing && (

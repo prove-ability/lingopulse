@@ -62,16 +62,23 @@ authRoutes.get('/google/callback', async (c) => {
   const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
   const secret = getSessionSecret(c.env);
   const code = c.req.query('code');
+  const error = c.req.query('error');
   const state = c.req.query('state');
 
-  if (!clientId || !clientSecret || !secret || !code || !state) {
+  c.header('Cache-Control', 'no-store');
+  if (!clientId || !clientSecret || !secret || !state) {
     return c.json({ ok: false, error: 'Invalid Google OAuth callback parameters' }, 400);
   }
 
-  const statePayload = await verifyOAuthState(state, secret);
-  if (!statePayload) {
+  const returnUrl = (await verifyOAuthState(state, secret))?.returnUrl;
+  if (!returnUrl || resolveSafeReturnUrl(returnUrl, c.env.DASHBOARD_URL) !== returnUrl) {
     return c.json({ ok: false, error: 'Invalid or expired OAuth state' }, 400);
   }
+
+  // Only fixed error codes may leave the callback. Google can include private details.
+  const fail = (reason: 'cancelled' | 'failed') => c.redirect(`${returnUrl}#lp_auth_error=${reason}`, 302);
+  if (error) return fail(error === 'access_denied' ? 'cancelled' : 'failed');
+  if (!code) return c.json({ ok: false, error: 'Invalid Google OAuth callback parameters' }, 400);
 
   const redirectUri = `${new URL(c.req.url).origin}/api/v1/auth/google/callback`;
   const profile = await exchangeGoogleCodeForProfile({
@@ -79,7 +86,8 @@ authRoutes.get('/google/callback', async (c) => {
     clientId,
     clientSecret,
     redirectUri,
-  });
+  }).catch(() => null);
+  if (!profile) return fail('failed');
 
   const db = createDb(c.env.DATABASE_URL);
   let [user] = await db
@@ -115,7 +123,7 @@ authRoutes.get('/google/callback', async (c) => {
   );
 
   // Pass token in URL fragment (#) so it is never sent in Referer headers or server logs
-  return c.redirect(`${statePayload.returnUrl}#lp_token=${encodeURIComponent(token)}`, 302);
+  return c.redirect(`${returnUrl}#lp_token=${encodeURIComponent(token)}`, 302);
 });
 
 interface SignupBody {

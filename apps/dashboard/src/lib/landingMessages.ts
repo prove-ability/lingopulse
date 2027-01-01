@@ -549,6 +549,8 @@ export type LandingKey = keyof typeof landingCopy.en.landing;
 export interface AuthUiCopy {
   backToLanding: string;
   googleCta: string;
+  googleCancelled: string;
+  googleFailed: string;
   orEmail: string;
   signIn: string;
   signUp: string;
@@ -575,6 +577,8 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   ko: {
     backToLanding: '← 소개 페이지로 돌아가기',
     googleCta: 'Google로 계속하기',
+    googleCancelled: 'Google 로그인을 취소했습니다. 다시 시도하거나 이메일로 로그인하세요.',
+    googleFailed: 'Google 로그인을 완료하지 못했습니다. 다시 시도하거나 이메일로 로그인하세요.',
     orEmail: '또는 이메일로 계속하기',
     signIn: '로그인',
     signUp: '회원가입',
@@ -599,6 +603,8 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   en: {
     backToLanding: '← Back to landing page',
     googleCta: 'Continue with Google',
+    googleCancelled: 'Google sign-in was cancelled. Try again or sign in with email.',
+    googleFailed: 'Google sign-in failed. Try again or sign in with email.',
     orEmail: 'or continue with email',
     signIn: 'Sign In',
     signUp: 'Sign Up',
@@ -623,6 +629,8 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   ja: {
     backToLanding: '← トップページに戻る',
     googleCta: 'Googleで続行',
+    googleCancelled: 'Google ログインをキャンセルしました。もう一度試すか、メールでログインしてください。',
+    googleFailed: 'Google ログインに失敗しました。もう一度試すか、メールでログインしてください。',
     orEmail: 'またはメールで続行',
     signIn: 'ログイン',
     signUp: '新規登録',
@@ -647,6 +655,8 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   'zh-Hans': {
     backToLanding: '← 返回首页',
     googleCta: '使用 Google 账号继续',
+    googleCancelled: '已取消 Google 登录。请重试或使用邮箱登录。',
+    googleFailed: 'Google 登录失败。请重试或使用邮箱登录。',
     orEmail: '或使用邮箱继续',
     signIn: '登录',
     signUp: '注册',
@@ -671,6 +681,8 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   'zh-Hant': {
     backToLanding: '← 返回首頁',
     googleCta: '使用 Google 帳戶繼續',
+    googleCancelled: '已取消 Google 登入。請重試或使用電子郵件登入。',
+    googleFailed: 'Google 登入失敗。請重試或使用電子郵件登入。',
     orEmail: '或使用電子郵件繼續',
     signIn: '登入',
     signUp: '註冊',
@@ -695,6 +707,8 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   es: {
     backToLanding: '← Volver al inicio',
     googleCta: 'Continuar con Google',
+    googleCancelled: 'Se canceló el inicio de sesión con Google. Vuelve a intentarlo o usa tu correo.',
+    googleFailed: 'No se pudo iniciar sesión con Google. Vuelve a intentarlo o usa tu correo.',
     orEmail: 'o continuar con correo',
     signIn: 'Iniciar sesión',
     signUp: 'Registrarse',
@@ -719,6 +733,8 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   de: {
     backToLanding: '← Zur Startseite',
     googleCta: 'Mit Google fortfahren',
+    googleCancelled: 'Google-Anmeldung abgebrochen. Versuche es erneut oder melde dich per E-Mail an.',
+    googleFailed: 'Google-Anmeldung fehlgeschlagen. Versuche es erneut oder melde dich per E-Mail an.',
     orEmail: 'oder mit E-Mail fortfahren',
     signIn: 'Anmelden',
     signUp: 'Registrieren',

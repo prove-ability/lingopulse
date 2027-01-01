@@ -9,11 +9,11 @@ import { Badge, Banner, Button, Card, Input, Select, ThemeToggle, UiLocaleSelect
 interface ConnectPanelProps {
   uiLocale: UiLocale;
   onSwitchUiLocale: (next: UiLocale) => void;
-  token: string;
+  googleError?: 'cancelled' | 'failed' | null;
   apiBaseUrl: string;
   connected: boolean;
   loading: boolean;
-  googleEnabled: boolean;
+  googleEnabled: boolean | null;
   currentUser: AuthUser | null;
   projects: ProjectSummary[];
   selectedProjectId: string | null;
@@ -54,7 +54,7 @@ function generateDefaultOrgSlug(email?: string): string {
 export function ConnectPanel({
   uiLocale,
   onSwitchUiLocale,
-  token,
+  googleError,
   apiBaseUrl,
   connected,
   loading,
@@ -78,7 +78,7 @@ export function ConnectPanel({
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [showAdminFallback, setShowAdminFallback] = useState(false);
-  const [tokenInput, setTokenInput] = useState(token);
+  const [tokenInput, setTokenInput] = useState('');
   const [baseUrlInput, setBaseUrlInput] = useState(apiBaseUrl);
 
   const [orgSlug, setOrgSlug] = useState(() => generateDefaultOrgSlug(currentUser?.email));
@@ -90,6 +90,7 @@ export function ConnectPanel({
   );
   const [issuedKeys, setIssuedKeys] = useState<BootstrapResponse['keys'] | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [dismissedGoogleError, setDismissedGoogleError] = useState(false);
 
   // Refresh default unique orgSlug when a user signs in so two users never collide on `my-org`
   useEffect(() => {
@@ -114,6 +115,7 @@ export function ConnectPanel({
 
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
+    setDismissedGoogleError(true);
     setLocalError(null);
     try {
       if (authMode === 'login') {
@@ -187,9 +189,14 @@ export function ConnectPanel({
 
       {!connected ? (
         <Card className="space-y-4">
+          {googleError && !dismissedGoogleError && (
+            <Banner kind={googleError === 'cancelled' ? 'warn' : 'err'}>
+              {googleError === 'cancelled' ? copy.googleCancelled : copy.googleFailed}
+            </Banner>
+          )}
           <button
             type="button"
-            disabled={loading}
+            disabled={loading || googleEnabled === null}
             onClick={() => {
               if (!googleEnabled) {
                 setLocalError(t('auth.configure'));
@@ -218,7 +225,7 @@ export function ConnectPanel({
               />
             </svg>
             <span>{copy.googleCta}</span>
-            {!googleEnabled && (
+            {googleEnabled === false && (
               <Badge tone="neutral">{t('auth.disabled')}</Badge>
             )}
           </button>
@@ -234,6 +241,7 @@ export function ConnectPanel({
               type="button"
               onClick={() => {
                 setAuthMode('login');
+                setDismissedGoogleError(true);
                 setLocalError(null);
               }}
               className={`flex-1 cursor-pointer rounded-md py-1.5 font-medium transition ${
@@ -248,6 +256,7 @@ export function ConnectPanel({
               type="button"
               onClick={() => {
                 setAuthMode('signup');
+                setDismissedGoogleError(true);
                 setLocalError(null);
               }}
               className={`flex-1 cursor-pointer rounded-md py-1.5 font-medium transition ${
@@ -260,7 +269,7 @@ export function ConnectPanel({
             </button>
           </div>
 
-          <form onSubmit={handleAuthSubmit} className="space-y-3">
+          <form method="post" onSubmit={handleAuthSubmit} className="space-y-3">
             {authMode === 'signup' && (
               <div>
                 <label htmlFor="auth-name" className="mb-1 block text-xs font-medium text-ink-muted">
@@ -268,6 +277,8 @@ export function ConnectPanel({
                 </label>
                 <Input
                   id="auth-name"
+                  name="name"
+                  autoComplete="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t('auth.name')}
@@ -280,6 +291,8 @@ export function ConnectPanel({
               </label>
               <Input
                 id="auth-email"
+                name="email"
+                autoComplete="username"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -293,6 +306,8 @@ export function ConnectPanel({
               </label>
               <Input
                 id="auth-password"
+                name="password"
+                autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
                 type="password"
                 minLength={8}
                 value={password}
@@ -319,7 +334,7 @@ export function ConnectPanel({
               {showAdminFallback ? copy.devOptionsHide : copy.devOptionsShow}
             </button>
             {showAdminFallback && (
-              <form onSubmit={handleAdminSubmit} className="mt-3 space-y-2.5">
+              <form method="post" onSubmit={handleAdminSubmit} className="mt-3 space-y-2.5">
                 <Input
                   value={baseUrlInput}
                   onChange={(e) => setBaseUrlInput(e.target.value)}
@@ -329,6 +344,7 @@ export function ConnectPanel({
                 />
                 <Input
                   type="password"
+                  autoComplete="off"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
                   aria-label="ADMIN_BOOTSTRAP_TOKEN"
@@ -345,12 +361,12 @@ export function ConnectPanel({
       ) : (
         <Card className="space-y-5">
           <div className="flex items-center justify-between border-b border-line pb-4 text-xs">
-            <span className="font-semibold text-ink">
+            <span className="min-w-0 font-semibold text-ink [overflow-wrap:anywhere]">
               {currentUser
                 ? `${currentUser.name} (${currentUser.email})`
                 : t('auth.connected')}
             </span>
-            <Button variant="secondary" size="xs" onClick={onLogout}>
+            <Button variant="secondary" size="xs" disabled={loading} onClick={onLogout}>
               {copy.logOut}
             </Button>
           </div>
@@ -363,6 +379,7 @@ export function ConnectPanel({
                   <button
                     key={p.id}
                     type="button"
+                    disabled={loading}
                     onClick={() => onSelectProject(p.id)}
                     className={`flex cursor-pointer items-center justify-between rounded-xl border px-4 py-3 text-left text-sm transition ${
                       selectedProjectId === p.id

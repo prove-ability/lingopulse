@@ -12,6 +12,7 @@ import { QaTab } from './components/QaTab';
 import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
 import { Badge, Banner, Button, ThemeToggle, UiLocaleSelect } from './components/ui';
+import { loginCallback, type GoogleError } from './lib/loginCallback';
 import { AUTH_UI_COPY } from './lib/landingMessages';
 import {
   detectInitialUiLocale,
@@ -68,11 +69,10 @@ function AppContent({
   uiLocale: UiLocale;
   setUiLocale: (locale: UiLocale) => void;
 }) {
-  const { t, locale } = useDashboardCopy();
+  const { locale } = useDashboardCopy();
 
   function handleSwitchUiLocale(next: UiLocale) {
     setUiLocale(next);
-    setBanner((current) => current && 'loadError' in current ? current : null);
     saveUiLocale(next);
   }
 
@@ -90,37 +90,14 @@ function AppContent({
     if (path === '/terms') return 'terms';
     return null;
   });
-  const [showGuide, setShowGuide] = useState(
-    () => localStorage.getItem('lp_hide_onboarding') !== '1'
-  );
-  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
+  const [googleError, setGoogleError] = useState<GoogleError | null>(null);
+  const [returningFromGoogle] = useState(() => window.location.hash.startsWith('#lp_token='));
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [env, setEnv] = useState<EnvironmentName>('prod');
-  const [activeTab, setActiveTab] = useState<Tab>('strings');
-
-  const [strings, setStrings] = useState<StringItem[]>([]);
-  const [releases, setReleases] = useState<ReleaseRecord[]>([]);
-  // Reads take their sequence when started. Mutations take it on success so older snapshots cannot replace them.
-  const keySequence = useRef(0);
-  const [keyList, setKeyList] = useState<{
-    projectId: string;
-    sequence: number;
-    items: ApiKeyRecord[];
-  } | null>(null);
-  const [glossary, setGlossary] = useState<GlossaryTermRecord[]>([]);
-  const [qaIssues, setQaIssues] = useState<QaIssueRecord[]>([]);
-  const [experiments, setExperiments] = useState<ExperimentRecord[]>([]);
-  const [members, setMembers] = useState<OrgMemberRecord[]>([]);
-  const [projectBusy, setBusy] = useState(false);
-  // A concurrent environment refresh must not re-enable issuance before the key arrives.
-  const [keyBusy, setKeyBusy] = useState(false);
-  const busy = projectBusy || keyBusy;
-  const [banner, setBanner] = useState<
-    { kind: 'ok' | 'err'; text: string } | { kind: 'err'; loadError: unknown } | null
-  >(null);
-
   const client = useMemo(
     () => new LingoPulseApiClient({ token, baseUrl: apiBaseUrl }),
     [token, apiBaseUrl]
@@ -136,116 +113,59 @@ function AppContent({
     document.documentElement.lang = pageLanguage;
   }, [pageLanguage]);
 
-  const activeRelease = useMemo(
-    () => releases.find((r) => r.isActive) ?? null,
-    [releases]
-  );
-
-  const qaErrorCount = useMemo(
-    () =>
-      qaIssues.length +
-      strings.reduce(
-        (sum, item) =>
-          sum +
-          Object.values(item.qa.findings ?? {}).reduce((inner, list) => inner + list.length, 0),
-        0
-      ),
-    [strings, qaIssues]
-  );
-
-  const refreshProjectData = useCallback(
-    async (projectId: string, targetEnv: EnvironmentName) => {
-      const sequence = ++keySequence.current;
-      setBusy(true);
-      try {
-        const [s, r, k, g, q, exps, mems] = await Promise.all([
-          client.getStrings(projectId),
-          client.getReleases(projectId, targetEnv),
-          client.listKeys(projectId),
-          client.listGlossary(projectId),
-          client.listQaIssues(projectId, 'open'),
-          client.listExperiments(projectId, targetEnv),
-          client.listMembers(projectId),
-        ]);
-        setStrings(s);
-        setReleases(r);
-        setKeyList((list) => list?.projectId === projectId && sequence > list.sequence
-          ? { projectId, sequence, items: k }
-          : list
-        );
-        setGlossary(g);
-        setQaIssues(q);
-        setExperiments(exps);
-        setMembers(mems);
-        setBanner((current) => current && 'loadError' in current ? null : current);
-      } catch (err) {
-        // Localize at render time. Changing language must not refetch the entire project.
-        setBanner({ kind: 'err', loadError: err });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [client]
-  );
-
-  useEffect(() => {
-    if (selectedProjectId && connected) {
-      void refreshProjectData(selectedProjectId, env);
-    }
-  }, [selectedProjectId, env, connected, refreshProjectData]);
-
-  // Detect Google OAuth availability and capture `#lp_token=...` callback fragment on mount
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      const probeClient = new LingoPulseApiClient({ token: '', baseUrl: apiBaseUrl });
-      const providers = await probeClient.getAuthProviders().catch(() => null);
-      if (!cancelled && providers) {
-        setGoogleEnabled(providers.google);
-      }
+    const probe = new LingoPulseApiClient({ token: '', baseUrl: apiBaseUrl });
+    void probe.getAuthProviders().then(
+      providers => { if (!cancelled) setGoogleEnabled(providers.google); },
+      () => { if (!cancelled) setGoogleEnabled(false); }
+    );
+    return () => { cancelled = true; };
+  }, [apiBaseUrl]);
 
-      let initialToken = token;
-      const hash = window.location.hash;
-      if (hash.startsWith('#lp_token=')) {
-        const fromHash = decodeURIComponent(hash.slice('#lp_token='.length));
-        window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
-        if (fromHash) {
-          initialToken = fromHash;
-          sessionStorage.setItem(SESSION_TOKEN_KEY, fromHash);
-          if (!cancelled) setToken(fromHash);
-        }
+  // Consume the callback synchronously, independently of the provider probe.
+  // Strict Mode can replay the effect after the fragment has already been removed.
+  useEffect(() => {
+    const callback = loginCallback(window.location.hash);
+    if (callback) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      setShowAuthScreen(true);
+      if ('error' in callback) {
+        setGoogleError(callback.error);
+        return;
       }
+      sessionStorage.setItem(SESSION_TOKEN_KEY, callback.token);
+    }
 
-      if (!initialToken || connected) return;
-      try {
-        const nextClient = new LingoPulseApiClient({
-          token: initialToken,
-          baseUrl: apiBaseUrl,
-        });
-        const list = await nextClient.listProjects();
-        let user: AuthUser | null = null;
-        if (initialToken.startsWith('lp_sess_')) {
-          user = await nextClient.me().catch(() => null);
-        }
-        if (!cancelled) {
-          setCurrentUser(user);
-          setProjects(list);
-          setConnected(true);
-        }
-      } catch {
-        if (!cancelled) {
-          sessionStorage.removeItem(SESSION_TOKEN_KEY);
-          setToken('');
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    const saved = sessionStorage.getItem(SESSION_TOKEN_KEY);
+    if (!saved) return;
+    let cancelled = false;
+    setBusy(true);
+    const nextClient = new LingoPulseApiClient({ token: saved, baseUrl: apiBaseUrl });
+    void Promise.all([
+      nextClient.listProjects(),
+      saved.startsWith('lp_sess_') ? nextClient.me() : null,
+    ]).then(([list, user]) => {
+      if (cancelled) return;
+      setToken(saved);
+      setCurrentUser(user);
+      setProjects(list);
+      setConnected(true);
+    }).catch(() => {
+      if (cancelled) return;
+      sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      setToken('');
+      setShowAuthScreen(true);
+      if (returningFromGoogle) setGoogleError('failed');
+    }).finally(() => {
+      if (!cancelled) setBusy(false);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   function handleGoogleLogin(nextBaseUrl: string) {
     const base = nextBaseUrl.replace(/\/$/, '');
+    sessionStorage.setItem(SESSION_BASE_KEY, base);
     const returnTo = `${window.location.origin}${window.location.pathname}`;
     window.location.href = `${base}/api/v1/auth/google?returnTo=${encodeURIComponent(returnTo)}`;
   }
@@ -264,7 +184,6 @@ function AppContent({
 
   async function handleLogin(email: string, password: string, nextBaseUrl: string) {
     setBusy(true);
-    setBanner(null);
     try {
       const anonClient = new LingoPulseApiClient({ token: '', baseUrl: nextBaseUrl });
       const res = await anonClient.login({ email, password });
@@ -281,7 +200,6 @@ function AppContent({
     nextBaseUrl: string
   ) {
     setBusy(true);
-    setBanner(null);
     try {
       const anonClient = new LingoPulseApiClient({ token: '', baseUrl: nextBaseUrl });
       const res = await anonClient.signup({ email, password, name: name || undefined });
@@ -293,7 +211,6 @@ function AppContent({
 
   async function handleConnectAdminToken(nextToken: string, nextBaseUrl: string) {
     setBusy(true);
-    setBanner(null);
     try {
       await finalizeSession(nextToken, nextBaseUrl, null);
     } finally {
@@ -307,7 +224,9 @@ function AppContent({
     setCurrentUser(null);
     setConnected(false);
     setSelectedProjectId(null);
-    setKeyList(null);
+    setEnv('prod');
+    setGoogleError(null);
+    setShowAuthScreen(true);
     setProjects([]);
   }
 
@@ -321,41 +240,10 @@ function AppContent({
     setBusy(true);
     try {
       const res = await client.bootstrapProject(input);
-      const list = await client.listProjects();
-      setProjects(list);
-      setBanner({
-        kind: 'ok',
-        text: t('app.projectCreated', { slug: res.project.slug }),
-      });
+      // The response includes the only copy of the keys. A second request
+      // must not turn a successful creation into an apparent failure.
+      setProjects(list => [res.project, ...list.filter(p => p.id !== res.project.id)]);
       return res;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handlePublish() {
-    if (!selectedProject) return;
-    setBusy(true);
-    setBanner(null);
-    try {
-      const res = await client.publishRelease(selectedProject.id, env);
-      setBanner({
-        kind: 'ok',
-        text: t('app.published', { env, version: res.manifest.releaseVersion }),
-      });
-      await refreshProjectData(selectedProject.id, env);
-    } catch (err) {
-      if (err instanceof LingoPulseApiError && err.status === 422) {
-        setBanner({
-          kind: 'err',
-          text: t('app.blocked'),
-        });
-      } else {
-        setBanner({
-          kind: 'err',
-          text: uiError(err, locale, t('app.publishFailed')),
-        });
-      }
     } finally {
       setBusy(false);
     }
@@ -419,7 +307,8 @@ function AppContent({
         <ConnectPanel
           uiLocale={uiLocale}
           onSwitchUiLocale={handleSwitchUiLocale}
-          token={token}
+          key={connected ? 'projects' : 'sign-in'}
+          googleError={googleError}
           apiBaseUrl={apiBaseUrl}
           connected={connected}
           loading={busy}
@@ -432,15 +321,168 @@ function AppContent({
           onGoogleLogin={handleGoogleLogin}
           onConnectAdminToken={handleConnectAdminToken}
           onLogout={handleLogout}
-          onSelectProject={(id) => {
-            setSelectedProjectId(id);
-            setKeyList({ projectId: id, sequence: ++keySequence.current, items: [] });
-            setBanner(null);
-          }}
+          onSelectProject={setSelectedProjectId}
           onBootstrap={handleBootstrap}
         />
       </div>
     );
+  }
+
+  return (
+    <ProjectWorkspace
+      key={selectedProject.id}
+      selectedProject={selectedProject}
+      env={env}
+      setEnv={setEnv}
+      currentUser={currentUser}
+      client={client}
+      onSwitch={() => setSelectedProjectId(null)}
+      onLogout={handleLogout}
+      onSwitchLocale={handleSwitchUiLocale}
+      onUpdate={updated => setProjects(prev =>
+        prev.map(p => p.id === updated.id ? { ...p, ...updated } : p)
+      )}
+    />
+  );
+}
+
+// Keep editor data and in-flight responses scoped to one open project.
+function ProjectWorkspace({
+  selectedProject, env, setEnv, currentUser, client, onSwitch, onLogout, onSwitchLocale, onUpdate,
+}: {
+  selectedProject: ProjectSummary;
+  env: EnvironmentName;
+  setEnv: (next: EnvironmentName) => void;
+  currentUser: AuthUser | null;
+  client: LingoPulseApiClient;
+  onSwitch: () => void;
+  onLogout: () => void;
+  onSwitchLocale: (next: UiLocale) => void;
+  onUpdate: (updated: ProjectSummary) => void;
+}) {
+  const { t, locale } = useDashboardCopy();
+  const [dirty, setDirty] = useState(false);
+  const [loadedEnv, setLoadedEnv] = useState<EnvironmentName | null>(null);
+  const latestRead = useRef(0);
+  const [showGuide, setShowGuide] = useState(
+    () => localStorage.getItem('lp_hide_onboarding') !== '1'
+  );
+  const [activeTab, setActiveTab] = useState<Tab>('strings');
+
+  const [strings, setStrings] = useState<StringItem[]>([]);
+  const [releases, setReleases] = useState<ReleaseRecord[]>([]);
+  // Reads take their sequence when started. Mutations take it on success so older snapshots cannot replace them.
+  const keySequence = useRef(0);
+  const [keyList, setKeyList] = useState<{
+    projectId: string;
+    sequence: number;
+    items: ApiKeyRecord[];
+  }>({ projectId: selectedProject.id, sequence: 0, items: [] });
+  const [glossary, setGlossary] = useState<GlossaryTermRecord[]>([]);
+  const [qaIssues, setQaIssues] = useState<QaIssueRecord[]>([]);
+  const [experiments, setExperiments] = useState<ExperimentRecord[]>([]);
+  const [members, setMembers] = useState<OrgMemberRecord[]>([]);
+  const [projectBusy, setBusy] = useState(false);
+  // A concurrent environment refresh must not re-enable issuance before the key arrives.
+  const [keyBusy, setKeyBusy] = useState(false);
+  const busy = projectBusy || keyBusy;
+  const [banner, setBanner] = useState<
+    { kind: 'ok' | 'err'; text: string } | { kind: 'err'; loadError: unknown } | null
+  >(null);
+
+  const activeRelease = useMemo(
+    () => releases.find((r) => r.isActive) ?? null,
+    [releases]
+  );
+
+  const qaErrorCount = useMemo(
+    () =>
+      qaIssues.length +
+      strings.reduce(
+        (sum, item) =>
+          sum +
+          Object.values(item.qa.findings ?? {}).reduce((inner, list) => inner + list.length, 0),
+        0
+      ),
+    [strings, qaIssues]
+  );
+
+  const refreshProjectData = useCallback(
+    async (projectId: string, targetEnv: EnvironmentName) => {
+      const sequence = ++keySequence.current;
+      const read = ++latestRead.current;
+      setBusy(true);
+      try {
+        const [s, r, k, g, q, exps, mems] = await Promise.all([
+          client.getStrings(projectId),
+          client.getReleases(projectId, targetEnv),
+          client.listKeys(projectId),
+          client.listGlossary(projectId),
+          client.listQaIssues(projectId, 'open'),
+          client.listExperiments(projectId, targetEnv),
+          client.listMembers(projectId),
+        ]);
+        if (read !== latestRead.current) return false;
+        setStrings(s);
+        setReleases(r);
+        setKeyList((list) => list?.projectId === projectId && sequence > list.sequence
+          ? { projectId, sequence, items: k }
+          : list
+        );
+        setGlossary(g);
+        setQaIssues(q);
+        setExperiments(exps);
+        setMembers(mems);
+        setLoadedEnv(targetEnv);
+        setBanner((current) => current && 'loadError' in current ? null : current);
+        return true;
+      } catch (err) {
+        if (read !== latestRead.current) return false;
+        setLoadedEnv(null);
+        // Localize at render time. Changing language must not refetch the entire project.
+        setBanner({ kind: 'err', loadError: err });
+        return false;
+      } finally {
+        if (read === latestRead.current) setBusy(false);
+      }
+    },
+    [client]
+  );
+
+  useEffect(() => {
+    void refreshProjectData(selectedProject.id, env);
+  }, [selectedProject.id, env, refreshProjectData]);
+
+  const publishHint = dirty ? t('app.unsaved')
+    : loadedEnv === env && !strings.length && !releases.length ? t('app.emptyProject') : null;
+  const canPublish = !busy && loadedEnv === env && !publishHint;
+
+  async function handlePublish() {
+    if (!canPublish) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await client.publishRelease(selectedProject.id, env);
+      setBanner({
+        kind: 'ok',
+        text: t('app.published', { env, version: res.manifest.releaseVersion }),
+      });
+      await refreshProjectData(selectedProject.id, env);
+    } catch (err) {
+      if (err instanceof LingoPulseApiError && err.status === 422) {
+        setBanner({
+          kind: 'err',
+          text: t('app.blocked'),
+        });
+      } else {
+        setBanner({
+          kind: 'err',
+          text: uiError(err, locale, t('app.publishFailed')),
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -468,7 +510,14 @@ function AppContent({
               <button
                 key={eName}
                 type="button"
-                onClick={() => setEnv(eName)}
+                disabled={projectBusy}
+                onClick={() => {
+                  if (eName === env) return;
+                  setReleases([]);
+                  setExperiments([]);
+                  setBanner(null);
+                  setEnv(eName);
+                }}
                 aria-pressed={env === eName}
                 className={`flex-1 rounded-md py-1 font-medium transition cursor-pointer ${
                   env === eName
@@ -506,7 +555,10 @@ function AppContent({
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:block lg:space-y-2.5 border-t border-line pt-4">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-ink-faint">{t('nav.language')}</span>
-            <UiLocaleSelect value={locale} dashboard onChange={handleSwitchUiLocale} />
+            <UiLocaleSelect value={locale} dashboard onChange={(next) => {
+              setBanner(current => current && 'loadError' in current ? current : null);
+              onSwitchLocale(next);
+            }} />
           </div>
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-ink-faint">{t('nav.theme')}</span>
@@ -532,11 +584,11 @@ function AppContent({
             variant="ghost"
             size="xs"
             className="w-full"
-            onClick={() => setSelectedProjectId(null)}
+            onClick={onSwitch}
           >
             {t('nav.switch')}
           </Button>
-          <Button variant="danger" size="xs" className="w-full" onClick={handleLogout}>
+          <Button variant="danger" size="xs" className="w-full" onClick={onLogout}>
             {t('nav.logout')}
           </Button>
         </div>
@@ -561,10 +613,20 @@ function AppContent({
             >
               {t('app.refresh')}
             </Button>
-            <Button size="sm" disabled={busy} onClick={() => void handlePublish()}>
+            <Button
+              size="sm"
+              disabled={!canPublish}
+              aria-describedby={publishHint ? 'publish-hint' : undefined}
+              onClick={() => void handlePublish()}
+            >
               {t('app.publish', { env })}
             </Button>
           </div>
+          {publishHint && (
+            <p id="publish-hint" role="status" className="w-full text-sm text-ink-muted">
+              {publishHint}
+            </p>
+          )}
         </header>
 
         {showGuide && (
@@ -591,8 +653,9 @@ function AppContent({
           </div>
         )}
 
-        {activeTab === 'strings' && (
+        <div hidden={activeTab !== 'strings'}>
           <StringsTab
+            onDirtyChange={setDirty}
             locales={selectedProject.supportedLocales}
             items={strings}
             busy={busy}
@@ -601,12 +664,13 @@ function AppContent({
               try {
                 await client.upsertString(selectedProject.id, input);
                 setBanner({ kind: 'ok', text: t('app.saved', { key: `${input.namespace}:${input.key}` }) });
-                await refreshProjectData(selectedProject.id, env);
+                return await refreshProjectData(selectedProject.id, env);
               } catch (err) {
                 setBanner({
                   kind: 'err',
                   text: uiError(err, locale, t('app.saveFailed')),
                 });
+                return false;
               } finally {
                 setBusy(false);
               }
@@ -648,7 +712,7 @@ function AppContent({
               }
             }}
           />
-        )}
+        </div>
 
         {activeTab === 'qa' && (
           <QaTab
@@ -869,9 +933,7 @@ function AppContent({
               setBusy(true);
               try {
                 const updated = await client.updateProject(selectedProject.id, input);
-                setProjects((prev) =>
-                  prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
-                );
+                onUpdate(updated);
                 const msg = input.slackWebhookUrl !== undefined
                   ? t(input.slackWebhookUrl ? 'app.slackSaved' : 'app.slackDisconnected')
                   : t('app.localesUpdated', { locales: updated.supportedLocales.join(', ') });
