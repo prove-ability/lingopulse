@@ -915,14 +915,20 @@ function ProjectWorkspace({
             key={selectedProject.id}
             project={selectedProject}
             env={env}
-            releases={releases}
+            client={client}
+            revision={loaded?.revision ?? 0}
+            releases={loadedEnv === env ? releases : []}
+            canRollback={!currentUser || !members.some(m => m.userId === currentUser.id && m.role === 'viewer')}
+            onRefresh={() => { void refreshProjectData(selectedProject.id, env); }}
             keys={keyList?.projectId === selectedProject.id ? keyList.items : []}
             members={members}
             busy={busy}
-            onRollback={async (releaseId) => {
+            onRollback={async (releaseId, reviewToken) => {
               setBusy(true);
+              setBanner(null);
               try {
-                const res = await client.rollbackRelease(selectedProject.id, releaseId);
+                const res = await client.rollbackRelease(selectedProject.id, releaseId, reviewToken);
+                if (env === 'prod') setComparedProd(undefined);
                 setBanner({ kind: 'ok', text: t('app.rolledBack', { version: res.rolledBackTo }) });
                 await refreshProjectData(selectedProject.id, env);
               } finally {

@@ -8,6 +8,48 @@ function jsonRes(body: unknown, status = 200): Response {
   });
 }
 
+describe('release history API', () => {
+  const pair = {
+    ok: true, env: 'prod', experimentsChanged: false, changes: [],
+    from: { id: 'a', versionNumber: 5, experimentCount: 0, defaultLocale: 'en' },
+    to: { id: 'b', versionNumber: 1, experimentCount: 1, defaultLocale: 'en' },
+  };
+  const reviewToken = 'f'.repeat(64);
+
+  it('fetches a distinct active review and sends only the reviewed token without retrying', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonRes(pair))
+      .mockResolvedValueOnce(jsonRes({ ...pair, reviewToken }))
+      .mockResolvedValueOnce(jsonRes({ ok: false, details: { code: 'REVIEW_REQUIRED' } }, 409));
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    await client.compareReleases('p/q', 'prod', 'a', 'b');
+    const preview = await client.compareReleases('p/q', 'prod', 'active', 'b');
+    await expect(client.rollbackRelease('p/q', preview.to.id, preview.reviewToken))
+      .rejects.toMatchObject({ status: 409, details: { code: 'REVIEW_REQUIRED' } });
+    expect(fetchMock.mock.calls.map(([path, init]) => [path, init?.method, init?.body])).toEqual([
+      ['/api/v1/projects/p%2Fq/releases/compare?env=prod&from=a&to=b', 'GET', undefined],
+      ['/api/v1/projects/p%2Fq/releases/compare?env=prod&from=active&to=b', 'GET', undefined],
+      ['/api/v1/projects/p%2Fq/releases/b/rollback', 'POST', JSON.stringify({ reviewToken })],
+    ]);
+  });
+
+  it('refuses mismatched versions, environments and malformed rollback previews', async () => {
+    const bad = [
+      { reviewToken: undefined }, { reviewToken: 'short' }, { env: 'dev' },
+      { from: pair.to }, { to: { ...pair.to, id: 'x' } }, { to: null },
+      { changes: [{ kind: 'removed' }] }, { experimentsChanged: null },
+    ];
+    const fetchMock = vi.fn<typeof fetch>();
+    const client = new LingoPulseApiClient({ token: 'fixture', fetchImpl: fetchMock });
+    for (const change of bad) {
+      fetchMock.mockResolvedValueOnce(jsonRes({ ...pair, reviewToken, ...change }));
+      await expect(client.compareReleases('p', 'prod', 'active', 'b')).rejects.toThrow('Invalid version');
+    }
+    fetchMock.mockResolvedValueOnce(jsonRes(pair));
+    await expect(client.compareReleases('p', 'prod', 'x', 'b')).rejects.toThrow('Invalid version');
+  });
+});
+
 describe('LingoPulseApiClient', () => {
   it('sends the reviewed production revision once and surfaces a conflict without retrying', async () => {
     const reviewToken = 'a'.repeat(64);

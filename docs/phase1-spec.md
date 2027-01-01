@@ -138,9 +138,17 @@ erDiagram
 | `POST /api/v1/projects/:id/import/checked` | 편집 권한 세션 / 전체 권한 키 / CLI 쓰기 | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
 | `GET /api/v1/projects/:id/releases/diff?env=staging` | 프로젝트 세션 / 전체 권한 키 | 환경별 활성 버전과 저장된 번역의 차이 조회. `env`는 dev, staging, prod 중 하나. 활성 스냅샷이 누락되면 409 | 1 |
 | `POST /api/v1/projects/:id/releases` | 편집 권한 세션 / 전체 권한 키 | prod는 최종 확인한 `reviewToken` 필수. 변수 검증 후 불변 번들 업로드 및 매니페스트 갱신 | 1 |
-| `POST /api/v1/projects/:id/releases/:rid/rollback` | 편집 권한 세션 / 전체 권한 키 | `active_release_id` 포인터를 이전 릴리스로 복귀 | 1 |
+| `GET /api/v1/projects/:id/releases/compare?env=prod&from=:from&to=:rid` | 프로젝트 세션 / 전체 권한 키 | 같은 환경의 릴리스 UUID 두 개를 비교. `from=active`로 현재 버전과 비교한 경우에만 롤백용 `reviewToken` 반환 | 1 |
+| `POST /api/v1/projects/:id/releases/:rid/rollback` | 편집 권한 세션 / 전체 권한 키 | 모든 환경에서 롤백 검토용 `reviewToken` 필수. 검토한 활성 버전과 일치할 때만 선택한 릴리스로 전환 | 1 |
 | `POST /api/v1/edit-sessions` | 세션 | 인컨텍스트 편집용 단기 서명 토큰(TTL 30m) 발급 | 3 |
 | `POST /api/v1/ai/translate` | 세션 | 변경분 배치 AI 맥락 번역 (용어집/말투 주입 + 캐싱) | 2 |
+
+### 배포 이력 비교와 롤백
+
+- 이력의 두 배포본을 선택하면 저장 당시의 스냅샷을 기준 버전에서 비교 버전 방향으로 비교한다. 번역을 네임스페이스·키·언어별로 집계한다. 빈 문자열과 누락을 구분한다. 기준 언어와 A/B 실험 구성의 차이는 별도로 표시한다.
+- 롤백은 비교창의 검색 결과와 상관없이 현재 활성 버전에서 선택한 버전으로 전환한다. 활성 버전을 다시 조회하고 삭제될 번역 목록과 전체 영향을 확인한다. 초안, 실험 편집 설정, 배포 이력, 불변 번들은 변경하지 않는다.
+- dev, staging, prod 모두 활성 버전과 대상 버전에 묶인 토큰으로 롤백을 승인한다. 현재 활성 버전이 바뀌거나 토큰이 유효하지 않으면 409 `REVIEW_REQUIRED`로 중단한다. 최신 내역을 다시 검토하고 명시적으로 승인해야 한다. 이미 활성화된 버전을 미리 보려는 경우 409 `ALREADY_ACTIVE`를 반환한다.
+- 배포와 롤백 모두 R2 매니페스트를 조건부로 갱신한다. DB의 활성 버전을 바꾸는 요청을 자동 재시도하지 않는다. 캐시와 SDK 설정에 따라 반영 시점이 다를 수 있다.
 
 ### prod 배포 직전 확인
 

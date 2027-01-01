@@ -162,6 +162,20 @@ If the saved translations or active release change after comparison, select **Re
 
 **API clients** publishing to prod must first fetch `GET /api/v1/projects/:id/releases/diff?env=prod`. Review the full response, then send its `reviewToken` with `env: "prod"` to `POST /api/v1/projects/:id/releases`. A missing or outdated token returns HTTP 409 with `details.code` set to `REVIEW_REQUIRED`. Fetch a new comparison and obtain a new confirmation. The token does not grant publish access.
 
+## Compare releases and review a rollback
+
+Open **Locales · Releases · Keys → Release history** in the environment you want to inspect. Pick two versions and choose **Compare versions**. Swap them to reverse the comparison. An addition exists only in the destination, a removal only in the starting version. Each key and locale counts separately. Search and filters narrow the list without changing the totals. The dashboard lists up to 30 releases per environment, including the active one.
+
+**Review rollback** always compares the current live release with the selected target. Check the direction, removals, changed translations, default locale and any change in the published A/B test configuration. Cancel or press Escape to leave without a write. Confirming changes the active release and CDN manifest for all locales. It leaves drafts, experiment editor settings, release history and immutable bundles intact. Cache and SDK settings affect when clients see the change.
+
+For API clients, all paths below are relative to `/api/v1/projects/:id`. Use release UUIDs from `GET /releases?env=prod`.
+
+1. Compare two releases with `GET /releases/compare?env=prod&from=<release-id>&to=<target-id>`. This read-only comparison cannot authorize a rollback.
+2. Fetch the current impact with `GET /releases/compare?env=prod&from=active&to=<target-id>`. Review the returned versions, changes and experiment summary.
+3. After confirmation, send `{"reviewToken":"<token from step 2>"}` to `POST /releases/<target-id>/rollback`. All environments require this token. A missing or stale review returns HTTP 409 with `REVIEW_REQUIRED`. Refresh the history, review again and obtain a new confirmation. Never automatically retry the action.
+
+Project viewers can compare releases. Rollback requires an owner, admin, editor or full secret key. CLI keys cannot use these routes.
+
 ## Dashboard languages
 
 The editor uses `@lingopulse/react` with bundled Korean, English, Simplified Chinese and Traditional Chinese translations. On first visit, Chinese browser preferences select the script by region (CN/SG → zh-Hans, TW/HK/MO → zh-Hant) unless a script is specified. A saved selection takes precedence. Other interface languages fall back to English in the editor. [Watch the 14-second playground demo](./docs/media/LingoPulse-playground.gif) for Korean particles and Arabic plurals.
