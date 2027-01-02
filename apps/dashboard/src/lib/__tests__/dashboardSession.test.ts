@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LingoPulseApiClient } from '../api.js';
+import { LingoPulseApiClient, LingoPulseApiError } from '../api.js';
 import {
   beginGoogleLogin, clearTabSession, connectSession, dropMembership, forgetCallback, publicLanding,
-  readLoginTarget, restoreSession, sharedApi, signalSessionChange, tabApiBase, watchReviewAccess,
+  readLoginTarget, restoreErrorStatus, restoreSession, sharedApi, signalSessionChange, tabApiBase, watchReviewAccess,
 } from '../dashboardSession.js';
 import { releaseSearch } from '../releaseLink.js';
 
@@ -80,6 +80,24 @@ describe('dashboard sessions', () => {
       [route + '/restore', 'POST', 'restore', null],
       [list, 'GET', user.id, null],
       [route, 'DELETE', user.id, null],
+    ]);
+  });
+
+  it('keeps a throttled restore distinct from sign-out and retries only on a new check', async () => {
+    const details = { code: 'SESSION_RESTORE_LIMITED' };
+    request.mockResolvedValueOnce(json({ ok: false, details }, 429))
+      .mockResolvedValueOnce(json(session)).mockResolvedValueOnce(json(projects));
+    const error = await restoreSession(options).catch(e => e);
+    expect(error).toMatchObject({ status: 429, details });
+    expect(restoreErrorStatus(error)).toBe('restoreLimited');
+    expect(restoreErrorStatus(new TypeError('Failed to fetch'))).toBe('restoreFailed');
+    expect(restoreErrorStatus(new LingoPulseApiError('Other limit', 429))).toBe('restoreFailed');
+    expect(request).toHaveBeenCalledOnce();
+    expect(options.onExpired).not.toHaveBeenCalled();
+    expect(localStorage.data.size).toBe(0);
+    expect((await restoreSession(options))?.user).toEqual(user);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      route + '/restore', route + '/restore', baseUrl + '/api/v1/admin/projects',
     ]);
   });
 

@@ -32,6 +32,12 @@ export function sharedApi(base: string, defaultBase: string, dashboardOrigin: st
     new URL(defaultBase).origin !== dashboardOrigin;
 }
 
+export function restoreErrorStatus(error: unknown) {
+  return error instanceof LingoPulseApiError && error.status === 429 &&
+    (error.details as { code?: string } | null)?.code === 'SESSION_RESTORE_LIMITED'
+    ? 'restoreLimited' : 'restoreFailed';
+}
+
 export function sessionChange() {
   try { return localStorage.getItem(SESSION_CHANGE); } catch { return null; }
 }

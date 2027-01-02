@@ -20,6 +20,22 @@ Removing a member blocks the next protected request. An open review closes and t
 
 After upgrading from a tab-only release, refresh the existing signed-in dashboard once to move its valid login to the browser session. A later logout or account change prevents older tabs from restoring a prior identity. Test with `pnpm exec vitest run browserSession dashboardSession SlackApprovals`.
 
+### Session restore limits
+
+A zone rate limit on all of `/api/v1/auth/` also counts browser preflights and tab restores. A block before the Worker runs can look like a CORS error because the browser cannot read the edge response. Check Cloudflare Security Events for the restore path, method and time before changing allowed origins.
+
+1. Deploy the API with the [Workers rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) `SESSION_RESTORE_LIMITER` from `apps/api/wrangler.toml`. Use a separate namespace per environment. Valid restore requests have their own budget of 10 per 10 seconds per connecting IP at each Cloudflare location. A missing or unavailable binding returns 503.
+2. Verify a dashboard-origin `OPTIONS` with requested header `x-lingopulse-session` returns 204 and an anonymous `POST` with `X-LingoPulse-Session: restore` returns 200 with a null user. Both must allow the exact dashboard origin and credentials. Deploy the dashboard.
+3. If the zone has a shared authentication rate limit, update only that rule's expression. Keep its action, threshold and other authentication paths unchanged. The hosted expression is
+
+   ```text
+   (http.host eq "lingopulse-api.proveailab.dev" and starts_with(http.request.uri.path, "/api/v1/auth/") and not (http.request.uri.path eq "/api/v1/auth/browser-session/restore" and http.request.method in {"OPTIONS" "POST"}))
+   ```
+
+4. Sign in and open the same Slack link in two new tabs. Confirm the same account and request history. A restore over quota returns a credentialed, non-cacheable 429 with `Retry-After: 10`. Wait ten seconds before retrying. It does not clear or extend the cookie.
+
+For rollback, restore the previous zone rule **before** rolling back the API. Keep both checks active during the transition.
+
 ## Enable buttons
 
 1. **API operator** — Apply [migration 005](../packages/db/migrations/005-slack-approvals.sql) after 004 before upgrading the API. Fresh installations use [schema.sql](../packages/db/schema.sql). Set `DASHBOARD_URL` to the HTTPS dashboard origin.

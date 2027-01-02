@@ -18,3 +18,9 @@ DASHBOARD_URL = "https://lingopulse.proveailab.dev"
 [[r2_buckets]]
 binding = "BUNDLES"
 bucket_name = "lingopulse-bundles"
+
+# Read-only cookie restores have a separate budget from sign-in attempts.
+[[ratelimits]]
+name = "SESSION_RESTORE_LIMITER"
+namespace_id = "1937358126"
+simple = { limit = 10, period = 10 }

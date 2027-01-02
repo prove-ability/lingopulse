@@ -22,7 +22,7 @@ import type { GoogleError } from './lib/loginCallback';
 import { ReleaseAccessNotice } from './components/ReleaseAccessNotice';
 import {
   beginGoogleLogin, clearTabSession, connectSession, dropMembership, forgetCallback, publicLanding, readLoginTarget,
-  restoreSession, sessionChange, sharedApi, signalSessionChange, tabApiBase, watchReviewAccess, type DashboardSession,
+  restoreErrorStatus, restoreSession, sessionChange, sharedApi, signalSessionChange, tabApiBase, watchReviewAccess, type DashboardSession,
 } from './lib/dashboardSession';
 import { AUTH_UI_COPY } from './lib/landingMessages';
 import {
@@ -91,7 +91,7 @@ function AppContent({
   const generation = useRef(0);
   const [session, setSession] = useState<DashboardSession | null>(null);
   const [sessionStatus, setSessionStatus] =
-    useState<'checking' | 'restoreFailed' | 'logoutFailed' | 'cookieFailed' | null>('checking');
+    useState<'checking' | 'restoreFailed' | 'restoreLimited' | 'logoutFailed' | 'cookieFailed' | null>('checking');
   const [initial, setInitial] = useState(() => readLoginTarget(window.location.search, window.location.hash));
   const [link, setLink] = useState(initial.link);
   const [showAuthScreen, setShowAuthScreen] = useState(!!link || !!initial.callback);
@@ -188,7 +188,7 @@ function AppContent({
           leaveSession();
           if (callback && 'token' in callback) setSessionStatus('cookieFailed');
         } else {
-          setSessionStatus('restoreFailed');
+          setSessionStatus(restoreErrorStatus(error));
         }
       }
     }
