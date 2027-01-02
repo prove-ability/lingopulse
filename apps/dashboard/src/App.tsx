@@ -8,6 +8,8 @@ import { GlossaryTab } from './components/GlossaryTab';
 import { LandingView } from './components/LandingView';
 import { LegalView, type LegalDocKind } from './components/LegalView';
 import { OnboardingCoachmark } from './components/OnboardingCoachmark';
+import { LinkedRelease } from './components/LinkedRelease';
+import { parseReleaseLink, releaseSearch, type ReleaseLink } from './lib/releaseLink';
 import { ReleaseNote } from './components/ReleaseNote';
 import { releaseAccess, RequestInfo } from './components/ReleaseApproval';
 import { PublishReviewDialog, type ReleaseAction } from './components/PublishReviewDialog';
@@ -41,6 +43,7 @@ import {
 
 type Tab = 'strings' | 'qa' | 'experiments' | 'glossary' | 'settings';
 
+const GOOGLE_RELEASE_KEY = 'lp_google_release_target';
 const SESSION_TOKEN_KEY = 'lp_dashboard_token';
 const SESSION_BASE_KEY = 'lp_dashboard_base_url';
 const DEFAULT_API_BASE =
@@ -75,7 +78,7 @@ function AppContent({
   uiLocale: UiLocale;
   setUiLocale: (locale: UiLocale) => void;
 }) {
-  const { locale } = useDashboardCopy();
+  const { locale, t } = useDashboardCopy();
 
   function handleSwitchUiLocale(next: UiLocale) {
     setUiLocale(next);
@@ -89,7 +92,12 @@ function AppContent({
     () => sessionStorage.getItem(SESSION_BASE_KEY) ?? DEFAULT_API_BASE
   );
   const [connected, setConnected] = useState(false);
-  const [showAuthScreen, setShowAuthScreen] = useState(false);
+  const [link, setLink] = useState(() => {
+    const target = parseReleaseLink(window.location.search);
+    if (target || !loginCallback(window.location.hash)) return target;
+    return parseReleaseLink(sessionStorage.getItem(GOOGLE_RELEASE_KEY) ?? '');
+  });
+  const [showAuthScreen, setShowAuthScreen] = useState(!!link);
   const [legalDoc, setLegalDoc] = useState<LegalDocKind | null>(() => {
     const path = window.location.pathname;
     if (path === '/privacy') return 'privacy';
@@ -114,7 +122,7 @@ function AppContent({
     [projects, selectedProjectId]
   );
 
-  const pageLanguage = legalDoc ? 'ko' : connected && selectedProject ? locale : uiLocale;
+  const pageLanguage = legalDoc ? 'ko' : connected && (selectedProject || link) ? locale : uiLocale;
   useEffect(() => {
     document.documentElement.lang = pageLanguage;
   }, [pageLanguage]);
@@ -133,8 +141,10 @@ function AppContent({
   // Strict Mode can replay the effect after the fragment has already been removed.
   useEffect(() => {
     const callback = loginCallback(window.location.hash);
+    sessionStorage.removeItem(GOOGLE_RELEASE_KEY);
     if (callback) {
-      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      const search = link && link !== 'invalid' ? releaseSearch(link) : window.location.search;
+      window.history.replaceState(window.history.state, '', window.location.pathname + search);
       setShowAuthScreen(true);
       if ('error' in callback) {
         setGoogleError(callback.error);
@@ -172,6 +182,7 @@ function AppContent({
   function handleGoogleLogin(nextBaseUrl: string) {
     const base = nextBaseUrl.replace(/\/$/, '');
     sessionStorage.setItem(SESSION_BASE_KEY, base);
+    if (link && link !== 'invalid') sessionStorage.setItem(GOOGLE_RELEASE_KEY, releaseSearch(link));
     const returnTo = `${window.location.origin}${window.location.pathname}`;
     window.location.href = `${base}/api/v1/auth/google?returnTo=${encodeURIComponent(returnTo)}`;
   }
@@ -222,6 +233,11 @@ function AppContent({
     } finally {
       setBusy(false);
     }
+  }
+
+  function closeLink() {
+    setLink(null);
+    window.history.replaceState(window.history.state, '', window.location.pathname);
   }
 
   function handleLogout() {
@@ -285,6 +301,21 @@ function AppContent({
     );
   }
 
+  if (link === 'invalid' || (link && connected && !projects.some(project => project.id === link.project))) {
+    return (
+      <main id="linked-release-unavailable" className="mx-auto max-w-lg space-y-4 px-4 py-10 text-ink">
+        <h1 className="text-xl font-semibold">LingoPulse</h1>
+        <p role="alert">{t('linked.unavailable')}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button id="linked-release-exit" onClick={closeLink}>{t('linked.exit')}</Button>
+          {connected && link !== 'invalid' && (
+            <Button variant="secondary" onClick={handleLogout}>{t('nav.logout')}</Button>
+          )}
+        </div>
+      </main>
+    );
+  }
+
   if (!connected && !showAuthScreen) {
     return (
       <LandingView
@@ -296,18 +327,23 @@ function AppContent({
     );
   }
 
-  if (!connected || !selectedProject) {
+  const project = link ? projects.find(p => p.id === link.project) : selectedProject;
+  if (!connected || !project) {
     return (
       <div className="min-h-screen bg-canvas px-4 text-ink">
         {!connected && (
           <div className="mx-auto max-w-lg pt-6">
             <button
               type="button"
-              onClick={() => setShowAuthScreen(false)}
+              onClick={() => {
+                if (link) closeLink();
+                setShowAuthScreen(false);
+              }}
               className="cursor-pointer text-xs text-ink-muted hover:text-ink"
             >
               {AUTH_UI_COPY[uiLocale].backToLanding}
             </button>
+            {link && <p className="mt-3 text-sm" lang={locale}>{t('linked.signIn', { env: link.env })}</p>}
           </div>
         )}
         <ConnectPanel
@@ -336,9 +372,16 @@ function AppContent({
 
   return (
     <ProjectWorkspace
-      key={selectedProject.id}
-      selectedProject={selectedProject}
-      env={env}
+      key={link ? link.request : project.id}
+      selectedProject={project}
+      link={link}
+      onExitLink={() => {
+        if (!link) return;
+        setSelectedProjectId(link.project);
+        setEnv(link.env);
+        closeLink();
+      }}
+      env={link?.env ?? env}
       setEnv={setEnv}
       currentUser={currentUser}
       client={client}
@@ -354,9 +397,11 @@ function AppContent({
 
 // Keep editor data and in-flight responses scoped to one open project.
 function ProjectWorkspace({
-  selectedProject, env, setEnv, currentUser, client, onSwitch, onLogout, onSwitchLocale, onUpdate,
+  selectedProject, link, onExitLink, env, setEnv, currentUser, client, onSwitch, onLogout, onSwitchLocale, onUpdate,
 }: {
   selectedProject: ProjectSummary;
+  link: ReleaseLink | null;
+  onExitLink: () => void;
   env: EnvironmentName;
   setEnv: (next: EnvironmentName) => void;
   currentUser: AuthUser | null;
@@ -429,12 +474,12 @@ function ProjectWorkspace({
       setBusy(true);
       try {
         const [s, r, k, g, q, exps, mems, pending] = await Promise.all([
-          client.getStrings(projectId),
+          link ? [] : client.getStrings(projectId),
           client.getReleases(projectId, targetEnv),
-          client.listKeys(projectId),
-          client.listGlossary(projectId),
-          client.listQaIssues(projectId, 'open'),
-          client.listExperiments(projectId, targetEnv),
+          link ? [] : client.listKeys(projectId),
+          link ? [] : client.listGlossary(projectId),
+          link ? [] : client.listQaIssues(projectId, 'open'),
+          link ? [] : client.listExperiments(projectId, targetEnv),
           client.listMembers(projectId),
           // Keep editing available on failure, but never infer a clear queue.
           client.getPendingRequest(projectId, targetEnv).catch(() => undefined),
@@ -463,7 +508,7 @@ function ProjectWorkspace({
         if (read === latestRead.current) setBusy(false);
       }
     },
-    [client]
+    [client, link]
   );
 
   useEffect(() => {
@@ -480,6 +525,7 @@ function ProjectWorkspace({
 
   async function handleRelease(command: ReleaseAction) {
     if (!canPublish) return;
+    if (link && (pending?.id !== link.request || !access.decide)) return;
     setBusy(true);
     setBanner(null);
     try {
@@ -525,6 +571,25 @@ function ProjectWorkspace({
     } finally {
       setBusy(false);
     }
+  }
+
+  const notice = banner && (
+    <Banner kind={banner.kind}>
+      {'loadError' in banner
+        ? uiError(banner.loadError, locale, t('app.loadFailed'))
+        : banner.text}
+    </Banner>
+  );
+
+  if (link) {
+    return (
+      <LinkedRelease
+        link={link} client={client} project={selectedProject} pending={pending} revision={loaded?.revision ?? 0}
+        activeVersion={activeRelease?.versionNumber ?? null} busy={busy} banner={notice} canDecide={access.decide}
+        onConfirm={handleRelease} onRefresh={() => void refreshProjectData(selectedProject.id, env)}
+        onExit={onExitLink} onLogout={onLogout}
+      />
+    );
   }
 
   return (
@@ -737,15 +802,7 @@ function ProjectWorkspace({
           />
         )}
 
-        {banner && (
-          <div className="mb-5">
-            <Banner kind={banner.kind}>
-              {'loadError' in banner
-                ? uiError(banner.loadError, locale, t('app.loadFailed'))
-                : banner.text}
-            </Banner>
-          </div>
-        )}
+        {notice && <div className="mb-5">{notice}</div>}
 
         <div id="release-diff" hidden={!showDiff}>
           {showDiff && loaded?.env === env && (
@@ -978,6 +1035,7 @@ function ProjectWorkspace({
             releases={loadedEnv === env ? releases : []}
             canRollback={access.canManage}
             canManage={access.canManage}
+            slackRole={role === 'owner' || role === 'admin' ? role : undefined}
             onRefresh={() => { void refreshProjectData(selectedProject.id, env); }}
             keys={keyList?.projectId === selectedProject.id ? keyList.items : []}
             members={members}

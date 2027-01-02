@@ -1,0 +1,34 @@
+# Slack release approvals
+
+Dashboard review works without Slack. To receive notifications only, add an [Incoming Webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) in project settings. Choose a channel that can see the project name, environment, request reference, actor and change counts.
+
+**View request in LingoPulse** opens the exact project, environment and request after sign-in. Completed or superseded requests open their own history. A link never approves a request or grants access. The channel receives the decision and, for approval, the publication outcome. A failed notification does not undo a decision. Check the dashboard audit log if a message is missing.
+
+## Enable buttons
+
+1. **API operator** — Apply [migration 005](../packages/db/migrations/005-slack-approvals.sql) after 004 before upgrading the API. Fresh installations use [schema.sql](../packages/db/schema.sql). Set `DASHBOARD_URL` to the HTTPS dashboard origin.
+2. **Slack app manager** — Enable Incoming Webhooks and [Interactivity](https://docs.slack.dev/interactivity/handling-user-interaction/) on the same app. Set the Request URL to `https://lingopulse-api.proveailab.dev/api/v1/slack/interactions` or your API origin with the same path. Create a webhook for a private test channel. The integration does not require access to message history or email addresses.
+3. **API operator** — Set the app ID and [Signing Secret](https://docs.slack.dev/authentication/verifying-requests-from-slack/) from that app's Basic Information. From the repo root, use the interactive prompts below. Keep both the signing secret and webhook URL out of source control, tickets and logs.
+
+   ```sh
+   pnpm --filter @lingopulse/api exec wrangler secret put SLACK_APP_ID
+   pnpm --filter @lingopulse/api exec wrangler secret put SLACK_SIGNING_SECRET
+   ```
+
+4. **Project owner** — Save the webhook under **Locales · Releases · Keys**. Check that the displayed app ID matches the app that created it. The API accepts one signing app per deployment. Enable Slack decisions for this project. Requests submitted before enabling keep their original messages.
+5. **Each owner or admin** — Choose **Connect account** on a new pending request. Paste only the code you requested yourself into the same project's Slack settings within five minutes. Never share a code or enter one supplied by someone else. The code is single-use and stored only as a hash.
+
+## Review a request
+
+- Choose **Review in Slack** to see a private diff, then **Approve and publish** to confirm. A reviewer cannot decide their own request. Changes to the draft or active release require a fresh review. Approval activates a release and triggers CDN delivery.
+- Use the dashboard for more than ten changed translations, long or potentially sensitive values, default locale changes or changed experiment settings. Slack receives no partial diff for those cases.
+- Choose **Reject request** and confirm, or reject in the dashboard to enter a reason. Request notes and rejection reasons stay out of these channel messages. Existing direct publication notifications can include notes.
+- An HTTP acknowledgement confirms receipt. Check the private reply and **Release audit log** for the result. The decision includes the linked LingoPulse reviewer and server timestamp, plus the Slack workspace and user IDs. Publication and CDN delivery have a separate audit entry. To inspect one request, use `GET /api/v1/projects/:id/releases/audit?env=prod&requestId=<uuid>` with project access.
+
+## Disconnect and verify
+
+Unlink your own account in settings. Disabling Slack decisions or changing the webhook clears the project's links and codes. Earlier decisions remain attributable. Reconnect each reviewer before resuming Slack decisions.
+
+For a live check, use a dedicated project and test channel. Have an editor submit a request, reject it, then approve a second one. Confirm the first link still opens the rejection, the second links to exactly one approval and publication, and the CDN serves the reviewed draft. Disable Slack decisions and check that dashboard review still works.
+
+Run the offline tests with `pnpm exec vitest run slackActions slackSettings slackReleases SlackApprovals`. They use local PostgreSQL and mock Slack transport.

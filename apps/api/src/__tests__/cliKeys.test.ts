@@ -126,6 +126,8 @@ it.each(scopes)('rejects project management for %s before route handlers run', a
     ['PATCH', '', { name: 'Changed' }],
     ['GET', '/keys'], ['POST', '/keys', { name: 'extra', keyType: 'secret' }], ['DELETE', '/keys/' + id],
     ['GET', '/members'], ['POST', '/members'], ['PATCH', '/members/' + id], ['DELETE', '/members/' + id],
+    ['GET', '/slack/approvals'], ['PUT', '/slack/approvals', { enabled: true }],
+    ['POST', '/slack/approvals/link', { code: 'a'.repeat(32) }], ['DELETE', '/slack/approvals/link'],
     ['GET', '/releases'], ['GET', '/releases/diff?env=staging'], ['GET', '/releases/audit?env=prod'],
     ['GET', '/releases/requests?env=dev'], ['POST', '/releases/requests', { env: 'prod' }],
     ['POST', '/releases/requests/' + id + '/reject', {}], ['POST', '/releases', { env: 'prod', requestId: id }],

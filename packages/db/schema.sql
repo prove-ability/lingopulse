@@ -187,6 +187,15 @@ CREATE TABLE release_requests (
   decision_notes TEXT CHECK (char_length(decision_notes) <= 500),
   decided_at TIMESTAMPTZ,
   approved_version INTEGER CHECK (approved_version > 0),
+  decision_slack_team_id TEXT,
+  decision_slack_user_id TEXT,
+  CONSTRAINT release_request_slack_decision CHECK (
+    (decision_slack_team_id IS NULL) = (decision_slack_user_id IS NULL)
+    AND (decision_slack_team_id IS NULL OR (
+      decision_id IS NOT NULL AND decision_slack_team_id ~ '^T[A-Z0-9]{1,31}$'
+      AND decision_slack_user_id ~ '^[UW][A-Z0-9]{1,31}$'
+    ))
+  ),
   CONSTRAINT release_request_decision CHECK (
     (decision IS NULL) = (decided_at IS NULL)
     AND (COALESCE(decision IN ('approve', 'reject'), false)) = (decided_by IS NOT NULL)
@@ -202,6 +211,35 @@ CREATE INDEX idx_release_requests_history
   ON release_requests (environment_id, requested_at DESC, id DESC);
 CREATE INDEX idx_release_decisions_history
   ON release_requests (environment_id, decided_at DESC, decision_id DESC) WHERE decision_id IS NOT NULL;
+
+-- A connection is a single project opt-in, scoped to its exact webhook and Slack app.
+CREATE TABLE slack_approval_connections (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  app_id TEXT NOT NULL CHECK (app_id ~ '^A[A-Z0-9]{1,31}$'),
+  team_id TEXT NOT NULL CHECK (team_id ~ '^T[A-Z0-9]{1,31}$'),
+  webhook_hash TEXT NOT NULL CHECK (webhook_hash ~ '^[a-f0-9]{64}$')
+);
+
+-- Keep only the most recent signed issue time after a one-time code is consumed.
+CREATE TABLE slack_approval_codes (
+  connection_id UUID NOT NULL REFERENCES slack_approval_connections(id) ON DELETE CASCADE,
+  slack_user_id TEXT NOT NULL CHECK (slack_user_id ~ '^[UW][A-Z0-9]{1,31}$'),
+  signed_at TIMESTAMPTZ NOT NULL,
+  code_hash TEXT UNIQUE CHECK (code_hash ~ '^[a-f0-9]{64}$'),
+  PRIMARY KEY (connection_id, slack_user_id)
+);
+
+CREATE TABLE slack_approval_links (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  connection_id UUID NOT NULL REFERENCES slack_approval_connections(id) ON DELETE CASCADE,
+  slack_user_id TEXT NOT NULL CHECK (slack_user_id ~ '^[UW][A-Z0-9]{1,31}$'),
+  member_id UUID NOT NULL REFERENCES org_members(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL,
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (connection_id, slack_user_id),
+  UNIQUE (connection_id, member_id)
+);
 
 -- 6. Phase 2: Glossary & Tone Rules
 CREATE TABLE glossary_terms (

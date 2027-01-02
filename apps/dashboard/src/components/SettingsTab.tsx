@@ -16,6 +16,7 @@ import type {
   ProjectSummary,
   ReleaseRecord,
 } from '../lib/api';
+import { SlackApprovalSettings } from './SlackApprovals';
 import { ReleaseAudit } from './ReleaseAudit';
 import { ReleaseHistory, type HistoryActions } from './ReleaseHistory';
 import { InfoTooltip } from './InfoTooltip';
@@ -50,7 +51,8 @@ const KEY_TYPES = [
 type IssuedKey = { id: string; rawKey: string };
 
 interface SettingsTabProps extends HistoryActions {
-  client: Pick<LingoPulseApiClient, 'getReleaseAudit' | 'compareReleases'>;
+  client: Pick<LingoPulseApiClient, 'getReleaseAudit' | 'compareReleases' | 'slackApprovals' | 'slackInteractionUrl'>;
+  slackRole?: 'owner' | 'admin';
   project: ProjectSummary;
   env: EnvironmentName;
   releases: ReleaseRecord[];
@@ -92,6 +94,7 @@ export function SettingsTab({
   revision,
   canRollback,
   canManage,
+  slackRole,
   onRollback,
   onRefresh,
   onCreateKey,
@@ -142,7 +145,7 @@ export function SettingsTab({
 
   async function handleSaveSlack(e: FormEvent) {
     e.preventDefault();
-    if (!slackUrlInput.trim()) return;
+    if (!canManage || busy || !slackUrlInput.trim()) return;
     await onUpdateProject({ slackWebhookUrl: slackUrlInput.trim() });
     setSlackUrlInput('');
   }
@@ -324,7 +327,7 @@ export function SettingsTab({
               <Button
                 variant="secondary"
                 size="xs"
-                disabled={busy}
+                disabled={busy || !canManage}
                 onClick={() => void onTestSlackWebhook()}
               >
                 {t('settings.alert')}
@@ -332,7 +335,7 @@ export function SettingsTab({
               <Button
                 variant="danger"
                 size="xs"
-                disabled={busy}
+                disabled={busy || !canManage}
                 onClick={() => void onUpdateProject({ slackWebhookUrl: null })}
               >
                 {t('settings.disconnect')}
@@ -341,20 +344,32 @@ export function SettingsTab({
           </div>
         )}
 
-        <form onSubmit={handleSaveSlack} className="mt-4 flex flex-wrap gap-2">
-          <Input
-            type="url"
-            aria-label={t('settings.slackUrl')}
-            value={slackUrlInput}
-            onChange={(e) => setSlackUrlInput(e.target.value)}
-            placeholder="https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXX"
-            className="min-w-0 flex-1 font-mono text-xs"
-            required
+        {canManage && (
+          <form method="post" onSubmit={handleSaveSlack} className="mt-4 space-y-2">
+            <label htmlFor="slack-webhook" className="text-sm font-medium">{t('settings.slackUrl')}</label>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="slack-webhook" type="password" inputMode="url" autoComplete="off" spellCheck={false}
+                value={slackUrlInput} onChange={(e) => setSlackUrlInput(e.target.value)}
+                placeholder="https://hooks.slack.com/services/…"
+                className="min-w-0 flex-1 font-mono text-xs"
+                required disabled={busy}
+              />
+              <Button type="submit" size="sm" disabled={busy || !slackUrlInput.trim()}>
+                {project.slackWebhookMasked ? t('settings.replace') : t('settings.save')}
+              </Button>
+            </div>
+          </form>
+        )}
+        {canManage && project.slackWebhookMasked && (
+          <p className="mt-2 text-xs leading-relaxed text-ink-muted">{t('slack.reset')}</p>
+        )}
+        {slackRole && project.slackWebhookMasked && (
+          <SlackApprovalSettings
+            key={revision} projectId={project.id} role={slackRole} client={client}
+            interactionUrl={client.slackInteractionUrl} busy={busy}
           />
-          <Button type="submit" size="sm" disabled={busy || !slackUrlInput.trim()}>
-            {project.slackWebhookMasked ? t('settings.replace') : t('settings.save')}
-          </Button>
-        </form>
+        )}
       </Card>
 
       <Card id="release-history">

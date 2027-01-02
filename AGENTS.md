@@ -20,7 +20,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 - `packages/core` — `@lingopulse/core`: zero-dependency runtime (BCP 47 fallback chains, `Intl.PluralRules`, RTL detection, Korean particle/조사 engine, QA rules, FNV-1a bucketing, two-proportion Z-test).
 - `packages/react` — `@lingopulse/react`: `CopyProvider` (`ssrSafe: true` by default), `useT`, `<T />` (`checkOverflow`, `trackClick`), `InContextOverlay`.
 - `packages/i18next-adapter` — `@lingopulse/i18next-adapter`: drop-in `i18next` backend plugin.
-- `packages/db` — Drizzle ORM schema & `schema.sql` for Neon PostgreSQL (18 tables).
+- `packages/db` — Drizzle ORM schema & `schema.sql` for Neon PostgreSQL (21 tables).
 - `packages/cli` — Node 22+ JSON sync CLI. See `packages/cli/README.md`. Push must use `/import/checked` with expected values and never retry via the dashboard's legacy import.
 - `apps/api` — Hono API on Cloudflare Workers (`wrangler.toml`, R2 binding `BUNDLES` → `lingopulse-bundles`, Neon Postgres via `@neondatabase/serverless`).
 - `apps/dashboard` — Vite + React 19 + Tailwind CSS v4 SPA (`wrangler.jsonc`, static assets deployed to `lingopulse-dashboard`). Seven locale options on landing and sign-in, bundled KO/EN/zh-Hans/zh-Hant project editor with `@lingopulse/react`, 32 regional locale presets.
@@ -60,6 +60,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 9. **Rollback review** — Compare immutable snapshots within one project and environment. All rollbacks require a fresh active-to-target review. Reject stale approvals and guard the R2 manifest against out-of-order writes. Preserve drafts, snapshots and immutable bundles.
 10. **Release audit** — Apply [migration 003](./packages/db/migrations/003-release-audit.sql) before deploying the API. Bind attribution to authenticated principals, insert the event with the activation, and record success only after R2 delivery. Never copy credentials or audit metadata into public manifests or bundles.
 11. **Release approvals** — Apply [migration 004](./packages/db/migrations/004-release-approvals.sql) after 003. Editors request, a different signed-in owner/admin approves and publishes or rejects. Block direct publishing while any request is pending. Recheck the request, revision and roles at activation. Test with `pnpm exec vitest run apps/api/src/__tests__/releaseApprovals.test.ts`.
+12. **Optional Slack decisions** — Apply [migration 005](./packages/db/migrations/005-slack-approvals.sql) after 004. Keep dashboard review independent of Slack delivery. Require a signed Slack interaction, project opt-in, account link and current reviewer permissions. Preserve decision source on the request and keep private replies off public webhooks. See [setup and tests](./docs/slack-approvals.md).
 
 ## Current Project Handoff State
 
