@@ -349,11 +349,19 @@ export interface PublishResponse {
   manifest: Manifest;
 }
 
+export interface BrowserSession {
+  user: AuthUser;
+  expiresAt: string;
+}
+
 export interface ApiClientConfig {
   /** Leave empty in Vite dev to use the `/api` -> `127.0.0.1:8787` proxy. */
   baseUrl?: string;
   token: string;
   fetchImpl?: typeof fetch;
+  /** Pin each cookie-authenticated request to the account that opened the editor. */
+  sessionUserId?: string;
+  onSessionExpired?: () => void;
 }
 
 /**
@@ -367,10 +375,15 @@ export class LingoPulseApiClient {
   private readonly baseUrl: string;
   private readonly token: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly sessionUserId?: string;
+  private readonly onSessionExpired?: () => void;
 
   constructor(config: ApiClientConfig) {
     this.baseUrl = (config.baseUrl ?? '').replace(/\/$/, '');
     this.token = config.token.trim();
+    this.sessionUserId = config.sessionUserId;
+    this.onSessionExpired = config.onSessionExpired;
+    if (this.token && this.sessionUserId) throw new Error('Ambiguous authentication');
     // Wrap globalThis.fetch to avoid "Failed to execute 'fetch' on 'Window': Illegal invocation"
     // when invoked as a method (`this.fetchImpl(...)`) in browsers.
     this.fetchImpl =
@@ -387,6 +400,7 @@ export class LingoPulseApiClient {
       'Content-Type': 'application/json',
       ...extraHeaders,
     };
+    if (this.sessionUserId) headers['X-LingoPulse-Session'] = this.sessionUserId;
     if (this.token) {
       headers.Authorization = `Bearer ${this.token}`;
     }
@@ -394,6 +408,8 @@ export class LingoPulseApiClient {
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method,
       headers,
+      credentials: headers['X-LingoPulse-Session'] ? 'include' : 'omit',
+      redirect: 'error',
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
 
@@ -408,6 +424,7 @@ export class LingoPulseApiClient {
     }
 
     if (!res.ok) {
+      if (res.status === 401 && this.sessionUserId) this.onSessionExpired?.();
       const msg =
         (typeof parsed?.error === 'string' && parsed.error) ||
         `HTTP ${res.status} error`;
@@ -434,6 +451,21 @@ export class LingoPulseApiClient {
 
   async login(input: { email: string; password: string }): Promise<AuthResponse> {
     return this.request<AuthResponse>('POST', '/api/v1/auth/login', input);
+  }
+
+  startBrowserSession(): Promise<BrowserSession> {
+    return this.request('POST', '/api/v1/auth/browser-session', undefined, { 'X-LingoPulse-Session': 'start' });
+  }
+
+  async restoreBrowserSession(): Promise<BrowserSession | null> {
+    const session = await this.request<BrowserSession | { user: null }>(
+      'POST', '/api/v1/auth/browser-session/restore', undefined, { 'X-LingoPulse-Session': 'restore' }
+    );
+    return session.user === null ? null : session;
+  }
+
+  endBrowserSession(): Promise<void> {
+    return this.request('DELETE', '/api/v1/auth/browser-session');
   }
 
   async me(): Promise<AuthUser> {

@@ -6,6 +6,7 @@ import { LingoPulseApiClient, type PendingRequest, type ReleaseEvent } from '../
 import { APP_COPY } from '../../lib/dashboardMessages.js';
 import { parseReleaseLink, releaseSearch } from '../../lib/releaseLink.js';
 import { LinkedRelease } from '../LinkedRelease.js';
+import { ReleaseAccessNotice } from '../ReleaseAccessNotice.js';
 import { SlackControls } from '../SlackApprovals.js';
 import { AuditEvents } from '../ReleaseAudit.js';
 
@@ -47,6 +48,29 @@ describe('Release links', () => {
     expect(parseReleaseLink(search)).toBe('invalid');
   });
 
+  it.each([
+    ['en', 'Invalid release link', 'project owner', 'switch accounts'],
+    ['ko', '배포 링크가 올바르지 않습니다', '소유자', '다른 계정으로 로그인'],
+    ['zh-Hans', '发布链接无效', '项目所有者', '切换账号'],
+    ['zh-Hant', '發布連結無效', '專案擁有者', '切換帳戶'],
+  ])('distinguishes malformed links from a missing membership in %s', (locale, invalidTitle, owner, switchLabel) => {
+    const props = { email: 'member@example.test', busy: false, onExit: vi.fn(), onSwitchAccount: vi.fn() };
+    const invalid = render(<ReleaseAccessNotice invalid {...props} />, locale);
+    expect(invalid).toContain(invalidTitle);
+    expect(invalid).not.toContain(props.email);
+    expect(invalid).not.toContain('linked-release-switch-account');
+    const denied = render(<ReleaseAccessNotice invalid={false} {...props} />, locale);
+    expect(denied).not.toContain(invalidTitle);
+    for (const text of [props.email, 'Slack', 'LingoPulse', owner, switchLabel, 'id="linked-release-switch-account"']) {
+      expect(denied).toContain(text);
+    }
+    for (const html of [invalid, denied]) {
+      expect(html).toContain('role="alert"');
+      expect(html).toContain('id="linked-release-exit"');
+      expect(html).not.toMatch(/review-request|release-audit|bootstrap-project-name|<dialog|linked\./);
+    }
+  });
+
   const pending: PendingRequest = {
     id: link.request, notes: 'Target memo', stale: false, createdAt: event.createdAt,
     requestedBy: { type: 'user', id: 'editor', name: 'Requester' },
@@ -54,15 +78,19 @@ describe('Release links', () => {
   function page(request: PendingRequest | null, canDecide = true) {
     const client = new LingoPulseApiClient({ token: 'test' });
     return render(
-      <LinkedRelease link={link} client={client} project={{ id: link.project, orgId: 'org', name: 'Project',
+      <LinkedRelease link={link} email="me@example.test" client={client} project={{ id: link.project, orgId: 'org', name: 'Project',
         slug: 'project', defaultLocale: 'en', supportedLocales: ['en'], createdAt: '' }}
         revision={1} activeVersion={1} canDecide={canDecide} busy={false} pending={request} banner={null}
         onRefresh={vi.fn()} onExit={vi.fn()} onLogout={vi.fn()} onConfirm={vi.fn()} />
     );
   }
   it('opens a matched request for a reviewer and shows a read-only view for other users', () => {
-    expect(page(pending)).toContain('id="approval-review"');
+    const review = page(pending);
+    expect(review).toContain('id="approval-review"');
+    expect(review.split('<dialog')[1]).toContain('me@example.test');
     const html = page(pending, false);
+    expect(html).toContain('id="linked-release-logout"');
+    expect(html).toContain('me@example.test');
     expect(html).toContain('Target memo');
     expect(html).toContain('id="release-audit"');
     expect(html).not.toContain('id="review-request"');

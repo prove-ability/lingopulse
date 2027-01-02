@@ -4,11 +4,13 @@ import type { ReleaseLink } from '../lib/releaseLink';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { PublishReviewDialog, PublishSummary, type ReleaseAction } from './PublishReviewDialog';
 import { RequestInfo } from './ReleaseApproval';
+import { ReleaseAccount } from './ReleaseAccessNotice';
 import { ReleaseAudit } from './ReleaseAudit';
 import { Badge, Banner, Button, Card } from './ui';
 
 interface Props {
   link: ReleaseLink;
+  email?: string;
   client: LingoPulseApiClient;
   project: ProjectSummary;
   pending: PendingRequest | null | undefined;
@@ -48,7 +50,7 @@ function ReadOnlyChanges({ client, link }: Pick<Props, 'client' | 'link'>) {
 }
 
 export function LinkedRelease({
-  client, link, project, pending, revision, activeVersion, busy, banner, canDecide,
+  client, link, email, project, pending, revision, activeVersion, busy, banner, canDecide,
   onConfirm, onRefresh, onExit, onLogout,
 }: Props) {
   const { t } = useDashboardCopy();
@@ -60,14 +62,15 @@ export function LinkedRelease({
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs text-ink-muted">LingoPulse · <bdi>{project.name}</bdi> · <bdi>{project.slug}</bdi></p>
-            <h1 className="mt-1 flex flex-wrap items-center gap-2 text-xl font-semibold">
+            <h1 className="my-1 flex flex-wrap items-center gap-2 text-xl font-semibold">
               {t('approval.id', { id: link.request.slice(0, 8) })}<Badge tone="brand">{link.env}</Badge>
             </h1>
+            <ReleaseAccount id="linked-release-account" email={email} />
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" disabled={busy} onClick={onRefresh}>{t('app.refresh')}</Button>
             <Button size="sm" id="linked-release-exit" disabled={busy} onClick={onExit}>{t('linked.open')}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={onLogout}>{t('nav.logout')}</Button>
+            <Button id="linked-release-logout" size="sm" variant="ghost" disabled={busy} onClick={onLogout}>{t('nav.logout')}</Button>
           </div>
         </header>
         {banner}
@@ -88,7 +91,7 @@ export function LinkedRelease({
         )}
         {open && target && canDecide && (
           <PublishReviewDialog
-            client={client} project={project} env={link.env} mode="approval"
+            client={client} project={project} env={link.env} mode="approval" reviewerEmail={email}
             pending={target} activeVersion={activeVersion} busy={busy} canPublish={!busy}
             onDismiss={refresh => {
               setOpen(false);

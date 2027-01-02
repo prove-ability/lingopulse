@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { GLOBAL_LOCALE_PRESETS, getLocaleDirection } from '@lingopulse/core';
+import { GLOBAL_LOCALE_PRESETS, getLocaleDirection, type EnvironmentName } from '@lingopulse/core';
 import type { AuthUser, BootstrapResponse, ProjectSummary } from '../lib/api';
 import { AUTH_UI_COPY } from '../lib/landingMessages';
 import type { UiLocale } from '../lib/uiLocale';
@@ -10,6 +10,7 @@ interface ConnectPanelProps {
   uiLocale: UiLocale;
   onSwitchUiLocale: (next: UiLocale) => void;
   googleError?: 'cancelled' | 'failed' | null;
+  releaseEnv?: EnvironmentName;
   apiBaseUrl: string;
   connected: boolean;
   loading: boolean;
@@ -55,6 +56,7 @@ export function ConnectPanel({
   uiLocale,
   onSwitchUiLocale,
   googleError,
+  releaseEnv,
   apiBaseUrl,
   connected,
   loading,
@@ -189,6 +191,17 @@ export function ConnectPanel({
 
       {!connected ? (
         <Card className="space-y-4">
+          {releaseEnv && (
+            <div id="linked-release-sign-in" className="space-y-1.5 border-b border-line pb-4">
+              <h2 className="flex flex-wrap items-center gap-2 font-semibold">
+                {copy.releaseRequest}<Badge tone="brand">{releaseEnv}</Badge>
+              </h2>
+              <p id="linked-release-hint" className="text-sm leading-relaxed text-ink-muted">
+                {copy.releaseSignIn}
+              </p>
+              <p className="text-xs leading-relaxed text-ink-muted">{copy.releaseProfile}</p>
+            </div>
+          )}
           {googleError && !dismissedGoogleError && (
             <Banner kind={googleError === 'cancelled' ? 'warn' : 'err'}>
               {googleError === 'cancelled' ? copy.googleCancelled : copy.googleFailed}
@@ -196,6 +209,7 @@ export function ConnectPanel({
           )}
           <button
             type="button"
+            aria-describedby={releaseEnv ? 'linked-release-hint' : undefined}
             disabled={loading || googleEnabled === null}
             onClick={() => {
               if (!googleEnabled) {
@@ -291,6 +305,7 @@ export function ConnectPanel({
               </label>
               <Input
                 id="auth-email"
+                aria-describedby={releaseEnv ? 'linked-release-hint' : undefined}
                 name="email"
                 autoComplete="username"
                 type="email"
