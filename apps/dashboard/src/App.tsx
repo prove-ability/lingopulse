@@ -9,7 +9,7 @@ import { LandingView } from './components/LandingView';
 import { LegalView, type LegalDocKind } from './components/LegalView';
 import { OnboardingCoachmark } from './components/OnboardingCoachmark';
 import { LinkedRelease } from './components/LinkedRelease';
-import { parseReleaseLink, releaseSearch, type ReleaseLink } from './lib/releaseLink';
+import { releaseSearch, type ReleaseLink } from './lib/releaseLink';
 import { ReleaseNote } from './components/ReleaseNote';
 import { releaseAccess, RequestInfo } from './components/ReleaseApproval';
 import { PublishReviewDialog, type ReleaseAction } from './components/PublishReviewDialog';
@@ -18,7 +18,12 @@ import { ReleaseDiffPanel } from './components/ReleaseDiffPanel';
 import { SettingsTab } from './components/SettingsTab';
 import { StringsTab } from './components/StringsTab';
 import { Badge, Banner, Button, ThemeToggle, UiLocaleSelect } from './components/ui';
-import { loginCallback, type GoogleError } from './lib/loginCallback';
+import type { GoogleError } from './lib/loginCallback';
+import { ReleaseAccessNotice } from './components/ReleaseAccessNotice';
+import {
+  beginGoogleLogin, clearTabSession, connectSession, forgetCallback, publicLanding, readLoginTarget,
+  restoreSession, sessionChange, sharedApi, signalSessionChange, tabApiBase, type DashboardSession,
+} from './lib/dashboardSession';
 import { AUTH_UI_COPY } from './lib/landingMessages';
 import {
   detectInitialUiLocale,
@@ -43,9 +48,6 @@ import {
 
 type Tab = 'strings' | 'qa' | 'experiments' | 'glossary' | 'settings';
 
-const GOOGLE_RELEASE_KEY = 'lp_google_release_target';
-const SESSION_TOKEN_KEY = 'lp_dashboard_token';
-const SESSION_BASE_KEY = 'lp_dashboard_base_url';
 const DEFAULT_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
 
@@ -85,19 +87,14 @@ function AppContent({
     saveUiLocale(next);
   }
 
-  const [token, setToken] = useState<string>(
-    () => sessionStorage.getItem(SESSION_TOKEN_KEY) ?? ''
-  );
-  const [apiBaseUrl, setApiBaseUrl] = useState<string>(
-    () => sessionStorage.getItem(SESSION_BASE_KEY) ?? DEFAULT_API_BASE
-  );
-  const [connected, setConnected] = useState(false);
-  const [link, setLink] = useState(() => {
-    const target = parseReleaseLink(window.location.search);
-    if (target || !loginCallback(window.location.hash)) return target;
-    return parseReleaseLink(sessionStorage.getItem(GOOGLE_RELEASE_KEY) ?? '');
-  });
-  const [showAuthScreen, setShowAuthScreen] = useState(!!link);
+  const [apiBaseUrl, setApiBaseUrl] = useState(() => tabApiBase(DEFAULT_API_BASE));
+  const generation = useRef(0);
+  const [session, setSession] = useState<DashboardSession | null>(null);
+  const [sessionStatus, setSessionStatus] =
+    useState<'checking' | 'restoreFailed' | 'logoutFailed' | 'cookieFailed' | null>('checking');
+  const [initial, setInitial] = useState(() => readLoginTarget(window.location.search, window.location.hash));
+  const [link, setLink] = useState(initial.link);
+  const [showAuthScreen, setShowAuthScreen] = useState(!!link || !!initial.callback);
   const [legalDoc, setLegalDoc] = useState<LegalDocKind | null>(() => {
     const path = window.location.pathname;
     if (path === '/privacy') return 'privacy';
@@ -107,16 +104,11 @@ function AppContent({
   const [busy, setBusy] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
   const [googleError, setGoogleError] = useState<GoogleError | null>(null);
-  const [returningFromGoogle] = useState(() => window.location.hash.startsWith('#lp_token='));
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const connected = !!session;
+  const projects = session?.projects ?? [];
+  const currentUser = session?.user ?? null;
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [env, setEnv] = useState<EnvironmentName>('prod');
-  const client = useMemo(
-    () => new LingoPulseApiClient({ token, baseUrl: apiBaseUrl }),
-    [token, apiBaseUrl]
-  );
-
   const selectedProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
@@ -137,66 +129,112 @@ function AppContent({
     return () => { cancelled = true; };
   }, [apiBaseUrl]);
 
-  // Consume the callback synchronously, independently of the provider probe.
-  // Strict Mode can replay the effect after the fragment has already been removed.
+  function leaveSession() {
+    ++generation.current;
+    clearTabSession();
+    setSession(null);
+    setApiBaseUrl(DEFAULT_API_BASE);
+    setSelectedProjectId(null);
+    setEnv('prod');
+    setGoogleError(null);
+    setShowAuthScreen(current => current || !publicLanding(window.location.hash));
+    setBusy(false);
+    setSessionStatus(null);
+  }
+
+  function sessionOptions(baseUrl: string, attempt: number) {
+    return {
+      baseUrl, shared: sharedApi(baseUrl, DEFAULT_API_BASE, window.location.origin),
+      onExpired: () => { if (generation.current === attempt) leaveSession(); },
+    };
+  }
+
+  // Strip the fragment synchronously. Defer the exchange until after Strict
+  // Mode's effect replay so a callback can only start one browser session.
   useEffect(() => {
-    const callback = loginCallback(window.location.hash);
-    sessionStorage.removeItem(GOOGLE_RELEASE_KEY);
+    const { callback } = initial;
+    forgetCallback();
     if (callback) {
+      setInitial({ callback: null, link: null });
       const search = link && link !== 'invalid' ? releaseSearch(link) : window.location.search;
       window.history.replaceState(window.history.state, '', window.location.pathname + search);
-      setShowAuthScreen(true);
-      if ('error' in callback) {
-        setGoogleError(callback.error);
-        return;
-      }
-      sessionStorage.setItem(SESSION_TOKEN_KEY, callback.token);
+      if ('error' in callback) setGoogleError(callback.error);
     }
 
-    const saved = sessionStorage.getItem(SESSION_TOKEN_KEY);
-    if (!saved) return;
+    const attempt = ++generation.current;
+    const options = sessionOptions(apiBaseUrl, attempt);
     let cancelled = false;
-    setBusy(true);
-    const nextClient = new LingoPulseApiClient({ token: saved, baseUrl: apiBaseUrl });
-    void Promise.all([
-      nextClient.listProjects(),
-      saved.startsWith('lp_sess_') ? nextClient.me() : null,
-    ]).then(([list, user]) => {
+    async function restore() {
       if (cancelled) return;
-      setToken(saved);
-      setCurrentUser(user);
-      setProjects(list);
-      setConnected(true);
-    }).catch(() => {
-      if (cancelled) return;
-      sessionStorage.removeItem(SESSION_TOKEN_KEY);
-      setToken('');
-      setShowAuthScreen(true);
-      if (returningFromGoogle) setGoogleError('failed');
-    }).finally(() => {
-      if (!cancelled) setBusy(false);
-    });
+      try {
+        const connection = callback && 'token' in callback
+          ? await connectSession(options, callback.token)
+          : await restoreSession(options);
+        if (cancelled || attempt !== generation.current) return;
+        setSession(connection);
+        setSessionStatus(null);
+      } catch (error) {
+        if (cancelled || attempt !== generation.current) return;
+        if (error instanceof LingoPulseApiError && error.status === 401) {
+          leaveSession();
+          if (callback && 'token' in callback) setSessionStatus('cookieFailed');
+        } else {
+          setSessionStatus('restoreFailed');
+        }
+      }
+    }
+    void Promise.resolve().then(restore);
     return () => { cancelled = true; };
   }, []);
 
+  // A tab must never continue working as a different account. Invalidate
+  // the old workspace on logout/login, including a page returned from bfcache.
+  const expiresAt = session?.expiresAt;
+  const version = session?.version;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const expiry = Date.parse(expiresAt);
+    const timer = window.setTimeout(leaveSession, Math.max(0, expiry - Date.now()));
+    const check = () => {
+      if (Date.now() >= expiry || version !== sessionChange()) leaveSession();
+    };
+    check();
+    window.addEventListener('storage', check);
+    window.addEventListener('pageshow', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('storage', check);
+      window.removeEventListener('pageshow', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [expiresAt, version]);
+
   function handleGoogleLogin(nextBaseUrl: string) {
     const base = nextBaseUrl.replace(/\/$/, '');
-    sessionStorage.setItem(SESSION_BASE_KEY, base);
-    if (link && link !== 'invalid') sessionStorage.setItem(GOOGLE_RELEASE_KEY, releaseSearch(link));
+    if (!beginGoogleLogin(base, link)) {
+      setSessionStatus('cookieFailed');
+      return;
+    }
     const returnTo = `${window.location.origin}${window.location.pathname}`;
     window.location.href = `${base}/api/v1/auth/google?returnTo=${encodeURIComponent(returnTo)}`;
   }
 
-  async function finalizeSession(nextToken: string, nextBaseUrl: string, user: AuthUser | null) {
-    const nextClient = new LingoPulseApiClient({ token: nextToken, baseUrl: nextBaseUrl });
-    const list = await nextClient.listProjects();
-    sessionStorage.setItem(SESSION_TOKEN_KEY, nextToken);
-    sessionStorage.setItem(SESSION_BASE_KEY, nextBaseUrl);
-    setToken(nextToken);
-    setApiBaseUrl(nextBaseUrl);
-    setCurrentUser(user);
-    setProjects(list);
-    setConnected(true);
+  async function finalizeSession(nextToken: string, baseUrl: string, user: AuthUser | null) {
+    const attempt = ++generation.current;
+    const options = sessionOptions(baseUrl, attempt);
+    try {
+      const connection = await connectSession(options, nextToken, user);
+      if (generation.current !== attempt) return;
+      setApiBaseUrl(baseUrl);
+      setSession(connection);
+    } catch (error) {
+      if (user && options.shared && error instanceof LingoPulseApiError && error.status === 401) {
+        setSessionStatus('cookieFailed');
+        return;
+      }
+      throw error;
+    }
   }
 
   async function handleLogin(email: string, password: string, nextBaseUrl: string) {
@@ -240,16 +278,21 @@ function AppContent({
     window.history.replaceState(window.history.state, '', window.location.pathname);
   }
 
-  function handleLogout() {
-    sessionStorage.removeItem(SESSION_TOKEN_KEY);
-    setToken('');
-    setCurrentUser(null);
-    setConnected(false);
-    setSelectedProjectId(null);
-    setEnv('prod');
-    setGoogleError(null);
-    setShowAuthScreen(true);
-    setProjects([]);
+  async function handleLogout() {
+    if (session?.expiresAt) {
+      setSessionStatus('checking');
+      try {
+        await session.client.endBrowserSession();
+        signalSessionChange('logout');
+      } catch (error) {
+        // A different account has already replaced this one. Leave it intact.
+        if (!(error instanceof LingoPulseApiError && error.status === 409)) {
+          setSessionStatus('logoutFailed');
+          return;
+        }
+      }
+    }
+    leaveSession();
   }
 
   async function handleBootstrap(input: {
@@ -261,10 +304,13 @@ function AppContent({
   }) {
     setBusy(true);
     try {
-      const res = await client.bootstrapProject(input);
+      if (!session) throw new Error('Sign in first');
+      const res = await session.client.bootstrapProject(input);
       // The response includes the only copy of the keys. A second request
       // must not turn a successful creation into an apparent failure.
-      setProjects(list => [res.project, ...list.filter(p => p.id !== res.project.id)]);
+      setSession(prev => prev?.client === session.client
+        ? { ...prev, projects: [res.project, ...prev.projects.filter(p => p.id !== res.project.id)] }
+        : prev);
       return res;
     } finally {
       setBusy(false);
@@ -301,22 +347,36 @@ function AppContent({
     );
   }
 
-  if (link === 'invalid' || (link && connected && !projects.some(project => project.id === link.project))) {
+  const publicTool = !showAuthScreen && !link && publicLanding(window.location.hash);
+  if (!publicTool && ((sessionStatus && (showAuthScreen || session || link)) || session?.projectsFailed)) {
     return (
-      <main id="linked-release-unavailable" className="mx-auto max-w-lg space-y-4 px-4 py-10 text-ink">
+      <main lang={locale} className="mx-auto max-w-lg space-y-4 px-4 py-10 text-ink">
         <h1 className="text-xl font-semibold">LingoPulse</h1>
-        <p role="alert">{t('linked.unavailable')}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button id="linked-release-exit" onClick={closeLink}>{t('linked.exit')}</Button>
-          {connected && link !== 'invalid' && (
-            <Button variant="secondary" onClick={handleLogout}>{t('nav.logout')}</Button>
-          )}
-        </div>
+        {sessionStatus === 'checking' ? (
+          <p role="status">{t('session.checking')}</p>
+        ) : (
+          <>
+            <p role="alert">{t(`session.${sessionStatus ?? 'projectsFailed'}`)}</p>
+            <Button onClick={sessionStatus === 'logoutFailed' ? handleLogout : () => window.location.reload()}>
+              {t('session.retry')}
+            </Button>
+            {session?.projectsFailed && !sessionStatus && (
+              <Button variant="secondary" onClick={handleLogout}>{t('nav.logout')}</Button>
+            )}
+          </>
+        )}
       </main>
     );
   }
 
-  if (!connected && !showAuthScreen) {
+  if (link === 'invalid' || (link && connected && !projects.some(project => project.id === link.project))) {
+    return (
+      <ReleaseAccessNotice invalid={link === 'invalid'} email={currentUser?.email} busy={busy}
+        onExit={closeLink} onSwitchAccount={handleLogout} />
+    );
+  }
+
+  if ((!connected && !showAuthScreen) || publicTool) {
     return (
       <LandingView
         locale={uiLocale}
@@ -343,10 +403,10 @@ function AppContent({
             >
               {AUTH_UI_COPY[uiLocale].backToLanding}
             </button>
-            {link && <p className="mt-3 text-sm" lang={locale}>{t('linked.signIn', { env: link.env })}</p>}
           </div>
         )}
         <ConnectPanel
+          releaseEnv={link?.env}
           uiLocale={uiLocale}
           onSwitchUiLocale={handleSwitchUiLocale}
           key={connected ? 'projects' : 'sign-in'}
@@ -384,13 +444,13 @@ function AppContent({
       env={link?.env ?? env}
       setEnv={setEnv}
       currentUser={currentUser}
-      client={client}
+      client={session.client}
       onSwitch={() => setSelectedProjectId(null)}
       onLogout={handleLogout}
       onSwitchLocale={handleSwitchUiLocale}
-      onUpdate={updated => setProjects(prev =>
-        prev.map(p => p.id === updated.id ? { ...p, ...updated } : p)
-      )}
+      onUpdate={updated => setSession(prev => prev?.client === session.client
+        ? { ...prev, projects: prev.projects.map(p => p.id === updated.id ? { ...p, ...updated } : p) }
+        : prev)}
     />
   );
 }
@@ -425,7 +485,9 @@ function ProjectWorkspace({
   const loadedEnv = loaded?.env;
   const latestRead = useRef(0);
   const [showGuide, setShowGuide] = useState(
-    () => localStorage.getItem('lp_hide_onboarding') !== '1'
+    () => {
+      try { return localStorage.getItem('lp_hide_onboarding') !== '1'; } catch { return true; }
+    }
   );
   const [activeTab, setActiveTab] = useState<Tab>('strings');
 
@@ -584,6 +646,7 @@ function ProjectWorkspace({
   if (link) {
     return (
       <LinkedRelease
+        email={currentUser?.email}
         link={link} client={client} project={selectedProject} pending={pending} revision={loaded?.revision ?? 0}
         activeVersion={activeRelease?.versionNumber ?? null} busy={busy} banner={notice} canDecide={access.decide}
         onConfirm={handleRelease} onRefresh={() => void refreshProjectData(selectedProject.id, env)}
@@ -684,7 +747,7 @@ function ProjectWorkspace({
             size="xs"
             className="w-full"
             onClick={() => {
-              localStorage.removeItem('lp_hide_onboarding');
+              try { localStorage.removeItem('lp_hide_onboarding'); } catch {}
               setShowGuide(true);
             }}
           >
@@ -782,6 +845,7 @@ function ProjectWorkspace({
 
         {review && pending !== undefined && (
           <PublishReviewDialog
+            reviewerEmail={currentUser?.email}
             env={env}
             mode={mode}
             pending={pending}
@@ -827,7 +891,7 @@ function ProjectWorkspace({
             hasExperiments={experiments.length > 0}
             onNavigate={(tab) => setActiveTab(tab)}
             onDismiss={() => {
-              localStorage.setItem('lp_hide_onboarding', '1');
+              try { localStorage.setItem('lp_hide_onboarding', '1'); } catch {}
               setShowGuide(false);
             }}
           />

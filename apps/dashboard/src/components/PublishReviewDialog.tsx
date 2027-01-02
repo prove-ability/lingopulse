@@ -3,6 +3,7 @@ import type { EnvironmentName } from '@lingopulse/core';
 import type { LingoPulseApiClient, PendingRequest, ProjectSummary, PublishInput, ReleaseReview } from '../lib/api';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { RequestInfo } from './ReleaseApproval';
+import { ReleaseAccount } from './ReleaseAccessNotice';
 import { ChangeSummary, ReleaseChanges } from './ReleaseDiffPanel';
 import { ReleaseNote } from './ReleaseNote';
 import { ReleaseReviewDialog } from './ReleaseReviewDialog';
@@ -24,6 +25,7 @@ interface Props {
   pending: PendingRequest | null;
   activeVersion: number | null;
   comparedToken?: string;
+  reviewerEmail?: string;
   busy: boolean;
   canPublish: boolean;
   onDismiss: (refresh: boolean) => void;
@@ -45,7 +47,7 @@ export function checkReview(mode: Mode, pending: PendingRequest | null, diff: Re
 }
 
 export function PublishReviewDialog({
-  client, project, env, mode, pending, activeVersion, comparedToken, busy, canPublish, onDismiss, onConfirm,
+  client, project, env, mode, pending, activeVersion, comparedToken, reviewerEmail, busy, canPublish, onDismiss, onConfirm,
 }: Props) {
   const { t } = useDashboardCopy();
   const [notes, setNotes] = useState('');
@@ -108,6 +110,7 @@ export function PublishReviewDialog({
         setReview('loading');
         setAttempt(value => value + 1);
       } : undefined}>
+      {reviewerEmail && <ReleaseAccount email={reviewerEmail} />}
       {review === 'loading' ? (
         <p role="status" className="text-sm text-ink-muted">{t('diff.loading')}</p>
       ) : review === 'changed' ? (

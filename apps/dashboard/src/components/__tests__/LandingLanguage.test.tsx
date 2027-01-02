@@ -21,6 +21,29 @@ async function noRequest(): Promise<never> {
   throw new Error('Screen rendering should not call project APIs');
 }
 
+it.each(UI_LOCALE_OPTIONS)('explains project sign-in only for release links in $code', ({ code }) => {
+  const screen = (releaseEnv?: 'staging') => renderToStaticMarkup(
+    <CopyProvider project="test" publishableKey="pk_test" locale={code} defaultLocale="en"
+      namespaces={['landing', 'dashboard']} fallback={APP_COPY} seenSampleRate={0}>
+      <ConnectPanel uiLocale={code} connected={false} releaseEnv={releaseEnv}
+        onSwitchUiLocale={() => {}} apiBaseUrl="" loading={false}
+        googleEnabled currentUser={null} projects={[]} selectedProjectId={null}
+        onLogin={noRequest} onSignup={noRequest} onGoogleLogin={noRequest}
+        onConnectAdminToken={noRequest} onLogout={() => {}} onSelectProject={() => {}}
+        onBootstrap={noRequest} />
+    </CopyProvider>
+  );
+  const html = screen('staging');
+  const copy = AUTH_UI_COPY[code];
+  expect(html).toContain(copy.releaseRequest);
+  expect(html).toContain('staging');
+  expect(html).toContain(copy.releaseSignIn);
+  expect(html).toContain(copy.releaseProfile);
+  for (const service of ['LingoPulse', 'Slack', 'Google']) expect(copy.releaseSignIn).toContain(service);
+  expect(html.match(/aria-describedby="linked-release-hint"/g)).toHaveLength(2);
+  expect(screen()).not.toContain('linked-release-');
+});
+
 it.each([
   { locale: 'zh-Hans', labels: ['复数形式与 RTL', '免费试用 Pro', '登录', '创建项目', '默认语言'] },
   { locale: 'zh-Hant', labels: ['複數形式與 RTL', '免費試用 Pro', '登入', '建立專案', '預設語言'] },

@@ -188,6 +188,8 @@ HTTP 409 with `REQUEST_PENDING` calls for reviewing the pending request. For `RE
 
 Add a Slack Incoming Webhook in project settings to receive request, approval and rejection notifications. **View request in LingoPulse** opens the exact review or its completed audit trail after sign-in. An approval message also reports the CDN delivery outcome.
 
+Open the link in the same browser profile to reuse your LingoPulse sign-in. If the wrong account opens, [switch accounts and return to the request](./docs/slack-approvals.md#open-a-link-from-slack).
+
 Owners can [enable decisions in Slack](./docs/slack-approvals.md) with a configured Slack app. Each owner or admin connects their own account and reviews the changes privately. The audit log records the LingoPulse reviewer, decision time and Slack workspace and user IDs. Dashboard approvals remain available with Slack disabled or offline.
 
 ## Compare releases and review a rollback

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { sql } from 'drizzle-orm';
+import { isDashboardOrigin } from './lib/browserSession.js';
 import { createDb } from './lib/db.js';
 import { adminRoutes } from './routes/admin.js';
 import { aiRoutes } from './routes/ai.js';
@@ -67,8 +68,13 @@ app.use('/api/v1/edit-sessions/*', cors());
 
 // Privileged dashboard/auth/admin endpoints restrict CORS to the dashboard origin (+ localhost)
 const dashboardCors = cors({
-  origin: (origin, c) =>
-    resolveDashboardCorsOrigin(origin, (c.env as Env | undefined)?.DASHBOARD_URL) ?? '',
+  origin: (origin, c) => {
+    const dashboard = (c.env as Env | undefined)?.DASHBOARD_URL;
+    if (isDashboardOrigin(origin, dashboard)) {
+      c.header('Access-Control-Allow-Credentials', 'true');
+    }
+    return resolveDashboardCorsOrigin(origin, dashboard);
+  },
 });
 app.use('/api/v1/projects/*', dashboardCors);
 app.use('/api/v1/admin/*', dashboardCors);

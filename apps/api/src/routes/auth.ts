@@ -1,7 +1,11 @@
 import { Hono } from 'hono';
+import { deleteCookie, setCookie } from 'hono/cookie';
 import { eq } from 'drizzle-orm';
 import { orgMembers, users } from '@lingopulse/db';
-import { getSessionSecret } from '../lib/auth.js';
+import { getSessionSecret, requestCredentials } from '../lib/auth.js';
+import {
+  bearerToken, COOKIE_OPTIONS, cookieUser, isDashboardOrigin, SESSION_COOKIE, SESSION_HEADER,
+} from '../lib/browserSession.js';
 import { createDb } from '../lib/db.js';
 import {
   buildGoogleAuthUrl,
@@ -11,10 +15,15 @@ import {
   verifyOAuthState,
 } from '../lib/googleOAuth.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
-import { signUserSession, verifyUserSession } from '../lib/session.js';
+import { signUserSession, verifyUserSession, type UserSessionPayload } from '../lib/session.js';
 import type { Env } from '../types.js';
 
 export const authRoutes = new Hono<{ Bindings: Env }>();
+
+authRoutes.use('/*', async (c, next) => {
+  c.header('Cache-Control', 'no-store');
+  await next();
+});
 
 /**
  * Lets the dashboard know which OAuth providers are currently configured on the server.
@@ -65,7 +74,6 @@ authRoutes.get('/google/callback', async (c) => {
   const error = c.req.query('error');
   const state = c.req.query('state');
 
-  c.header('Cache-Control', 'no-store');
   if (!clientId || !clientSecret || !secret || !state) {
     return c.json({ ok: false, error: 'Invalid Google OAuth callback parameters' }, 400);
   }
@@ -235,14 +243,10 @@ authRoutes.post('/login', async (c) => {
 });
 
 authRoutes.get('/me', async (c) => {
-  const auth = c.req.header('authorization');
-  const token = auth?.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
-  const secret = getSessionSecret(c.env);
-  if (!token || !secret) {
+  const { token, user: payload } = await requestCredentials(c, false);
+  if (!payload && !token) {
     return c.json({ ok: false, error: 'Authentication required' }, 401);
   }
-
-  const payload = await verifyUserSession(token, secret);
   if (!payload) {
     return c.json({ ok: false, error: 'Invalid or expired session' }, 401);
   }
@@ -251,4 +255,55 @@ authRoutes.get('/me', async (c) => {
     ok: true,
     user: { id: payload.userId, email: payload.email, name: payload.name },
   });
+});
+
+function browserSession(payload: UserSessionPayload) {
+  return {
+    ok: true,
+    user: { id: payload.userId, email: payload.email, name: payload.name },
+    expiresAt: new Date(payload.exp * 1000).toISOString(),
+  };
+}
+
+// Check Origin even on simple requests. CORS alone only restricts response access.
+authRoutes.use('/browser-session/*', async (c, next) => {
+  if (!isDashboardOrigin(c.req.header('origin'), c.env?.DASHBOARD_URL) ||
+      !c.req.header(SESSION_HEADER) || c.req.header('x-lp-secret') !== undefined) {
+    return c.json({ ok: false, error: 'Trusted dashboard request required' }, 403);
+  }
+  await next();
+});
+
+authRoutes.post('/browser-session', async (c) => {
+  const token = bearerToken(c);
+  const secret = getSessionSecret(c.env);
+  const payload = token && secret ? await verifyUserSession(token, secret) : null;
+  if (c.req.header(SESSION_HEADER) !== 'start' || !token || !payload) {
+    return c.json({ ok: false, error: 'A signed-in user session is required' }, 401);
+  }
+  // Preserve the original expiry, including when migrating a partly used token.
+  setCookie(c, SESSION_COOKIE, token, {
+    ...COOKIE_OPTIONS, maxAge: Math.max(0, payload.exp - Math.floor(Date.now() / 1000)),
+  });
+  return c.json(browserSession(payload));
+});
+
+authRoutes.post('/browser-session/restore', async (c) => {
+  if (c.req.header(SESSION_HEADER) !== 'restore' || c.req.header('authorization') !== undefined) {
+    return c.json({ ok: false, error: 'Invalid session request' }, 403);
+  }
+  const payload = await cookieUser(c, getSessionSecret(c.env));
+  return c.json(payload ? browserSession(payload) : { ok: true, user: null });
+});
+
+authRoutes.delete('/browser-session', async (c) => {
+  if (c.req.header('authorization') !== undefined) {
+    return c.json({ ok: false, error: 'Invalid session request' }, 403);
+  }
+  const payload = await cookieUser(c, getSessionSecret(c.env));
+  if (payload && payload.userId !== c.req.header(SESSION_HEADER)) {
+    return c.json({ ok: false, error: 'The signed-in account changed' }, 409);
+  }
+  deleteCookie(c, SESSION_COOKIE, COOKIE_OPTIONS);
+  return c.json({ ok: true });
 });

@@ -4,6 +4,20 @@ Dashboard review works without Slack. To receive notifications only, add an [Inc
 
 **View request in LingoPulse** opens the exact project, environment and request after sign-in. Completed or superseded requests open their own history. A link never approves a request or grants access. The channel receives the decision and, for approval, the publication outcome. A failed notification does not undo a decision. Check the dashboard audit log if a message is missing.
 
+## Open a link from Slack
+
+- Use the browser profile where you signed in to LingoPulse. A new tab can reopen the request even after you close the first tab. If Slack uses its own browser or a different profile, open the link in your regular browser or sign in there. Private browsing has separate session storage.
+- Use the LingoPulse account that belongs to the project. If the invitation predates your account, sign in with Google using the invited email. If access is missing, check the email shown, switch accounts or ask an owner or admin for an invitation. Switching signs out the current browser session and keeps the request link in the tab.
+- Check the account and environment before making a decision. Opening the link only reads the request. A review still requires the appropriate role and a separate confirmation. If a link is malformed, reopen the full notification.
+
+### Dashboard deployment
+
+Deploy the API before the dashboard. Configure `DASHBOARD_URL` as the exact dashboard origin and build the dashboard with `VITE_API_BASE_URL` pointing to a separate HTTPS API origin on the same site (as on the hosted service). Allow first-party cookies. Admin tokens, custom API connections and the local HTTP proxy retain their tab-scoped behavior.
+
+The API exchanges a signed user session for a host-only `__Host-lp_session` cookie with `Secure`, `HttpOnly` and `SameSite=Lax`. Restoring a tab keeps the original expiry (up to seven days from sign-in). The API checks the dashboard origin, expected user and current membership on protected project requests. Browser storage carries only a change notification for cross-tab sign-out. Signing out clears this browser's cookie. Sessions in other profiles and separately issued bearer credentials retain their own expiry.
+
+After upgrading from a tab-only release, refresh the existing signed-in dashboard once to move its valid login to the browser session. A later logout or account change prevents older tabs from restoring a prior identity. Test with `pnpm exec vitest run browserSession dashboardSession SlackApprovals`.
+
 ## Enable buttons
 
 1. **API operator** — Apply [migration 005](../packages/db/migrations/005-slack-approvals.sql) after 004 before upgrading the API. Fresh installations use [schema.sql](../packages/db/schema.sql). Set `DASHBOARD_URL` to the HTTPS dashboard origin.

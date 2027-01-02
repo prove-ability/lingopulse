@@ -548,6 +548,9 @@ export type LandingKey = keyof typeof landingCopy.en.landing;
 
 export interface AuthUiCopy {
   backToLanding: string;
+  releaseRequest: string;
+  releaseSignIn: string;
+  releaseProfile: string;
   googleCta: string;
   googleCancelled: string;
   googleFailed: string;
@@ -576,6 +579,9 @@ export interface AuthUiCopy {
 export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   ko: {
     backToLanding: '← 소개 페이지로 돌아가기',
+    releaseRequest: '배포 요청 검토',
+    releaseSignIn: 'Slack과 별도로 프로젝트에 참여 중인 LingoPulse 계정이 필요합니다. 가입 전에 초대받았다면 초대받은 이메일로 Google 로그인을 선택하세요.',
+    releaseProfile: '이미 로그인했다면 같은 브라우저 프로필에서 이 링크를 여세요.',
     googleCta: 'Google로 계속하기',
     googleCancelled: 'Google 로그인을 취소했습니다. 다시 시도하거나 이메일로 로그인하세요.',
     googleFailed: 'Google 로그인을 완료하지 못했습니다. 다시 시도하거나 이메일로 로그인하세요.',
@@ -602,6 +608,9 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   },
   en: {
     backToLanding: '← Back to landing page',
+    releaseRequest: 'Review release request',
+    releaseSignIn: 'Even if you’re signed in to Slack, use your LingoPulse account for this project. If you were invited before signing up, continue with Google using the invited email address.',
+    releaseProfile: 'Already signed in? Open this link in the same browser profile.',
     googleCta: 'Continue with Google',
     googleCancelled: 'Google sign-in was cancelled. Try again or sign in with email.',
     googleFailed: 'Google sign-in failed. Try again or sign in with email.',
@@ -628,6 +637,9 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   },
   ja: {
     backToLanding: '← トップページに戻る',
+    releaseRequest: 'リリース申請の確認',
+    releaseSignIn: 'Slack にログイン済みでも、このプロジェクトに参加している LingoPulse アカウントでログインしてください。登録前に招待された場合は、招待先のメールアドレスで Google ログインを選択してください。',
+    releaseProfile: 'ログイン済みの場合は、同じブラウザのプロフィールでこのリンクを開いてください。',
     googleCta: 'Googleで続行',
     googleCancelled: 'Google ログインをキャンセルしました。もう一度試すか、メールでログインしてください。',
     googleFailed: 'Google ログインに失敗しました。もう一度試すか、メールでログインしてください。',
@@ -654,6 +666,9 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   },
   'zh-Hans': {
     backToLanding: '← 返回首页',
+    releaseRequest: '查看发布申请',
+    releaseSignIn: '即使已登录 Slack，也请使用已加入此项目的 LingoPulse 账号登录。如果你在注册前收到邀请，请使用受邀邮箱通过 Google 登录。',
+    releaseProfile: '已登录？请使用同一浏览器的同一用户配置打开此链接。',
     googleCta: '使用 Google 账号继续',
     googleCancelled: '已取消 Google 登录。请重试或使用邮箱登录。',
     googleFailed: 'Google 登录失败。请重试或使用邮箱登录。',
@@ -680,6 +695,9 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   },
   'zh-Hant': {
     backToLanding: '← 返回首頁',
+    releaseRequest: '檢視發布申請',
+    releaseSignIn: '即使已登入 Slack，也請使用已加入此專案的 LingoPulse 帳戶登入。如果您在註冊前收到邀請，請使用受邀的電子郵件地址透過 Google 登入。',
+    releaseProfile: '已登入？請在同一瀏覽器中使用相同的個人資料開啟此連結。',
     googleCta: '使用 Google 帳戶繼續',
     googleCancelled: '已取消 Google 登入。請重試或使用電子郵件登入。',
     googleFailed: 'Google 登入失敗。請重試或使用電子郵件登入。',
@@ -706,6 +724,9 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   },
   es: {
     backToLanding: '← Volver al inicio',
+    releaseRequest: 'Revisar solicitud de publicación',
+    releaseSignIn: 'Aunque ya hayas iniciado sesión en Slack, usa tu cuenta de LingoPulse para este proyecto. Si te invitaron antes de registrarte, continúa con Google usando el correo de la invitación.',
+    releaseProfile: '¿Ya iniciaste sesión? Abre este enlace en el mismo perfil del navegador.',
     googleCta: 'Continuar con Google',
     googleCancelled: 'Se canceló el inicio de sesión con Google. Vuelve a intentarlo o usa tu correo.',
     googleFailed: 'No se pudo iniciar sesión con Google. Vuelve a intentarlo o usa tu correo.',
@@ -732,6 +753,9 @@ export const AUTH_UI_COPY: Record<UiLocale, AuthUiCopy> = {
   },
   de: {
     backToLanding: '← Zur Startseite',
+    releaseRequest: 'Freigabeanfrage prüfen',
+    releaseSignIn: 'Auch wenn du schon bei Slack angemeldet bist, melde dich mit deinem LingoPulse-Konto für dieses Projekt an. Hast du die Einladung vor der Registrierung erhalten, nutze Google mit der eingeladenen E-Mail-Adresse.',
+    releaseProfile: 'Schon angemeldet? Öffne diesen Link im selben Browserprofil.',
     googleCta: 'Mit Google fortfahren',
     googleCancelled: 'Google-Anmeldung abgebrochen. Versuche es erneut oder melde dich per E-Mail an.',
     googleFailed: 'Google-Anmeldung fehlgeschlagen. Versuche es erneut oder melde dich per E-Mail an.',

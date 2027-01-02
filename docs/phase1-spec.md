@@ -133,6 +133,9 @@ erDiagram
 | 메서드 & 경로 | 인증 | 용도 | Phase |
 |---|---|---|---|
 | `POST /api/v1/sdk/telemetry` | `pk_*` + Origin 체크 | QA 메타(`lastSeen`, 오버플로우 샘플) · 활성 실험 노출/전환 배치 수신 | 1~4 |
+| `POST /api/v1/auth/browser-session` | 대시보드 출처 + 서명된 사용자 세션 | 기존 만료 시각을 유지하는 HttpOnly 쿠키 설정 | 1 |
+| `POST /api/v1/auth/browser-session/restore` | 대시보드 출처 + 복원 헤더 | 현재 사용자와 만료 시각만 반환. 미로그인·만료 시 `user: null` | 1 |
+| `DELETE /api/v1/auth/browser-session` | 대시보드 출처 + 사용자 ID 헤더 | 브라우저 세션 종료. 다른 계정의 쿠키는 유지하고 409 반환 | 1 |
 | `GET /api/v1/projects/:id/overview` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | CLI는 프로젝트 UUID·언어·네임스페이스만 조회 | v0.3 |
 | `GET /api/v1/projects/:id/strings` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | CLI는 번역과 변수 검사에 필요한 값만 조회 | v0.3 |
 | `POST /api/v1/projects/:id/import` | 편집 권한 세션 / 전체 권한 키 | 대시보드 JSON 일괄 임포트 | 1 |

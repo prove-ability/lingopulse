@@ -1,6 +1,7 @@
 import type { Context, MiddlewareHandler, Next } from 'hono';
 import { and, eq, isNull } from 'drizzle-orm';
 import { apiKeys, orgMembers, projects, type ApiKeyType } from '@lingopulse/db';
+import { bearerToken, cookieUser, isDashboardOrigin, SESSION_HEADER } from './browserSession.js';
 import { sha256Hex } from './crypto.js';
 import { createDb } from './db.js';
 import { verifyUserSession, type UserSessionPayload } from './session.js';
@@ -24,8 +25,8 @@ export interface GeneratedApiKey {
   keyHash: string;
 }
 
-export function getSessionSecret(env: Env): string | undefined {
-  return env.AUTH_SESSION_SECRET || env.EDIT_SESSION_SECRET;
+export function getSessionSecret(env?: Env): string | undefined {
+  return env?.AUTH_SESSION_SECRET || env?.EDIT_SESSION_SECRET;
 }
 
 function randomBase62(length: number): string {
@@ -64,13 +65,26 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function extractToken(c: Context<{ Bindings: Env; Variables: AuthVariables }>): string | null {
-  const auth = c.req.header('authorization');
-  if (auth && auth.toLowerCase().startsWith('bearer ')) {
-    return auth.slice(7).trim();
+export async function requestCredentials<E extends { Bindings: Env }>(
+  c: Context<E>, allowSecretHeader: boolean
+) {
+  const secret = getSessionSecret(c.env);
+  const expectedUser = c.req.header(SESSION_HEADER);
+  if (expectedUser !== undefined) {
+    c.header('Cache-Control', 'no-store');
+    // Cookies are ambient. Never choose between multiple credentials, or let
+    // a stale tab perform an action as a newly signed-in account.
+    if (!expectedUser || !isDashboardOrigin(c.req.header('origin'), c.env?.DASHBOARD_URL) ||
+        c.req.header('authorization') !== undefined || c.req.header('x-lp-secret') !== undefined) {
+      return { token: null, user: null };
+    }
+    const user = await cookieUser(c, secret);
+    return { token: null, user: user?.userId === expectedUser ? user : null };
   }
-  const secretHeader = c.req.header('x-lp-secret');
-  return secretHeader ? secretHeader.trim() : null;
+
+  const token = bearerToken(c) ?? (allowSecretHeader ? c.req.header('x-lp-secret')?.trim() : null);
+  const user = token?.startsWith('lp_sess_') && secret ? await verifyUserSession(token, secret) : null;
+  return { token: token ?? null, user };
 }
 
 export function isBootstrapAdmin(
@@ -89,8 +103,8 @@ export const requireAdminOrUser: MiddlewareHandler<{
   Bindings: Env;
   Variables: AuthVariables;
 }> = async (c, next) => {
-  const token = extractToken(c);
-  if (!token) {
+  const { token, user } = await requestCredentials(c, true);
+  if (!token && !user) {
     return c.json({ ok: false, error: 'Authentication required' }, 401);
   }
 
@@ -100,14 +114,10 @@ export const requireAdminOrUser: MiddlewareHandler<{
     return;
   }
 
-  const secret = getSessionSecret(c.env);
-  if (secret && token.startsWith('lp_sess_')) {
-    const user = await verifyUserSession(token, secret);
-    if (user) {
-      c.set('authUser', user);
-      await next();
-      return;
-    }
+  if (user) {
+    c.set('authUser', user);
+    await next();
+    return;
   }
 
   return c.json({ ok: false, error: 'Invalid or expired authentication token' }, 401);
@@ -124,8 +134,8 @@ async function authenticateProject(
   next: Next,
   access: 'management' | 'sync-read' | 'sync-write'
 ) {
-  const token = extractToken(c);
-  if (!token) {
+  const { token, user } = await requestCredentials(c, true);
+  if (!token && !user) {
     return c.json({ ok: false, error: 'Authorization token required' }, 401);
   }
 
@@ -140,15 +150,14 @@ async function authenticateProject(
     return c.json({ ok: false, error: 'Project ID required' }, 400);
   }
 
+  if (!user && token?.startsWith('lp_sess_')) {
+    return c.json({ ok: false, error: 'Invalid or expired session' }, 401);
+  }
+
   const db = createDb(c.env.DATABASE_URL);
 
   // 1) Multi-tenant dashboard user session check via org_members
-  const secret = getSessionSecret(c.env);
-  if (secret && token.startsWith('lp_sess_')) {
-    const user = await verifyUserSession(token, secret);
-    if (!user) {
-      return c.json({ ok: false, error: 'Invalid or expired session' }, 401);
-    }
+  if (user) {
     const [membership] = await db
       .select({ memberId: orgMembers.id, role: orgMembers.role })
       .from(projects)
@@ -168,7 +177,7 @@ async function authenticateProject(
   }
 
   // 2) Project-scoped Secret Key (`sk_*`)
-  if (!token.startsWith('sk_')) {
+  if (!token?.startsWith('sk_')) {
     return c.json({ ok: false, error: 'Secret key (sk_*) or user session required' }, 401);
   }
 
