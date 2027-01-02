@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LingoPulseApiClient } from '../api.js';
 import {
   beginGoogleLogin, clearTabSession, connectSession, dropMembership, forgetCallback, publicLanding,
-  readLoginTarget, restoreSession, sharedApi, signalSessionChange, tabApiBase,
+  readLoginTarget, restoreSession, sharedApi, signalSessionChange, tabApiBase, watchReviewAccess,
 } from '../dashboardSession.js';
 import { releaseSearch } from '../releaseLink.js';
 
@@ -197,5 +197,70 @@ describe('dashboard sessions', () => {
     clearTabSession();
     request.mockResolvedValueOnce(json({ user: null }));
     expect(await restoreSession(options)).toBeNull();
+  });
+});
+
+describe('open Slack review membership', () => {
+  const client = new LingoPulseApiClient({ baseUrl, token });
+  let page: EventTarget & { visibilityState: string };
+  let browser: EventTarget;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    browser = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+    vi.stubGlobal('document', page);
+    vi.stubGlobal('window', browser);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('rechecks a continuously visible review, tolerates a transient error and stops on removal', async () => {
+    const lost = vi.fn();
+    request.mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json({ projects: [] }));
+    watchReviewAccess(client, 'project', lost);
+    expect(request).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lost).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lost).toHaveBeenCalledOnce();
+    browser.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('replaces an unresponsive check and ignores its late response', async () => {
+    const lost = vi.fn();
+    let resolve!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>(done => { resolve = done; }))
+      .mockResolvedValueOnce(json({ projects: [] }));
+    watchReviewAccess(client, 'project', lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request.mock.calls[0]![1]!.signal?.aborted).toBe(true);
+    expect(lost).toHaveBeenCalledOnce();
+    resolve(json({ projects: [] }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lost).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('pauses when hidden and coalesces focus and visibility checks on return', async () => {
+    const lost = vi.fn();
+    request.mockResolvedValueOnce(json(projects)).mockResolvedValueOnce(json({ projects: [] }));
+    const stop = watchReviewAccess(client, 'project', lost);
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).not.toHaveBeenCalled();
+    page.visibilityState = 'visible';
+    page.dispatchEvent(new Event('visibilitychange'));
+    browser.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).toHaveBeenCalledOnce();
+    expect(lost).not.toHaveBeenCalled();
+    browser.dispatchEvent(new Event('focus'));
+    stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(lost).not.toHaveBeenCalled();
   });
 });
