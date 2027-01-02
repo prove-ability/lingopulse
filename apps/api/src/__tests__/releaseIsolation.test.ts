@@ -1,53 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { PGlite } from '@electric-sql/pglite';
 import { LingoPulseClient, type Manifest } from '@lingopulse/core';
-import { drizzle } from 'drizzle-orm/pglite';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import app from '../index.js';
+import { expect, it } from 'vitest';
 import { signUserSession } from '../lib/session.js';
-import type { Env } from '../types.js';
-
-const pg = new PGlite();
-vi.mock('../lib/db.js', () => ({ createDb: () => drizzle(pg) }));
-const migration = new URL('../../../../packages/db/migrations/001-project-delivery-key.sql', import.meta.url);
-
-// Use the real Hono routes, auth, PostgreSQL schema and SDK. Only storage is local.
-const objects = new Map<string, string>();
-type WriteOptions = { onlyIf?: Headers | { etagMatches: string } };
-async function writeObject(key: string, body: string, options?: WriteOptions) {
-  const condition = options?.onlyIf;
-  if (condition instanceof Headers) {
-    if (condition.get('If-None-Match') === '*' && objects.has(key)) return null;
-  } else if (condition && condition.etagMatches !== objects.get(key)) return null;
-  objects.set(key, body);
-  return { etag: body };
-}
-const put = vi.fn<(key: string, body: string, options?: WriteOptions) => Promise<unknown>>(writeObject);
-const env = {
-  ADMIN_BOOTSTRAP_TOKEN: 'local-release-test',
-  AUTH_SESSION_SECRET: 'local-release-session-test',
-  CDN_BASE_URL: 'https://edge.example.test',
-  BUNDLES: {
-    put,
-    async head(key: string) { return objects.has(key) ? { etag: objects.get(key) } : null; },
-    async get(key: string) {
-      const body = objects.get(key);
-      return body ? { body, etag: body, httpEtag: '"test"', async json() { return JSON.parse(body); }, writeHttpMetadata() {} } : null;
-    },
-  },
-} as unknown as Env;
-
-beforeAll(async () => {
-  const schema = await readFile(new URL('../../../../packages/db/schema.sql', import.meta.url), 'utf8');
-  await pg.exec(schema.replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;', ''));
-}, 30_000);
-
-beforeEach(async () => {
-  objects.clear();
-  await pg.exec('TRUNCATE organizations CASCADE');
-});
-
-afterAll(() => pg.close());
+import {
+  app, auditPage, bootstrap, env, migration, objects, pg, put, request, writeObject, type Project,
+} from './releaseFixture.js';
 
 // Reconstruct the old schema only in a disposable transaction of the in-memory database.
 async function withLegacySchema(test: (sql: string) => Promise<void>) {
@@ -99,29 +56,6 @@ it('backfills legacy routes only once and enforces unique, safe, non-null delive
   });
 });
 
-interface Project {
-  id: string;
-  slug: string;
-  deliveryKey: string;
-}
-
-function request(path: string, body?: object, token = env.ADMIN_BOOTSTRAP_TOKEN, method?: string) {
-  return app.request('https://api.example.test/api/v1' + path, {
-    method: method ?? (body ? 'POST' : 'GET'),
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: body && JSON.stringify(body),
-  }, env);
-}
-
-async function bootstrap(orgSlug: string, token?: string) {
-  const response = await request('/admin/bootstrap', { orgSlug, projectSlug: 'shop' }, token);
-  expect(response.status).toBe(201);
-  const { project } = await response.json() as { project: Project };
-  expect(project.slug).toBe('shop');
-  expect(project.deliveryKey).toMatch(/^lp-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
-  return project;
-}
-
 function manifestKey(project: Project) {
   return `v1/${project.deliveryKey}/staging/manifest.json`;
 }
@@ -164,16 +98,6 @@ async function rollbackReview(project: Project, target: string, environment = 's
 async function reviewedRollback(project: Project, target: string, environment = 'staging') {
   const { reviewToken } = await rollbackReview(project, target, environment);
   return request(`/projects/${project.id}/releases/${target}/rollback`, { reviewToken });
-}
-
-async function auditPage(project: Project, environment = 'staging', token?: string) {
-  const response = await request(`/projects/${project.id}/releases/audit?env=${environment}`, undefined, token);
-  expect(response.status).toBe(200);
-  expect(response.headers.get('cache-control')).toBe('no-store');
-  return await response.json() as {
-    events: { id: string; action: string; status: string; createdAt: string }[];
-    nextCursor: string | null;
-  };
 }
 
 it('migrates an existing history without inventing publishers or changing original releases', async () => {
@@ -382,6 +306,10 @@ it('rejects an absent or invalid manifest for an audited activation without chan
 it('compares only saved, publishable translations by namespace, key and locale', async () => {
   const project = await bootstrap('alpha');
   const base = `/projects/${project.id}`;
+  const revision = {
+    reviewToken: expect.stringMatching(/^[a-f0-9]{64}$/), pendingRequest: null,
+    defaultLocale: 'ko', activeDefaultLocale: null, experimentCount: 0, experimentsChanged: false,
+  };
   const compare = async (env: string) => {
     const res = await request(base + '/releases/diff?env=' + env);
     expect(res.status).toBe(200);
@@ -393,18 +321,18 @@ it('compares only saved, publishable translations by namespace, key and locale',
     expect(res.status).toBe(200);
     return (await res.json() as { id: string }).id;
   };
-  expect(await compare('staging')).toEqual({ ok: true, env: 'staging', activeVersion: null, changes: [] });
+  expect(await compare('staging')).toEqual({ ...revision, ok: true, env: 'staging', activeVersion: null, changes: [] });
   expect((await request(base + '/releases', { env: 'dev' })).status).toBe(201);
   await edit('common', { ko: '구매', en: 'Shop', ar: 'تسوق' });
   const id = await edit('checkout/buttons', { en: '' });
   expect((await request(base + '/releases', { env: 'staging' })).status).toBe(201);
-  expect(await compare('staging')).toEqual({ ok: true, env: 'staging', activeVersion: 1, changes: [] });
+  expect(await compare('staging')).toEqual({ ...revision, ok: true, env: 'staging', activeVersion: 1, activeDefaultLocale: 'ko', changes: [] });
   await edit('common', { 'zh-Hant': '', en: 'Shop \n', ko: '' });
   expect((await request(base + '/strings/' + id, undefined, undefined, 'DELETE')).status).toBe(200);
   put.mockClear();
   const common = { namespace: 'common', key: 'cart.title' };
   expect(await compare('staging')).toEqual({
-    ok: true, env: 'staging', activeVersion: 1,
+    ...revision, ok: true, env: 'staging', activeVersion: 1, activeDefaultLocale: 'ko',
     changes: [
       { namespace: 'checkout/buttons', key: 'cart.title', locale: 'en', kind: 'removed', before: '', after: null },
       { ...common, locale: 'en', kind: 'changed', before: 'Shop', after: 'Shop \n' },
@@ -419,12 +347,12 @@ it('compares only saved, publishable translations by namespace, key and locale',
     { ...common, locale: 'zh-Hant', kind: 'added', before: null, after: '' },
   ];
   expect(await compare('prod')).toEqual({
-    ok: true, env: 'prod', activeVersion: null, changes: additions, reviewToken: expect.stringMatching(/^[a-f0-9]{64}$/),
+    ...revision, ok: true, env: 'prod', activeVersion: null, changes: additions,
   });
-  expect(await compare('dev')).toEqual({ ok: true, env: 'dev', activeVersion: 1, changes: additions });
+  expect(await compare('dev')).toEqual({ ...revision, ok: true, env: 'dev', activeVersion: 1, activeDefaultLocale: 'ko', changes: additions });
   expect(put).not.toHaveBeenCalled();
   expect((await request(base + '/releases', { env: 'staging' })).status).toBe(201);
-  expect(await compare('staging')).toEqual({ ok: true, env: 'staging', activeVersion: 2, changes: [] });
+  expect(await compare('staging')).toEqual({ ...revision, ok: true, env: 'staging', activeVersion: 2, activeDefaultLocale: 'ko', changes: [] });
 });
 
 async function productionReview(project: Project, token?: string) {
@@ -477,6 +405,9 @@ it('keeps production publishing role checks even with a valid review token', asy
   expect((await request(path, { env: 'prod', reviewToken }, token)).status).toBe(403);
   expect(put).not.toHaveBeenCalled();
   await pg.exec("UPDATE org_members SET role = 'editor'");
+  expect((await request(path, { env: 'prod', reviewToken }, token)).status).toBe(403);
+  expect(put).not.toHaveBeenCalled();
+  await pg.exec("UPDATE org_members SET role = 'admin'");
   await expectReviewRequired(await request(path, { env: 'prod' }, token));
   expect((await request(path, { env: 'prod', reviewToken }, token)).status).toBe(201);
   expect(await productionReview(project, token)).toMatchObject({ activeVersion: 1, changes: [] });
@@ -783,7 +714,7 @@ it('does not leave the DB pointing to a failed rollback after a rejected manifes
   expect((await reviewedRollback(project, first.id)).status).toBe(200);
 });
 
-it('scopes both releases to the same project and environment, requiring editor role to confirm', async () => {
+it('scopes both releases to the same project and environment, requiring admin or owner to confirm', async () => {
   const { token } = await signUserSession({
     userId: crypto.randomUUID(), name: 'Owner', email: 'owner@example.test',
   }, env.AUTH_SESSION_SECRET!);
@@ -819,6 +750,9 @@ it('scopes both releases to the same project and environment, requiring editor r
   expect((await confirm()).status).toBe(403);
   expect(put).not.toHaveBeenCalled();
   await pg.exec("UPDATE org_members SET role = 'editor'");
+  expect((await confirm()).status).toBe(403);
+  expect(put).not.toHaveBeenCalled();
+  await pg.exec("UPDATE org_members SET role = 'admin'");
   expect((await confirm()).status).toBe(200);
 });
 
@@ -874,7 +808,8 @@ it('reports the active release in history and diff even after a deep rollback', 
   expect((await request(path + '/' + first.id + '/rollback', {})).status).toBe(409);
   put.mockClear();
   expect(await (await request(path + '/diff?env=staging')).json()).toEqual({
-    ok: true, env: 'staging', activeVersion: 1,
+    ok: true, env: 'staging', activeVersion: 1, pendingRequest: null, reviewToken: expect.any(String),
+    defaultLocale: 'ko', activeDefaultLocale: 'ko', experimentCount: 0, experimentsChanged: false,
     changes: [{ namespace: 'common', key: 'title', locale: 'ko', kind: 'changed', before: 'One', after: 'Two' }],
   });
   expect(put).not.toHaveBeenCalled();

@@ -155,9 +155,10 @@ export type DeliveryStatus = 'pending' | 'succeeded' | 'failed' | 'superseded';
 
 export interface ReleaseEvent {
   id: string;
-  action: 'publish' | 'rollback';
+  action: 'publish' | 'rollback' | 'request' | 'approve' | 'reject';
+  requestId?: string | null;
   fromVersion: number | null;
-  toVersion: number;
+  toVersion: number | null;
   createdAt: string;
   actor: ReleaseActor;
   notes: string | null;
@@ -170,18 +171,40 @@ interface AuditPage {
   nextCursor: string | null;
 }
 
-function validEvent(event: ReleaseEvent) {
-  if (!event || !event.actor) return false;
-  const { action, actor, fromVersion, toVersion, notes } = event;
-  return typeof event.id === 'string' && !!event.id && (action === 'publish' || action === 'rollback') &&
-    (fromVersion === null ? action === 'publish' : Number.isSafeInteger(fromVersion) && fromVersion > 0 && fromVersion !== toVersion) &&
-    Number.isSafeInteger(toVersion) && toVersion > 0 &&
-    ['pending', 'succeeded', 'failed', 'superseded'].includes(event.status) &&
-    ['user', 'secret', 'admin'].includes(actor.type) &&
+function validActor(actor: ReleaseActor) {
+  return actor && ['user', 'secret', 'admin'].includes(actor.type) &&
     (actor.type === 'admin' ? actor.id === null : typeof actor.id === 'string' && !!actor.id) &&
-    (actor.name === null || typeof actor.name === 'string') &&
+    (actor.name === null || typeof actor.name === 'string');
+}
+
+function validEvent(event: ReleaseEvent) {
+  if (!event || !validActor(event.actor)) return false;
+  const { action, actor, fromVersion, toVersion, notes, requestId, status } = event;
+  const decision = action === 'request' || action === 'approve' || action === 'reject';
+  const linked = typeof requestId === 'string' && !!requestId;
+  return typeof event.id === 'string' && !!event.id && (action === 'publish' || action === 'rollback' || decision) &&
+    (decision ? linked && actor.type === 'user' && (status === 'succeeded' || action === 'request' && status === 'superseded')
+              : (requestId == null || action === 'publish' && linked) && ['pending', 'succeeded', 'failed', 'superseded'].includes(status)) &&
+    (fromVersion === null ? action !== 'rollback' : Number.isSafeInteger(fromVersion) && fromVersion > 0 && fromVersion !== toVersion) &&
+    (action === 'request' || action === 'reject' ? toVersion === null :
+      toVersion !== null && Number.isSafeInteger(toVersion) && toVersion > 0) &&
     (notes === null || typeof notes === 'string') &&
     typeof event.createdAt === 'string' && Number.isFinite(Date.parse(event.createdAt));
+}
+
+export interface PendingRequest {
+  id: string;
+  requestedBy: ReleaseActor & { type: 'user'; id: string };
+  notes: string | null;
+  createdAt: string;
+  stale: boolean;
+}
+
+function validRequest(request: PendingRequest) {
+  return request && typeof request.id === 'string' && !!request.id &&
+    validActor(request.requestedBy) && request.requestedBy.type === 'user' &&
+    typeof request.stale === 'boolean' && typeof request.createdAt === 'string' &&
+    Number.isFinite(Date.parse(request.createdAt)) && (request.notes === null || typeof request.notes === 'string');
 }
 
 export interface ReleaseRecord {
@@ -238,11 +261,18 @@ function validVersion(version: ReleaseVersion) {
     Number.isSafeInteger(version.experimentCount) && version.experimentCount >= 0;
 }
 
-export type ProdReview = ReleaseDiff & { env: 'prod'; reviewToken: string };
-export type PublishInput = { notes?: string } & (
-  | { env: 'prod'; reviewToken: string }
-  | { env: 'staging' | 'dev'; reviewToken?: never }
-);
+export type ReleaseReview = ReleaseDiff & {
+  reviewToken: string;
+  pendingRequest: PendingRequest | null;
+  defaultLocale: string;
+  activeDefaultLocale: string | null;
+  experimentCount: number;
+  experimentsChanged: boolean;
+};
+export type PublishInput =
+  | { env: EnvironmentName; reviewToken: string; requestId: string; notes?: never }
+  | { env: 'prod'; reviewToken: string; notes?: string; requestId?: never }
+  | { env: 'staging' | 'dev'; reviewToken?: never; notes?: string; requestId?: never };
 
 function validChange(c: TranslationChange) {
   if (!c || typeof c.namespace !== 'string' || typeof c.key !== 'string' || typeof c.locale !== 'string') return false;
@@ -511,15 +541,44 @@ export class LingoPulseApiClient {
     return page;
   }
 
-  getReleaseDiff(projectId: string, env: 'prod'): Promise<ProdReview>;
-  getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseDiff>;
-  async getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseDiff> {
-    const result = await this.request<ReleaseDiff & { ok: true }>(
+  async getPendingRequest(projectId: string, env: EnvironmentName) {
+    const res = await this.request<{ ok: true; env: EnvironmentName; request: PendingRequest | null }>(
+      'GET', `/api/v1/projects/${encodeURIComponent(projectId)}/releases/requests?env=${env}`
+    );
+    if (!res?.ok || res.env !== env || (res.request !== null && !validRequest(res.request))) {
+      throw new Error('Invalid pending release request');
+    }
+    return res.request;
+  }
+
+  async requestRelease(projectId: string, env: EnvironmentName, reviewToken: string, notes?: string) {
+    const res = await this.request<{ ok: true; request: PendingRequest }>(
+      'POST', `/api/v1/projects/${encodeURIComponent(projectId)}/releases/requests`,
+      { env, reviewToken, notes: notes?.trim() || undefined }
+    );
+    if (!res?.ok || !validRequest(res.request)) throw new Error('Invalid release request');
+    return res.request;
+  }
+
+  async rejectRelease(projectId: string, requestId: string, notes?: string) {
+    return this.request<{ ok: true }>(
+      'POST', `/api/v1/projects/${encodeURIComponent(projectId)}/releases/requests/${encodeURIComponent(requestId)}/reject`,
+      { notes: notes?.trim() || undefined }
+    );
+  }
+
+  async getReleaseDiff(projectId: string, env: EnvironmentName): Promise<ReleaseReview> {
+    const result = await this.request<ReleaseReview & { ok: true }>(
       'GET',
       `/api/v1/projects/${encodeURIComponent(projectId)}/releases/diff?env=${encodeURIComponent(env)}`
     );
     if (!result?.ok || result.env !== env || !Array.isArray(result.changes) || !result.changes.every(validChange) ||
-        (env === 'prod' && (typeof result.reviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(result.reviewToken))) ||
+        typeof result.reviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(result.reviewToken) ||
+        !result.defaultLocale || typeof result.defaultLocale !== 'string' ||
+        (result.activeDefaultLocale !== null && typeof result.activeDefaultLocale !== 'string') ||
+        !Number.isSafeInteger(result.experimentCount) || result.experimentCount < 0 ||
+        typeof result.experimentsChanged !== 'boolean' ||
+        (result.pendingRequest !== null && !validRequest(result.pendingRequest)) ||
         (result.activeVersion !== null && !Number.isInteger(result.activeVersion))) {
       throw new Error('Invalid release comparison');
     }

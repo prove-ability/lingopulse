@@ -5,7 +5,7 @@ import { useDashboardCopy } from '../lib/dashboardMessages';
 import { Badge, Button } from './ui';
 
 interface Props {
-  action: 'prod' | 'rollback';
+  action: 'prod' | 'rollback' | 'request' | 'approval' | 'reject';
   title: string;
   project: ProjectSummary;
   env: EnvironmentName;
@@ -17,10 +17,11 @@ interface Props {
   onConfirm: () => void;
   onReload?: () => void;
   terminal?: boolean;
+  onReject?: () => void;
 }
 
 export function ReleaseReviewDialog({
-  action, title, project, env, children, busy, blocked, confirm, onDismiss, onConfirm, onReload, terminal,
+  action, title, project, env, children, busy, blocked, confirm, onDismiss, onConfirm, onReload, terminal, onReject,
 }: Props) {
   const { t } = useDashboardCopy();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -52,13 +53,18 @@ export function ReleaseReviewDialog({
         <Button ref={cancel} id={'cancel-' + action} variant="secondary" disabled={busy} onClick={onDismiss}>
           {t('review.cancel')}
         </Button>
+        {onReject && (
+          <Button id="reject-request" variant="danger" disabled={busy} onClick={onReject}>
+            {t('approval.reject')}
+          </Button>
+        )}
         {onReload ? (
           <Button id={'reload-' + action} variant="secondary" disabled={busy} onClick={() => {
             cancel.current?.focus();
             onReload();
           }}>{t('review.reload')}</Button>
         ) : !terminal && (
-          <Button id={'confirm-' + action} disabled={busy || blocked} onClick={onConfirm}>
+          <Button id={'confirm-' + action} variant={action === 'reject' ? 'danger' : 'primary'} disabled={busy || blocked} onClick={onConfirm}>
             {confirm}
           </Button>
         )}

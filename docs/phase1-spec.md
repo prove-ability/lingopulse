@@ -59,6 +59,7 @@ erDiagram
     string_keys ||--o{ translations : localized_as
     environments ||--o{ releases : publishes
     environments ||--o{ release_audit_events : records
+    environments ||--o{ release_requests : reviews
     environments ||--o{ experiments : runs
     experiments ||--o{ experiment_variants : splits
     experiments ||--o{ experiment_daily_stats : aggregates
@@ -139,18 +140,29 @@ erDiagram
 | `POST /api/v1/projects/:id/import/checked` | 편집 권한 세션 / 전체 권한 키 / CLI 쓰기 | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
 | `GET /api/v1/projects/:id/releases/audit?env=prod` | 프로젝트 세션 / 전체 권한 키 | 환경별 감사 로그 최신 20건. 다음 페이지는 같은 환경에서 `cursor`에 직전 응답의 `nextCursor`를 전달 | 1 |
 | `GET /api/v1/projects/:id/releases/diff?env=staging` | 프로젝트 세션 / 전체 권한 키 | 환경별 활성 버전과 저장된 번역의 차이 조회. `env`는 dev, staging, prod 중 하나. 활성 스냅샷이 누락되면 409 | 1 |
-| `POST /api/v1/projects/:id/releases` | 편집 권한 세션 / 전체 권한 키 | prod는 최종 확인한 `reviewToken` 필수. 변수 검증 후 불변 번들 업로드 및 매니페스트 갱신 | 1 |
+| `GET /api/v1/projects/:id/releases/requests?env=prod` | 프로젝트 세션 / 전체 권한 키 | 대기 중인 요청과 재검토 필요 여부 조회 | 1 |
+| `POST /api/v1/projects/:id/releases/requests` | 편집자 세션 | `env`, `reviewToken`, 선택 입력인 `notes`로 요청 | 1 |
+| `POST /api/v1/projects/:id/releases/requests/:requestId/reject` | 소유자·관리자 세션 | `{}` 또는 `notes`에 반려 사유를 담아 전달 | 1 |
+| `POST /api/v1/projects/:id/releases` | 소유자·관리자 세션 / 직접 배포 시 전체 권한 키 | 승인 배포는 모든 환경에서 `requestId`와 `reviewToken` 필수. 직접 배포는 prod에서 검토 토큰 필수 | 1 |
 | `GET /api/v1/projects/:id/releases/compare?env=prod&from=:from&to=:rid` | 프로젝트 세션 / 전체 권한 키 | 같은 환경의 릴리스 UUID 두 개를 비교. `from=active`로 현재 버전과 비교한 경우에만 롤백용 `reviewToken` 반환 | 1 |
-| `POST /api/v1/projects/:id/releases/:rid/rollback` | 편집 권한 세션 / 전체 권한 키 | 모든 환경에서 롤백 검토용 `reviewToken` 필수. 검토한 활성 버전과 일치할 때만 선택한 릴리스로 전환 | 1 |
+| `POST /api/v1/projects/:id/releases/:rid/rollback` | 소유자·관리자 세션 / 전체 권한 키 | 모든 환경에서 롤백 검토용 `reviewToken` 필수. 검토한 활성 버전과 일치할 때만 선택한 릴리스로 전환 | 1 |
 | `POST /api/v1/edit-sessions` | 세션 | 인컨텍스트 편집용 단기 서명 토큰(TTL 30m) 발급 | 3 |
 | `POST /api/v1/ai/translate` | 세션 | 변경분 배치 AI 맥락 번역 (용어집/말투 주입 + 캐싱) | 2 |
+
+### 배포 요청과 승인
+
+1. 편집자는 dev, staging, prod 중 환경을 선택하고 저장한 초안과 현재 배포본을 비교합니다. 요청 시 변경 내역과 필수 변수를 검증합니다. 요청만으로 배포본이나 CDN은 바뀌지 않습니다.
+2. 다른 계정의 소유자나 관리자가 같은 환경에서 **배포 요청 검토**를 선택합니다. 요청자와 메모, 추가·수정·삭제 내역, 기본 언어, A/B 실험 변경 여부를 확인하고 **승인 후 배포** 또는 **반려**를 선택합니다. 승인은 원래 요청의 메모를 유지합니다. 자신의 요청을 승인하거나 반려할 수 없습니다.
+3. 환경마다 한 건만 대기할 수 있습니다. 대기 중에는 전체 권한 키를 포함한 직접 배포를 409 `REQUEST_PENDING`으로 차단합니다. 요청·결정에는 로그인 세션이 필요합니다. 편집자는 직접 배포하거나 롤백할 수 없습니다.
+4. 서버는 배포 직전에 요청 ID, 검토한 버전과 현재 권한을 다시 확인합니다. 초안·기본 언어·활성 배포본·실행 중인 실험이 달라졌거나 요청자가 편집 권한을 잃으면 승인할 수 없습니다. 편집자가 새 요청으로 대체하거나 검토자가 반려합니다. 중복 요청과 오래된 확인은 자동으로 재시도하지 않습니다.
+5. 기존 DB에는 [마이그레이션 003](../packages/db/migrations/003-release-audit.sql) 다음에 [마이그레이션 004](../packages/db/migrations/004-release-approvals.sql)를 적용합니다. 요청과 결정은 `release_requests`에 저장합니다. 감사 로그는 `requestId`로 요청·결정·실행을 연결합니다. 승인과 활성화는 하나의 DB 작업이며 실제 CDN 전송 결과는 별도로 확인합니다.
 
 ### 배포 감사 로그
 
 - 프로젝트의 해당 환경에서 배포와 롤백 실행 시각, 실행자, 전환 전후 버전, 메모, CDN 반영 결과를 최신순으로 조회합니다. 프로젝트 구성원과 전체 권한 키가 조회할 수 있습니다. CLI 키에는 허용하지 않습니다.
 - 배포와 롤백 요청에 선택 필드 `notes`를 보낼 수 있습니다. 최대 500 UTF-16 코드 단위이며 앞뒤 공백을 제거합니다. 배포 메모는 Slack이 연결된 경우 평문으로 전송됩니다. 롤백 사유는 해당 실행 건에만 남습니다.
 - 실행자는 서버에서 인증한 사용자 이름과 ID, Secret Key의 내부 ID 또는 시스템 관리자 구분으로 기록합니다. 사용자 ID는 기존 배포 테이블의 `published_by`에도 저장합니다. 롤백해도 원래 배포자의 기록과 메모는 유지합니다. 기존 DB에는 [마이그레이션 003](../packages/db/migrations/003-release-audit.sql)을 먼저 적용합니다. 이전 실행 이력은 소급 생성하지 않습니다.
-- 활성 버전을 변경하는 SQL 문에서 `pending`으로 기록합니다. 매니페스트가 저장되면 `succeeded`, 저장 실패 시 `failed`, 다른 작업으로 대체되면 `superseded`로 표시합니다. 확인 취소와 활성화 전 거절은 기록하지 않습니다. DB와 R2 사이에서 작업이 중단되면 결과가 미확인 상태로 남을 수 있습니다. `DELIVERY_UNCONFIRMED` 응답은 재시도 전에 활성 버전과 R2 매니페스트의 일치 여부를 확인해야 한다는 뜻입니다.
+- 활성 버전을 변경하는 SQL 문에서 `pending`으로 기록합니다. 매니페스트가 저장되면 `succeeded`, 저장 실패 시 `failed`, 다른 작업으로 대체되면 `superseded`로 표시합니다. 명시적인 반려와 반려 사유는 기록합니다. 창을 닫거나 유효성 검증에서 차단된 경우 실행 기록을 만들지 않습니다. DB와 R2 사이에서 작업이 중단되면 결과가 미확인 상태로 남을 수 있습니다. `DELIVERY_UNCONFIRMED` 응답은 재시도 전에 활성 버전과 R2 매니페스트의 일치 여부를 확인해야 한다는 뜻입니다.
 
 ### 배포 이력 비교와 롤백
 
@@ -162,7 +174,7 @@ erDiagram
 ### prod 배포 직전 확인
 
 1. `GET /api/v1/projects/:id/releases/diff?env=prod`에서 `activeVersion`, `changes`, `reviewToken`을 받습니다. 배포 대상은 검색 조건과 관계없이 저장된 번역 전체입니다. 네임스페이스·키·언어마다 한 건으로 집계하고 삭제할 항목은 키와 언어를 따로 표시합니다. A/B 실험은 이 번역 비교에 포함되지 않습니다.
-2. 검토 후 `POST /api/v1/projects/:id/releases`에 `{"env":"prod","reviewToken":"<조회한 값>"}`을 보냅니다. 기존 직접 호출도 이 절차가 필요합니다. 토큰은 검토한 데이터의 버전을 식별하며 배포 권한을 부여하지 않습니다. dev와 staging은 기존 호출을 유지합니다.
+2. 검토 후 `POST /api/v1/projects/:id/releases`에 `{"env":"prod","reviewToken":"<조회한 값>"}`을 보냅니다. 기존 직접 호출도 이 절차가 필요합니다. 토큰은 검토한 데이터의 버전을 식별하며 배포 권한을 부여하지 않습니다. dev와 staging의 직접 배포는 기존 요청 형식을 유지합니다. 모든 환경에서 대기 요청이 없어야 직접 배포할 수 있습니다.
 3. 검토 값이 누락되거나 저장된 번역·변수·기본 언어·활성 버전이 바뀌면 HTTP 409와 `details.code = REVIEW_REQUIRED`를 반환합니다. 자동 재시도하지 않고 최신 내용을 다시 확인합니다. 번들 업로드 도중 변경되면 새 릴리스와 매니페스트를 반영하지 않습니다. 이때 업로드된 불변 번들은 참조되지 않은 채 남을 수 있습니다. 필수 변수 누락은 기존처럼 HTTP 422로 차단합니다.
 
 ### CLI 키 발급과 전환

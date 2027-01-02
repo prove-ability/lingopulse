@@ -58,6 +58,7 @@ interface SettingsTabProps extends HistoryActions {
   members: OrgMemberRecord[];
   busy: boolean;
   revision: number;
+  canManage: boolean;
   onCreateKey: (input: Pick<ApiKeyRecord, 'name' | 'keyType'>) => Promise<IssuedKey>;
   onRevokeKey: (keyId: string) => Promise<void>;
   onInviteMember: (input: {
@@ -90,6 +91,7 @@ export function SettingsTab({
   client,
   revision,
   canRollback,
+  canManage,
   onRollback,
   onRefresh,
   onCreateKey,
@@ -170,7 +172,7 @@ export function SettingsTab({
 
   async function handleCreateKey(e: FormEvent) {
     e.preventDefault();
-    if (busy || !keyName.trim()) return;
+    if (!canManage || busy || !keyName.trim()) return;
     setFreshKey(null);
     setKeyNotice(null);
     try {
@@ -183,6 +185,7 @@ export function SettingsTab({
   }
 
   async function handleRevokeKey(id: string) {
+    if (!canManage) return;
     setKeyNotice(null);
     try {
       await onRevokeKey(id);
@@ -195,7 +198,7 @@ export function SettingsTab({
 
   async function handleInvite(e: FormEvent) {
     e.preventDefault();
-    if (!inviteEmail.trim()) return;
+    if (!canManage || !inviteEmail.trim()) return;
     await onInviteMember({ email: inviteEmail.trim(), role: inviteRole });
     setInviteEmail('');
   }
@@ -386,7 +389,7 @@ export function SettingsTab({
             </>
           }
         />
-        <form onSubmit={handleInvite} className="mt-4 flex flex-wrap gap-2">
+        {canManage && <form onSubmit={handleInvite} className="mt-4 flex flex-wrap gap-2">
           <Input
             type="email"
             aria-label={t('settings.email')}
@@ -409,7 +412,7 @@ export function SettingsTab({
           <Button type="submit" variant="success" size="sm" disabled={busy}>
             {t('settings.invite')}
           </Button>
-        </form>
+        </form>}
 
         <div className="mt-4 space-y-2">
           {members.map((m) => (
@@ -423,7 +426,7 @@ export function SettingsTab({
                   {labels[m.role]}
                 </Badge>
               </div>
-              {m.role !== 'owner' && (
+              {canManage && m.role !== 'owner' && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Select
                     aria-label={`${t('settings.role')} · ${m.email}`}
@@ -474,7 +477,7 @@ export function SettingsTab({
           <p>{t('settings.cliScope')}</p>
           <p>{t('settings.cliStorage')}</p>
         </div>
-        <form method="post" aria-labelledby={keyFormId} onSubmit={handleCreateKey} className="mt-4 flex flex-wrap items-end gap-3">
+        {canManage && <form method="post" aria-labelledby={keyFormId} onSubmit={handleCreateKey} className="mt-4 flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1 basis-48">
             <label className="mb-1 block text-xs font-medium" htmlFor={`${keyFormId}-name`}>
               {t('settings.keyName')} *
@@ -511,7 +514,7 @@ export function SettingsTab({
           <Button type="submit" className="min-h-12" disabled={busy}>
             {t('settings.createKey')}
           </Button>
-        </form>
+        </form>}
 
         <p id={`${keyFormId}-scope`} role="status" className="text-xs font-medium [&:not(:empty)]:mt-2">
           {keyType === 'secret' && t('settings.secretScope')}
@@ -548,7 +551,7 @@ export function SettingsTab({
                 size="xs"
                 variant="danger"
                 className="min-h-12"
-                disabled={busy}
+                disabled={busy || !canManage}
                 aria-label={`${t('settings.revoke')} · ${k.name} · ${keyLabels[k.keyType]} · ${k.keyPrefix}`}
                 onClick={() => void handleRevokeKey(k.id)}
               >
