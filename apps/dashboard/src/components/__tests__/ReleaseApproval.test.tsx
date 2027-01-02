@@ -68,6 +68,25 @@ describe('release controls', () => {
 });
 
 describe('release approval display', () => {
+  it('shows all proposed locales and both variants in the reviewed revision', () => {
+    const review = { ...diff, experimentCount: 1, experiments: [{
+      id: 'exp', namespace: 'shop', stringKey: 'cta', trafficPercent: 60,
+      variants: [
+        { key: 'control', weight: 50, messages: { en: 'Shop <img>', ar: 'تسوق' } },
+        { key: 'treatment', weight: 50, messages: { en: 'Buy {name}', ar: 'اشتر' } },
+      ],
+    }] };
+    const html = renderToStaticMarkup(
+      <CopyProvider project="test" publishableKey="pk_test" locale="en" defaultLocale="en"
+        fallback={APP_COPY} namespaces={['dashboard']} seenSampleRate={0}>
+        <PublishSummary review={review} expanded />
+      </CopyProvider>
+    );
+    for (const label of ['id="release-experiments"', 'shop:cta', '60%', 'control', 'treatment',
+      'Shop &lt;img&gt;', 'Buy {name}', 'lang="ar" dir="rtl"', 'تسوق', 'اشتر']) expect(html).toContain(label);
+    expect(html).not.toContain(diff.reviewToken);
+  });
+
   it.each([
     ['en', 'Awaiting approval', 'Release requested', 'Approved', 'Rejected', 'Reason for rejection'],
     ['ko', '승인 대기', '배포 요청', '승인', '반려', '반려 사유'],

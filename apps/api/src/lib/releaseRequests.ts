@@ -11,7 +11,8 @@ export function releaseInputs(projectId: string, env: EnvironmentName, lock = fa
   return sql`
     scope AS (
       SELECT e.project_id, e.id AS environment_id, e.name AS env_name,
-             e.active_release_id, e.xmin::text AS activation, p.delivery_key, p.default_locale
+             e.active_release_id, e.xmin::text AS activation, p.delivery_key, p.default_locale,
+             to_jsonb(p.supported_locales) AS supported_locales
       FROM environments e
       JOIN projects p ON p.id = e.project_id
       WHERE e.project_id = ${projectId} AND e.name = ${env}
@@ -51,12 +52,15 @@ export function releaseInputs(projectId: string, env: EnvironmentName, lock = fa
     ), config AS (
       SELECT COALESCE(jsonb_agg(to_jsonb(running) - 'ord' ORDER BY ord, id), '[]') AS experiments FROM running
     ), revision AS (
-      SELECT s.*, encode(sha256(convert_to(jsonb_build_array(
+      -- Enabled languages are a QA input for active experiments. Preserve
+      -- existing tokens for projects without any running experiments.
+      SELECT s.*, encode(sha256(convert_to((jsonb_build_array(
         project_id, environment_id, env_name, active_release_id, delivery_key, default_locale,
         (SELECT items FROM ordered_draft), (SELECT experiments FROM config),
         (SELECT a.id FROM release_audit_events a WHERE a.environment_id = s.environment_id
           ORDER BY a.created_at DESC, a.id DESC LIMIT 1)
-      )::text, 'UTF8')), 'hex') AS token
+      ) || CASE WHEN (SELECT experiments FROM config) = '[]'::jsonb THEN '[]'::jsonb
+                ELSE jsonb_build_array(supported_locales) END)::text, 'UTF8')), 'hex') AS token
       FROM scope s
     )
   `;

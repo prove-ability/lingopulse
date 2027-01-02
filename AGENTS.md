@@ -8,7 +8,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 - **API (Cloudflare Workers):** https://lingopulse-api.proveailab.dev
 - **Edge CDN (Cloudflare R2):** https://lingopulse-cdn.proveailab.dev
 - **Repository:** https://github.com/prove-ability/lingopulse (`main` branch)
-- **npm SDKs (`v0.2.0`, MIT):**
+- **npm SDKs (MIT, release group `v0.2.1`):**
   - `@lingopulse/core`
   - `@lingopulse/react`
   - `@lingopulse/i18next-adapter`
@@ -66,7 +66,7 @@ This repository is **LingoPulse**, an open-source dynamic i18n OTA delivery, tra
 
 ### Already Completed
 - Full MVP deployed (Cloudflare Workers API, R2 CDN, Neon Postgres, Cloudflare Workers static dashboard).
-- SDK `v0.2.0` published to npm (`@lingopulse/core`, `@lingopulse/react`, `@lingopulse/i18next-adapter`).
+- SDK `v0.2.1` groups cache recovery with locale-aware experiments. Verify all three npm packages and the `sdk-v0.2.1` release before announcing availability. Preserve the [0.2.0 cache upgrade path](./packages/core/README.md#upgrading-from-020) and validate variables on every experiment variant against the current source.
 - CLI 0.3.2 supports `--version`, `-v`, `version` and `help` before setup. It shares source-aware placeholder QA with the checker and API. `init` creates only the config. `push` and `pull` sync editable translations. Publishing is a separate dashboard action.
 - 32 regional locale presets, SEO/OG/favicons/webmanifest, accessibility improvements, Husky pre-push hook, and TypeScript `7.1.2` upgrade all merged on `main`.
 

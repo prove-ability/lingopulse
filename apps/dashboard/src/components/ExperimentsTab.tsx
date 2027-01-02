@@ -1,13 +1,17 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
+import { getLocaleDirection } from '@lingopulse/core';
+import { experimentDraft } from '../lib/experimentCopy';
+import { VariantMessages } from './ExperimentReview';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import type { EnvironmentName } from '@lingopulse/core';
 import type { ExperimentRecord, StringItem } from '../lib/api';
 import { InfoTooltip } from './InfoTooltip';
-import { Badge, Banner, Button, Card, CardHeader, Input, Select } from './ui';
+import { Badge, Banner, Button, Card, CardHeader, Input, Select, TextArea } from './ui';
 
 interface ExperimentsTabProps {
   env: EnvironmentName;
   defaultLocale: string;
+  locales: string[];
   strings: StringItem[];
   experiments: ExperimentRecord[];
   busy: boolean;
@@ -23,7 +27,7 @@ interface ExperimentsTabProps {
       messages: Record<string, string>;
       isControl: boolean;
     }>;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onStatusChange: (
     expId: string,
     status: 'draft' | 'running' | 'paused' | 'completed'
@@ -54,6 +58,7 @@ const EXPERIMENT_LABELS = {
 export function ExperimentsTab({
   env,
   defaultLocale,
+  locales,
   strings,
   experiments,
   busy,
@@ -68,37 +73,43 @@ export function ExperimentsTab({
   const name = draftName ?? t('exp.sampleName');
   const [trafficPercent, setTrafficPercent] = useState(100);
   const [minSample, setMinSample] = useState(500);
-  const [controlCopy, setControlCopy] = useState('');
-  const [treatmentCopy, setTreatmentCopy] = useState('');
+  const prefix = useId();
+  const [selected, setSelected] = useState([defaultLocale]);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const item = strings.find(s => s.id === stringKeyId) ?? strings[0];
+  const choices = [...new Set([defaultLocale, ...locales])];
+  const targets = choices.filter(code => selected.includes(code));
+  const draft = item && experimentDraft(item, defaultLocale, targets, edits);
 
-  async function handleSubmit(e: FormEvent) {
+  function clearInputs() {
+    setEdits({});
+    setTouched({});
+    setSubmitted(false);
+  }
+
+  // A refresh can load the first key or remove the selected one. Never attach
+  // edits to a different key just because it is now first in the list.
+  if (stringKeyId !== (item?.id ?? '')) {
+    setStringKeyId(item?.id ?? '');
+    clearInputs();
+  }
+
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const chosenId = stringKeyId || strings[0]?.id;
-    if (!chosenId || !name.trim() || !controlCopy.trim() || !treatmentCopy.trim()) return;
-
-    await onCreate({
-      env,
-      stringKeyId: chosenId,
-      name: name.trim(),
-      trafficPercent,
-      minSamplePerVariant: minSample,
-      variants: [
-        {
-          variantKey: 'control',
-          weight: 50,
-          messages: { [defaultLocale]: controlCopy.trim() },
-          isControl: true,
-        },
-        {
-          variantKey: 'treatment',
-          weight: 50,
-          messages: { [defaultLocale]: treatmentCopy.trim() },
-          isControl: false,
-        },
-      ],
+    if (busy || !item || !draft?.source.trim() || !targets.length || !name.trim()) return;
+    setSubmitted(true);
+    if (draft.invalid) {
+      const field = e.currentTarget.elements.namedItem(draft.invalid.name);
+      if (field instanceof HTMLTextAreaElement) field.focus();
+      return;
+    }
+    const saved = await onCreate({
+      env, stringKeyId: item.id, name: name.trim(), trafficPercent,
+      minSamplePerVariant: minSample, variants: draft.payload,
     });
-    setControlCopy('');
-    setTreatmentCopy('');
+    if (saved) clearInputs();
   }
 
   return (
@@ -114,21 +125,20 @@ export function ExperimentsTab({
           description={t('exp.desc')}
         />
 
-        {strings.length === 0 ? (
+        {!item || !draft ? (
           <p className="mt-4 text-sm text-warning">
             {t('exp.addFirst')}
           </p>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-4 grid gap-2.5 sm:grid-cols-12">
+          <form id="experiment-form" onSubmit={handleSubmit} className="mt-4 grid gap-3 sm:grid-cols-12">
             <Select
+              name="stringKeyId"
               aria-label={t('exp.key')}
-              value={stringKeyId || strings[0]?.id}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setStringKeyId(nextId);
-                const found = strings.find((s) => s.id === nextId);
-                const existing = found?.translations[defaultLocale]?.value ?? '';
-                if (existing) setControlCopy(existing);
+              value={item.id}
+              disabled={busy}
+              onChange={e => {
+                setStringKeyId(e.target.value);
+                clearInputs();
               }}
               className="font-mono text-xs sm:col-span-4"
             >
@@ -139,7 +149,9 @@ export function ExperimentsTab({
               ))}
             </Select>
             <Input
+              name="name"
               value={name}
+              disabled={busy}
               onChange={(e) => setName(e.target.value)}
               aria-label={t('exp.name')}
               placeholder={t('exp.name')}
@@ -150,6 +162,7 @@ export function ExperimentsTab({
               type="number"
               min={1}
               max={100}
+              disabled={busy}
               value={trafficPercent}
               onChange={(e) => setTrafficPercent(Number(e.target.value))}
               aria-label={t('exp.traffic')}
@@ -158,32 +171,79 @@ export function ExperimentsTab({
             <Input
               type="number"
               min={10}
+              disabled={busy}
               value={minSample}
               onChange={(e) => setMinSample(Number(e.target.value))}
               aria-label={t('exp.min')}
               className="text-xs sm:col-span-2"
             />
-            <Input
-              lang={defaultLocale}
-              value={controlCopy}
-              onChange={(e) => setControlCopy(e.target.value)}
-              aria-label={t('exp.control', { locale: defaultLocale })}
-              placeholder={t('exp.control', { locale: defaultLocale })}
-              className="text-xs sm:col-span-5"
-              required
-            />
-            <Input
-              lang={defaultLocale}
-              value={treatmentCopy}
-              onChange={(e) => setTreatmentCopy(e.target.value)}
-              aria-label={t('exp.treatment', { locale: defaultLocale })}
-              placeholder={t('exp.treatment', { locale: defaultLocale })}
-              className="text-xs sm:col-span-5"
-              required
-            />
-            <Button type="submit" size="sm" disabled={busy} className="sm:col-span-2">
-              {t('exp.create')}
-            </Button>
+            <fieldset className="min-w-0 space-y-2 sm:col-span-12" disabled={busy} aria-describedby={`${prefix}-scope`}>
+              <legend className="text-sm font-medium">{t('exp.locales')}</legend>
+              <p id={`${prefix}-scope`} className="text-xs text-ink-muted">{t('exp.scope')}</p>
+              <div className="flex flex-wrap gap-2">
+                {choices.map(code => (
+                  <label key={code} className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2 font-mono text-xs">
+                    <input
+                      type="checkbox"
+                      name="locales"
+                      value={code}
+                      className="size-4 accent-brand"
+                      checked={targets.includes(code)}
+                      onChange={e => {
+                        const checked = e.target.checked;
+                        setSubmitted(false);
+                        setSelected(prev => checked ? [...prev, code] : prev.filter(item => item !== code));
+                      }}
+                    />
+                    {code}
+                  </label>
+                ))}
+              </div>
+              {!targets.length && <p role="status" className="text-xs text-warning">{t('exp.selectLocale')}</p>}
+              {!draft.source.trim() && <p role="status" className="text-xs text-warning">{t('exp.source')}</p>}
+              {!!draft.required.length && (
+                <p id={`${prefix}-vars`} className="text-xs text-ink-muted [overflow-wrap:anywhere]">
+                  {t('exp.required', { vars: draft.required.join(', ') })}
+                </p>
+              )}
+            </fieldset>
+            {draft.rows.map(({ locale: code, fields }) => (
+              <fieldset key={code} disabled={busy} className="grid min-w-0 gap-3 rounded-lg border border-line p-3 sm:col-span-12 sm:grid-cols-2">
+                <legend className="px-1 font-mono text-sm font-medium text-brand">{code}</legend>
+                {fields.map(field => {
+                  const id = `${prefix}-${field.name}`;
+                  const invalid = (submitted || !!touched[field.name]) && field.invalid;
+                  return (
+                    <div key={field.variant} className="min-w-0 space-y-1.5">
+                      <label htmlFor={id} className="block text-xs font-medium">{t(`exp.${field.variant}`, { locale: code })}</label>
+                      <TextArea
+                        id={id} name={field.name} rows={2} lang={code} dir={getLocaleDirection(code)}
+                        required value={field.value}
+                        aria-invalid={invalid}
+                        aria-describedby={invalid ? `${id}-error` : draft.required.length ? `${prefix}-vars` : undefined}
+                        className={invalid ? 'border-danger' : ''}
+                        onBlur={() => setTouched(old => ({ ...old, [field.name]: true }))}
+                        onInvalid={() => setSubmitted(true)}
+                        onChange={e => {
+                          const value = e.target.value;
+                          setEdits(old => ({ ...old, [field.name]: value }));
+                        }}
+                      />
+                      {invalid && (
+                        <p role="alert" id={`${id}-error`} className="text-xs text-danger [overflow-wrap:anywhere]">
+                          {field.value.trim() ? t('exp.missing', { vars: field.missing.join(', ') }) : t('exp.emptyCopy')}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </fieldset>
+            ))}
+            <div className="flex justify-end sm:col-span-12">
+              <Button type="submit" size="sm" disabled={busy || !targets.length || !draft.source.trim() || !name.trim()}>
+                {t('exp.create')}
+              </Button>
+            </div>
           </form>
         )}
       </Card>
@@ -195,7 +255,7 @@ export function ExperimentsTab({
           </Card>
         ) : (
           experiments.map((exp) => (
-            <Card key={exp.id} className="space-y-4">
+            <Card key={exp.id} data-experiment-id={exp.id} className="space-y-4 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
@@ -251,7 +311,7 @@ export function ExperimentsTab({
                   <thead className="border-b border-line bg-elevated text-ink-muted">
                     <tr>
                       <th scope="col" className="px-3 py-2 font-medium">{t('exp.variant')}</th>
-                      <th scope="col" className="px-3 py-2 font-medium">{t('exp.copy', { defaultLocale })}</th>
+                      <th scope="col" className="px-3 py-2 font-medium">{t('exp.copy')}</th>
                       <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.exposures')}</th>
                       <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.conversions')}</th>
                       <th scope="col" className="px-3 py-2 text-right font-medium">{t('exp.rate')}</th>
@@ -277,7 +337,7 @@ export function ExperimentsTab({
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-ink">
-                            {v.messages[defaultLocale] ?? Object.values(v.messages)[0] ?? '-'}
+                            <VariantMessages messages={v.messages} />
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono">{st?.exposures ?? 0}</td>
                           <td className="px-3 py-2.5 text-right font-mono">

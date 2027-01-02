@@ -107,8 +107,10 @@ it('defers experiment metadata and the manifest default locale alongside next-lo
   await client.load();
   expect(client.t('title')).toBe('Bundled');
   const restored = boot('next-load');
-  restored.setLocale('fr');
   expect(restored.t('title')).toBe('Variant');
+  restored.setLocale('fr');
+  // The regular copy falls back to en. Its experiment only targets English.
+  expect(restored.t('title')).toBe('First');
 });
 
 it('does not restore a superseded v2 response from a second instance after rollback', async () => {

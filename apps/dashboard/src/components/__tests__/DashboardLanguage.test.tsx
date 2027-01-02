@@ -80,7 +80,7 @@ function Screens({ deliveryKey }: { deliveryKey?: string }) {
         onLaunchInContext={noRequest} onUpdateIssueStatus={noRequest}
       />
       <ExperimentsTab
-        busy={false} env="staging" defaultLocale="en" strings={[item]} experiments={[]}
+        {...common} env="staging" defaultLocale="en" strings={[item]} experiments={[]}
         onCreate={noRequest} onStatusChange={noRequest} onPromote={noRequest}
       />
       <GlossaryTab
@@ -111,6 +111,17 @@ function render(locale: string, deliveryKey?: string) {
 }
 
 describe('LingoPulse project dashboard', () => {
+  it.each(['en', 'ko', 'zh-Hans', 'zh-Hant'])('starts with only the default A/B locale and explains required variables in %s', locale => {
+    const form = render(locale).match(/<form id="experiment-form".*?<\/form>/s)?.[0] ?? '';
+    expect(form).toContain(APP_COPY[locale]!.dashboard!['exp.scope']!);
+    expect(form).toContain('{name}');
+    expect(form).toMatch(/<input(?=[^>]*checked="")[^>]*value="en"/);
+    expect(form).toMatch(/<input(?![^>]*checked="")[^>]*value="ar"/);
+    expect(form).toMatch(/<textarea[^>]*name="control.en"[^>]*>Welcome<\/textarea>/);
+    expect(form).toContain('name="treatment.en"');
+    expect(form).not.toMatch(/name="(control|treatment).ar"|aria-invalid="true"/);
+  });
+
   it.each([
     ['en', 'CLI read', 'CLI write', 'Revoke', 'Neither can publish'],
     ['ko', 'CLI 읽기', 'CLI 쓰기', '폐기', '배포, 롤백'],

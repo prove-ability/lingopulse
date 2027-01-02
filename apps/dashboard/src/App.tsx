@@ -4,6 +4,7 @@ import { APP_COPY, uiError, useDashboardCopy } from './lib/dashboardMessages';
 import type { EnvironmentName } from '@lingopulse/core';
 import { ConnectPanel } from './components/ConnectPanel';
 import { ExperimentsTab } from './components/ExperimentsTab';
+import { experimentError } from './lib/experimentCopy';
 import { GlossaryTab } from './components/GlossaryTab';
 import { LandingView } from './components/LandingView';
 import { LegalView, type LegalDocKind } from './components/LegalView';
@@ -643,7 +644,7 @@ function ProjectWorkspace({
         kind: 'err',
         text: deliveryUnconfirmed(err) ? t('audit.delivery')
           : conflict ? t('approval.changed')
-          : err instanceof LingoPulseApiError && err.status === 422 ? t('app.blocked')
+          : err instanceof LingoPulseApiError && err.status === 422 ? experimentError(err, t) ?? t('app.blocked')
           : uiError(err, locale, t(direct ? 'app.publishFailed' : 'approval.failed')),
       });
       // A decision may have reached the server. Refresh only, never replay.
@@ -1022,8 +1023,10 @@ function ProjectWorkspace({
 
         {activeTab === 'experiments' && (
           <ExperimentsTab
+            key={env}
             env={env}
             defaultLocale={selectedProject.defaultLocale}
+            locales={selectedProject.supportedLocales}
             strings={strings}
             experiments={experiments}
             busy={busy}
@@ -1033,6 +1036,10 @@ function ProjectWorkspace({
                 await client.createExperiment(selectedProject.id, input);
                 setBanner({ kind: 'ok', text: t('app.created', { name: input.name }) });
                 await refreshProjectData(selectedProject.id, env);
+                return true;
+              } catch (err) {
+                setBanner({ kind: 'err', text: experimentError(err, t) ?? uiError(err, locale, t('exp.failed')) });
+                return false;
               } finally {
                 setBusy(false);
               }
@@ -1046,6 +1053,8 @@ function ProjectWorkspace({
                   text: t('app.status', { status, env }),
                 });
                 await refreshProjectData(selectedProject.id, env);
+              } catch (err) {
+                setBanner({ kind: 'err', text: experimentError(err, t) ?? uiError(err, locale, t('exp.failed')) });
               } finally {
                 setBusy(false);
               }
@@ -1059,6 +1068,8 @@ function ProjectWorkspace({
                   text: t('app.promoted', { key: variantKey, env }),
                 });
                 await refreshProjectData(selectedProject.id, env);
+              } catch (err) {
+                setBanner({ kind: 'err', text: experimentError(err, t) ?? uiError(err, locale, t('exp.failed')) });
               } finally {
                 setBusy(false);
               }

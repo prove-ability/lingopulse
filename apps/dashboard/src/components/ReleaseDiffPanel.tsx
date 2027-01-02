@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getLocaleDirection, type EnvironmentName } from '@lingopulse/core';
-import type { LingoPulseApiClient, ReleaseDiff, TranslationChange, VersionComparison } from '../lib/api';
+import type { LingoPulseApiClient, ReleaseDiff, ReleaseReview, TranslationChange, VersionComparison } from '../lib/api';
+import { ExperimentReview } from './ExperimentReview';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { Badge, Button, Card, Input, Select } from './ui';
 
@@ -18,7 +19,7 @@ interface PanelProps {
 // response must never populate another environment or a newer saved revision.
 export function ReleaseDiffPanel({ client, projectId, env, activeVersion, onRefresh, onCompared, busy }: PanelProps) {
   const { t } = useDashboardCopy();
-  const [result, setResult] = useState<ReleaseDiff | 'failed' | 'stale' | null>(null);
+  const [result, setResult] = useState<ReleaseReview | 'failed' | 'stale' | null>(null);
   useEffect(() => {
     let cancelled = false;
     void client.getReleaseDiff(projectId, env).then(diff => {
@@ -49,7 +50,10 @@ export function ReleaseDiffPanel({ client, projectId, env, activeVersion, onRefr
           <Button variant="secondary" size="sm" disabled={busy} onClick={onRefresh}>{t('app.refresh')}</Button>
         </div>
       ) : (
-        <ReleaseChanges diff={result} />
+        <>
+          <ExperimentReview review={result} id="diff-experiments" />
+          <ReleaseChanges diff={result} />
+        </>
       )}
     </Card>
   );

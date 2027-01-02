@@ -115,6 +115,24 @@ See the [CLI compatibility note](./packages/cli/README.md#placeholder-qa).
 
 ---
 
+### Target an A/B test by locale
+
+Choose one or more project locales under Experiments. Supply both variants in
+every selected locale, including the variables required by the source. A
+Korean-only test leaves English readers on their regular translations. Regional
+matches such as `en-GB` → `en` still work. Unsupported locales contribute no
+experiment exposures or conversions.
+
+Publish the environment after starting or pausing an experiment. Inspect each
+language in the release review. The API rechecks the current source on start,
+winner promotion and release, including approved releases. Fix a rejected draft
+or pause a legacy experiment that fails validation before publishing again.
+The i18next backend serves regular translations. Use Core or React for A/B
+assignment.
+
+Upgrading from 0.2.0? See the [cache migration guide](./packages/core/README.md#upgrading-from-020).
+Update the SDK in the consuming app and redeploy it to receive these fixes.
+
 ## Architecture
 
 - **SDKs (`packages/core`, `packages/react`, `packages/i18next-adapter`):** Dual ESM + CJS builds via `tsup`, Node 18+ compatible, zero runtime dependencies in `@lingopulse/core`, `'use client'` banner preserved for Next.js RSC.

@@ -1,5 +1,6 @@
 import { pickExperimentVariant } from './bucket.js';
 import { interpolate } from './interpolate.js';
+import { missingPlaceholders } from './qa.js';
 import {
   getLocaleDirection,
   getLocaleFallbackChain,
@@ -16,7 +17,6 @@ import type {
   FallbackTree,
   LingoPulseOptions,
   Manifest,
-  MessageMap,
   ResolvedTranslation,
   TelemetryEvent,
 } from './types.js';
@@ -26,6 +26,23 @@ const DEFAULT_API_BASE = 'https://lingopulse-api.proveailab.dev';
 const LEGACY_PREFIX = 'lp_cache_v1';
 
 type Listener = () => void;
+
+// Eligibility must be the same for every bucket. Never use the project's
+// default language to enroll a visitor, even if ordinary strings fall back to it.
+function experimentCopy(exp: ActiveExperiment, locale: string, source: string, anonId: string) {
+  for (const candidate of getLocaleFallbackChain(locale)) {
+    const templates = exp.variants.map(({ messages }) => {
+      const tag = Object.keys(messages).find(key => normalizeLocale(key) === candidate);
+      return tag && messages[tag];
+    });
+    if (templates.every(template => template === undefined)) continue;
+    // Protect users of already published manifests from incomplete variants.
+    if (templates.some(template => !template?.trim() || missingPlaceholders(source, template).length)) return;
+    const variant = pickExperimentVariant(exp, anonId);
+    if (variant) return { template: templates[exp.variants.indexOf(variant)]!, variantKey: variant.key };
+    return;
+  }
+}
 
 function randomId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -56,7 +73,7 @@ export class LingoPulseClient {
   private latest?: Snapshot;
   private loadGeneration = 0;
   private experiments: ActiveExperiment[] = [];
-  private experimentAssignments = new Map<string, string>();
+  private experimentAssignments = new Map<string, { template: string; variantKey: string }>();
   private reportedExposures = new Set<string>();
   private reportedKeys = new Set<string>();
   private queue: TelemetryEvent[] = [];
@@ -188,6 +205,7 @@ export class LingoPulseClient {
     const normalized = normalizeLocale(locale) || locale;
     if (this.locale === normalized) return;
     this.locale = normalized;
+    this.experimentAssignments.clear();
     this.notify();
   }
 
@@ -230,6 +248,9 @@ export class LingoPulseClient {
   setLocalOverride(namespace: string, key: string, value: string, locale = this.locale): void {
     const entry = this.messages[locale] ??= Object.create(null);
     entry[namespace] = { ...entry[namespace], [key]: value };
+    for (const exp of this.experiments) {
+      if (exp.namespace === namespace && exp.stringKey === key) this.experimentAssignments.delete(exp.id);
+    }
     this.notify();
   }
 
@@ -291,48 +312,24 @@ export class LingoPulseClient {
     values?: Record<string, string | number>,
     namespace = this.namespaces[0] ?? 'common'
   ): ResolvedTranslation {
-    const activeExp = this.experiments.find(
-      (exp) => exp.namespace === namespace && exp.stringKey === key
-    );
-
-    if (activeExp) {
-      const variant = pickExperimentVariant(activeExp, this.anonId);
-      const variantKeys = variant ? Object.keys(variant.messages) : [];
-      const matchedVariantLocale = variant
-        ? resolveBestLocale(this.locale, variantKeys, this.defaultLocale)
-        : null;
-      const overrideTemplate = matchedVariantLocale
-        ? variant?.messages[matchedVariantLocale]
-        : undefined;
-      if (variant && overrideTemplate !== undefined) {
-        this.experimentAssignments.set(activeExp.id, variant.key);
-        this.enqueueExposure(activeExp.id, variant.key);
-        return {
-          text: interpolate(overrideTemplate, values, this.locale),
-          experimentId: activeExp.id,
-          variantKey: variant.key,
-        };
-      }
-    }
-
-    // Walk BCP 47 regional fallback chain (e.g. `zh-Hant-TW` -> `zh-Hant` -> `zh` -> `defaultLocale`)
-    let template: string | undefined;
-    const availableMsgLocales = Object.keys(this.messages);
-    const fallbackChain = getLocaleFallbackChain(this.locale, this.defaultLocale);
-    for (const candidate of fallbackChain) {
-      const matchedKey = resolveBestLocale(candidate, availableMsgLocales);
-      const nsMap: MessageMap | undefined = matchedKey
-        ? this.messages[matchedKey]?.[namespace]
-        : undefined;
-      if (nsMap && Object.prototype.hasOwnProperty.call(nsMap, key)) {
-        template = nsMap[key];
-        break;
-      }
+    const template = this.getRawTemplate(key, namespace);
+    for (const exp of this.experiments) {
+      if (exp.namespace !== namespace || exp.stringKey !== key) continue;
+      const copy = this.experimentAssignments.get(exp.id) ??
+        experimentCopy(exp, this.locale, template, this.anonId);
+      if (!copy) continue;
+      this.experimentAssignments.set(exp.id, copy);
+      this.enqueueExposure(exp.id, copy.variantKey);
+      return {
+        text: interpolate(copy.template, values, this.locale),
+        experimentId: exp.id,
+        variantKey: copy.variantKey,
+      };
     }
 
     this.enqueueKeySeen(namespace, key);
 
-    return { text: interpolate(template ?? key, values, this.locale) };
+    return { text: interpolate(template, values, this.locale) };
   }
 
   t(
@@ -344,7 +341,7 @@ export class LingoPulseClient {
   }
 
   trackConversion(experimentId: string, metricKey = 'click'): void {
-    const variantKey = this.experimentAssignments.get(experimentId);
+    const variantKey = this.experimentAssignments.get(experimentId)?.variantKey;
     if (!variantKey) return;
     this.enqueue({
       type: 'experiment_conversion',
@@ -377,7 +374,7 @@ export class LingoPulseClient {
   }
 
   private enqueueExposure(experimentId: string, variantKey: string): void {
-    const dedupeKey = `${this.sessionId}:${experimentId}:${variantKey}`;
+    const dedupeKey = `${this.sessionId}:${experimentId}:${variantKey}:${this.locale}`;
     if (this.reportedExposures.has(dedupeKey)) return;
     this.reportedExposures.add(dedupeKey);
 

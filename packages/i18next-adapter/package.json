@@ -1,6 +1,6 @@
 {
   "name": "@lingopulse/i18next-adapter",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Drop-in i18next backend plugin for LingoPulse immutable Edge CDN bundles",
   "license": "MIT",
   "repository": {

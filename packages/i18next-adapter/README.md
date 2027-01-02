@@ -4,6 +4,10 @@ Drop-in `i18next` backend plugin for **LingoPulse** immutable Edge CDN bundles. 
 
 ## Quick Start
 
+This backend loads regular translation bundles for i18next. The dashboard and
+release API also check i18next variables in experiment variants. For experiment
+assignment and conversion tracking use the Core or React SDK.
+
 Copy the public `project` value from the dashboard's **Locales · Releases · Keys** tab
 (`project.deliveryKey` in the API). Existing projects keep their original value.
 
