@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql, WithSubquery } from 'drizzle-orm';
 import {
   apiKeys,
   apiKeyTypes,
+  slackApprovalConnections,
   type ApiKeyType,
   environments,
   glossaryTerms,
@@ -213,14 +214,20 @@ projectRoutes.patch(
       }
     }
 
-    const [updated] = await db
+    // A new webhook must never inherit consent or account links from a prior channel.
+    const rotating = body.slackWebhookUrl !== undefined && existing.slackWebhookUrl !== nextSlackWebhookUrl;
+    const revoke = new WithSubquery(
+      sql`DELETE FROM ${slackApprovalConnections} WHERE project_id = ${projectId} RETURNING id`,
+      {}, 'revoked', true,
+    );
+    const [updated] = await (rotating ? db.with(revoke) : db)
       .update(projects)
       .set({
         name: body.name?.trim() || existing.name,
         defaultLocale: nextDefaultLocale,
         supportedLocales: nextSupported,
         allowedOrigins: nextOrigins,
-        slackWebhookUrl: nextSlackWebhookUrl,
+        slackWebhookUrl: rotating ? nextSlackWebhookUrl : undefined,
       })
       .where(eq(projects.id, projectId))
       .returning({

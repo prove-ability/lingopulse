@@ -243,6 +243,8 @@ export const releaseRequests = pgTable(
     decisionNotes: text('decision_notes'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     approvedVersion: integer('approved_version'),
+    decisionSlackTeamId: text('decision_slack_team_id'),
+    decisionSlackUserId: text('decision_slack_user_id'),
   },
   (t) => [
     unique().on(t.environmentId, t.approvedVersion),
@@ -256,6 +258,13 @@ export const releaseRequests = pgTable(
     check('release_requests_decision_check', sql`${t.decision} IN ('approve', 'reject', 'superseded')`),
     check('release_requests_decision_notes_check', sql`char_length(${t.decisionNotes}) <= 500`),
     check('release_requests_approved_version_check', sql`${t.approvedVersion} > 0`),
+    check('release_request_slack_decision', sql`
+      (${t.decisionSlackTeamId} IS NULL) = (${t.decisionSlackUserId} IS NULL)
+      AND (${t.decisionSlackTeamId} IS NULL OR (
+        ${t.decisionId} IS NOT NULL AND ${t.decisionSlackTeamId} ~ '^T[A-Z0-9]{1,31}$'
+        AND ${t.decisionSlackUserId} ~ '^[UW][A-Z0-9]{1,31}$'
+      ))
+    `),
     check('release_request_decision', sql`
       (${t.decision} IS NULL) = (${t.decidedAt} IS NULL)
       AND COALESCE(${t.decision} IN ('approve', 'reject'), false) = (${t.decidedBy} IS NOT NULL)
@@ -265,6 +274,42 @@ export const releaseRequests = pgTable(
     `),
   ]
 );
+
+export const slackApprovalConnections = pgTable('slack_approval_connections', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  projectId: uuid('project_id').notNull().unique().references(() => projects.id, { onDelete: 'cascade' }),
+  appId: text('app_id').notNull(),
+  teamId: text('team_id').notNull(),
+  webhookHash: text('webhook_hash').notNull(),
+}, (t) => [
+  check('slack_approval_connections_app_id_check', sql`${t.appId} ~ '^A[A-Z0-9]{1,31}$'`),
+  check('slack_approval_connections_team_id_check', sql`${t.teamId} ~ '^T[A-Z0-9]{1,31}$'`),
+  check('slack_approval_connections_webhook_hash_check', sql`${t.webhookHash} ~ '^[a-f0-9]{64}$'`),
+]);
+
+export const slackApprovalCodes = pgTable('slack_approval_codes', {
+  connectionId: uuid('connection_id').notNull().references(() => slackApprovalConnections.id, { onDelete: 'cascade' }),
+  slackUserId: text('slack_user_id').notNull(),
+  signedAt: timestamp('signed_at', { withTimezone: true }).notNull(),
+  codeHash: text('code_hash').unique(),
+}, (t) => [
+  primaryKey({ columns: [t.connectionId, t.slackUserId] }),
+  check('slack_approval_codes_slack_user_id_check', sql`${t.slackUserId} ~ '^[UW][A-Z0-9]{1,31}$'`),
+  check('slack_approval_codes_code_hash_check', sql`${t.codeHash} ~ '^[a-f0-9]{64}$'`),
+]);
+
+export const slackApprovalLinks = pgTable('slack_approval_links', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  connectionId: uuid('connection_id').notNull().references(() => slackApprovalConnections.id, { onDelete: 'cascade' }),
+  slackUserId: text('slack_user_id').notNull(),
+  memberId: uuid('member_id').notNull().references(() => orgMembers.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull(),
+  linkedAt: timestamp('linked_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+}, (t) => [
+  unique().on(t.connectionId, t.slackUserId),
+  unique().on(t.connectionId, t.memberId),
+  check('slack_approval_links_slack_user_id_check', sql`${t.slackUserId} ~ '^[UW][A-Z0-9]{1,31}$'`),
+]);
 
 export const glossaryTerms = pgTable('glossary_terms', {
   id: uuid('id').defaultRandom().primaryKey(),

@@ -58,7 +58,14 @@ export function AuditEvents({ events }: { events: ReleaseEvent[] }) {
                 {formatter.format(new Date(event.createdAt))}
               </time>
             </div>
-            <p className="text-xs"><Actor actor={event.actor} /></p>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Actor actor={event.actor} />
+              {event.slack && (
+                <span data-slack-user={event.slack.userId} className="text-ink-muted [overflow-wrap:anywhere]">
+                  {t('slack.via')} · <bdi dir="ltr">{event.slack.teamId} / {event.slack.userId}</bdi>
+                </span>
+              )}
+            </div>
             {event.notes && (
               <p data-notes="" dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{event.notes}</p>
             )}
@@ -73,11 +80,12 @@ interface Props {
   client: Pick<LingoPulseApiClient, 'getReleaseAudit'>;
   projectId: string;
   env: EnvironmentName;
+  requestId?: string;
 }
 
 // Remounted per project, environment and workspace refresh. A failed request
 // leaves existing events visible and retries only the requested page.
-export function ReleaseAudit({ client, projectId, env }: Props) {
+export function ReleaseAudit({ client, projectId, env, requestId }: Props) {
   const { t } = useDashboardCopy();
   const [events, setEvents] = useState<ReleaseEvent[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -85,7 +93,7 @@ export function ReleaseAudit({ client, projectId, env }: Props) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   useEffect(() => {
     let cancelled = false;
-    void client.getReleaseAudit(projectId, env, request.cursor).then(page => {
+    void client.getReleaseAudit(projectId, env, request.cursor, requestId).then(page => {
       if (cancelled) return;
       setEvents(current => request.cursor ? [...current, ...page.events] : page.events);
       setNext(page.nextCursor);
@@ -94,7 +102,7 @@ export function ReleaseAudit({ client, projectId, env }: Props) {
       if (!cancelled) setStatus('failed');
     });
     return () => { cancelled = true; };
-  }, [client, projectId, env, request]);
+  }, [client, projectId, env, request, requestId]);
 
   function load(cursor?: string) {
     setStatus('loading');
@@ -107,7 +115,7 @@ export function ReleaseAudit({ client, projectId, env }: Props) {
         <h2 id="audit-title" className="text-base font-semibold tracking-tight">{t('audit.title')}</h2>
         <Badge tone="brand">{env}</Badge>
       </div>
-      <p className="mt-1 text-xs text-ink-muted">{t('audit.scope')}</p>
+      <p className="mt-1 text-xs text-ink-muted">{requestId ? t('linked.scope') : t('audit.scope')}</p>
       {events.length > 0 && <AuditEvents events={events} />}
       {status === 'loading' && <p role="status" className="mt-4 text-sm text-ink-muted">{t('audit.loading')}</p>}
       {status === 'failed' && (
@@ -118,7 +126,7 @@ export function ReleaseAudit({ client, projectId, env }: Props) {
           </Button>
         </div>
       )}
-      {status === 'ready' && !events.length && <p role="status" className="mt-4 text-sm text-ink-muted">{t('audit.empty')}</p>}
+      {status === 'ready' && !events.length && <p role="status" className="mt-4 text-sm text-ink-muted">{requestId ? t('linked.missing') : t('audit.empty')}</p>}
       {status === 'ready' && next && (
         <Button id="audit-more" variant="secondary" size="sm" className="mt-4" onClick={() => load(next)}>
           {t('audit.more')}

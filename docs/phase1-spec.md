@@ -138,7 +138,12 @@ erDiagram
 | `POST /api/v1/projects/:id/import` | 편집 권한 세션 / 전체 권한 키 | 대시보드 JSON 일괄 임포트 | 1 |
 | `GET /api/v1/projects/:id/export` | 세션 / 전체 권한 키 / CLI 읽기·쓰기 | 현재 편집 중인 번역 JSON 조회 (미배포 문구 포함) | 1 |
 | `POST /api/v1/projects/:id/import/checked` | 편집 권한 세션 / 전체 권한 키 / CLI 쓰기 | [CLI](../packages/cli/README.md) 파일 단위 조건부 저장, 충돌 시 409 | v0.3 |
-| `GET /api/v1/projects/:id/releases/audit?env=prod` | 프로젝트 세션 / 전체 권한 키 | 환경별 감사 로그 최신 20건. 다음 페이지는 같은 환경에서 `cursor`에 직전 응답의 `nextCursor`를 전달 | 1 |
+| `GET /api/v1/projects/:id/slack/approvals` | 소유자·관리자 세션 | 사용 가능 여부와 본인의 연결 상태만 조회 | 1 |
+| `PUT /api/v1/projects/:id/slack/approvals` | 소유자 세션 | `{"enabled":true}`로 Slack 버튼 활성화. 해제 시 연결 및 코드 삭제 | 1 |
+| `POST /api/v1/projects/:id/slack/approvals/link` | 소유자·관리자 세션 | 본인이 발급한 5분짜리 `code`로 계정 연결 | 1 |
+| `DELETE /api/v1/projects/:id/slack/approvals/link` | 소유자·관리자 세션 | 본인 계정 연결 해제 | 1 |
+| `POST /api/v1/slack/interactions` | Slack 앱 서명 | 검증한 버튼 요청을 비동기로 처리. HTTP 200은 수신 확인이며 실제 결과는 감사 로그에 표시 | 1 |
+| `GET /api/v1/projects/:id/releases/audit?env=prod` | 프로젝트 세션 / 전체 권한 키 | 환경별 감사 로그 최신 20건. `requestId`로 특정 요청 이력만 조회 가능. 다음 페이지는 같은 환경에서 `cursor`에 직전 응답의 `nextCursor`를 전달 | 1 |
 | `GET /api/v1/projects/:id/releases/diff?env=staging` | 프로젝트 세션 / 전체 권한 키 | 환경별 활성 버전과 저장된 번역의 차이 조회. `env`는 dev, staging, prod 중 하나. 활성 스냅샷이 누락되면 409 | 1 |
 | `GET /api/v1/projects/:id/releases/requests?env=prod` | 프로젝트 세션 / 전체 권한 키 | 대기 중인 요청과 재검토 필요 여부 조회 | 1 |
 | `POST /api/v1/projects/:id/releases/requests` | 편집자 세션 | `env`, `reviewToken`, 선택 입력인 `notes`로 요청 | 1 |
@@ -156,11 +161,12 @@ erDiagram
 3. 환경마다 한 건만 대기할 수 있습니다. 대기 중에는 전체 권한 키를 포함한 직접 배포를 409 `REQUEST_PENDING`으로 차단합니다. 요청·결정에는 로그인 세션이 필요합니다. 편집자는 직접 배포하거나 롤백할 수 없습니다.
 4. 서버는 배포 직전에 요청 ID, 검토한 버전과 현재 권한을 다시 확인합니다. 초안·기본 언어·활성 배포본·실행 중인 실험이 달라졌거나 요청자가 편집 권한을 잃으면 승인할 수 없습니다. 편집자가 새 요청으로 대체하거나 검토자가 반려합니다. 중복 요청과 오래된 확인은 자동으로 재시도하지 않습니다.
 5. 기존 DB에는 [마이그레이션 003](../packages/db/migrations/003-release-audit.sql) 다음에 [마이그레이션 004](../packages/db/migrations/004-release-approvals.sql)를 적용합니다. 요청과 결정은 `release_requests`에 저장합니다. 감사 로그는 `requestId`로 요청·결정·실행을 연결합니다. 승인과 활성화는 하나의 DB 작업이며 실제 CDN 전송 결과는 별도로 확인합니다.
+6. [마이그레이션 005](../packages/db/migrations/005-slack-approvals.sql)를 적용한 뒤 새 API를 배포합니다. 기존 웹훅은 요청·승인·반려 알림과 해당 요청 링크를 받습니다. 소유자가 [Slack 버튼](./slack-approvals.md)을 켜면 연결된 검토자가 Slack에서도 승인·반려할 수 있습니다. 검토자의 LingoPulse ID와 결정 시각은 `decided_by`, `decided_at`에 남습니다. Slack 경유 시 결정 이벤트의 `slack`에 `teamId`와 `userId`가 추가되며 대시보드 결정에서는 `null`입니다. Slack 장애는 대시보드 검토를 차단하지 않습니다.
 
 ### 배포 감사 로그
 
 - 프로젝트의 해당 환경에서 배포와 롤백 실행 시각, 실행자, 전환 전후 버전, 메모, CDN 반영 결과를 최신순으로 조회합니다. 프로젝트 구성원과 전체 권한 키가 조회할 수 있습니다. CLI 키에는 허용하지 않습니다.
-- 배포와 롤백 요청에 선택 필드 `notes`를 보낼 수 있습니다. 최대 500 UTF-16 코드 단위이며 앞뒤 공백을 제거합니다. 배포 메모는 Slack이 연결된 경우 평문으로 전송됩니다. 롤백 사유는 해당 실행 건에만 남습니다.
+- 배포와 롤백 요청에 선택 필드 `notes`를 보낼 수 있습니다. 최대 500 UTF-16 코드 단위이며 앞뒤 공백을 제거합니다. 직접 배포 메모는 연결된 Slack으로 전송됩니다. 승인 워크플로의 요청 메모와 반려 사유는 채널에 전송하지 않습니다. 롤백 사유는 해당 실행 건에만 남습니다.
 - 실행자는 서버에서 인증한 사용자 이름과 ID, Secret Key의 내부 ID 또는 시스템 관리자 구분으로 기록합니다. 사용자 ID는 기존 배포 테이블의 `published_by`에도 저장합니다. 롤백해도 원래 배포자의 기록과 메모는 유지합니다. 기존 DB에는 [마이그레이션 003](../packages/db/migrations/003-release-audit.sql)을 먼저 적용합니다. 이전 실행 이력은 소급 생성하지 않습니다.
 - 활성 버전을 변경하는 SQL 문에서 `pending`으로 기록합니다. 매니페스트가 저장되면 `succeeded`, 저장 실패 시 `failed`, 다른 작업으로 대체되면 `superseded`로 표시합니다. 명시적인 반려와 반려 사유는 기록합니다. 창을 닫거나 유효성 검증에서 차단된 경우 실행 기록을 만들지 않습니다. DB와 R2 사이에서 작업이 중단되면 결과가 미확인 상태로 남을 수 있습니다. `DELIVERY_UNCONFIRMED` 응답은 재시도 전에 활성 버전과 R2 매니페스트의 일치 여부를 확인해야 한다는 뜻입니다.
 

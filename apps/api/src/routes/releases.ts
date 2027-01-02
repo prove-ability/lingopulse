@@ -24,10 +24,12 @@ import {
   commitRelease, readReleaseDiff, readReleasePair, type ReleaseComparison, type ReleasePair,
 } from '../lib/releaseDiff.js';
 import {
-  commitRollback, failDelivery, finishAudit, readReleaseAudit, releaseActor, releaseNotes, type Activation,
+  commitRollback, failDelivery, finishAudit, readReleaseAudit, releaseActor, releaseNotes, type Activation, type ReleaseActor,
 } from '../lib/releaseAudit.js';
 import { readPendingRequest, rejectRequest, submitRequest } from '../lib/releaseRequests.js';
 import { sendSlackNotification } from '../lib/slack.js';
+import { sendSlackRelease } from '../lib/slackReleases.js';
+import { getSlackConnection, type SlackReviewer } from '../lib/slackIdentity.js';
 import type { Env } from '../types.js';
 
 export const releaseRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -209,7 +211,7 @@ function completeSnapshot(
     bundles.every(([locale, namespace]) => Object.hasOwn(manifest.locales[locale] ?? {}, namespace));
 }
 
-function validSnapshot(diff: ReleaseComparison, env: EnvironmentName) {
+export function validSnapshot(diff: ReleaseComparison, env: EnvironmentName) {
   if (!diff.has_active) return true;
   const { version_number: version, manifest_json: manifest, snapshot_bundles: bundles } = diff;
   return version !== null && !!manifest && !diff.invalid_snapshot &&
@@ -224,13 +226,18 @@ releaseRoutes.get('/:projectId/releases/audit', async (c) => {
   const env = names?.[0];
   const cursors = c.req.queries('cursor');
   const cursor = cursors?.[0];
+  const requests = c.req.queries('requestId');
+  const requestId = requests?.[0];
+  if (requests && (requests.length !== 1 || !requestId || !releaseIdPattern.test(requestId))) {
+    return c.json({ ok: false, error: 'Invalid request ID' }, 400);
+  }
   if (names?.length !== 1 || !isEnvironment(env) ||
       (cursors && (cursors.length !== 1 || !cursor || !releaseIdPattern.test(cursor)))) {
     return c.json({ ok: false, error: 'Specify one environment and an optional event cursor' }, 400);
   }
-  const page = await readReleaseAudit(createDb(c.env.DATABASE_URL), c.req.param('projectId'), env, cursor);
+  const page = await readReleaseAudit(createDb(c.env.DATABASE_URL), c.req.param('projectId'), env, cursor, requestId);
   if (!page) return c.json({ ok: false, error: 'Environment or cursor not found' }, 404);
-  return c.json({ ok: true, env, ...page });
+  return c.json({ ok: true, env, requestId, ...page });
 });
 
 function validPair(pair: ReleasePair, targetCdn: string | null) {
@@ -328,14 +335,27 @@ releaseRoutes.post('/:projectId/releases/requests', requireProjectRole('editor')
   if (!validToken(body.reviewToken)) return c.json(reviewRequired, 409);
   const projectId = c.req.param('projectId');
   const db = createDb(c.env.DATABASE_URL);
-  const diff = await readReleaseDiff(db, projectId, body.env, 'publish');
+  const diff = await readReleaseDiff(db, projectId, body.env, 'request');
   if (!diff) return c.json({ ok: false, error: 'Environment not found' }, 404);
   if (!validSnapshot(diff, body.env) || diff.review_token !== body.reviewToken) return c.json(reviewRequired, 409);
   if (diff.pending_request && !diff.pending_request.stale) return c.json(requestPending, 409);
   const checked = prepareBundles(diff);
   if ('error' in checked) return c.json(checked, 422);
-  const request = await submitRequest(db, projectId, body.env, diff, releaseActor(c.var), notes);
-  if (!request) return c.json(reviewRequired, 409);
+  const actor = releaseActor(c.var);
+  const saved = await submitRequest(db, projectId, body.env, diff, actor, notes);
+  if (!saved) return c.json(reviewRequired, 409);
+  const { request, webhook, projectName } = saved;
+  if (webhook) {
+    c.executionCtx.waitUntil((async () => {
+      const connection = await getSlackConnection(db, projectId, c.env, webhook).catch(() => null);
+      await sendSlackRelease(webhook, {
+        projectId, projectName, env: body.env, requestId: request.id, dashboardUrl: c.env.DASHBOARD_URL, actor,
+        action: 'request', connectionId: connection?.connectionId ?? null, changes: diff.changes,
+        activeDefaultLocale: diff.manifest_json?.defaultLocale ?? null, defaultLocale: diff.default_locale,
+        experimentCount: diff.experiments.length, experimentsChanged: diff.experiments_changed,
+      });
+    })().catch(() => {}));
+  }
   return c.json({ ok: true, request }, 201);
 });
 
@@ -347,13 +367,29 @@ releaseRoutes.post('/:projectId/releases/requests/:id/reject', requireProjectRol
   if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json(invalidNotes, 400);
   const notes = releaseNotes(body.notes);
   if (notes === undefined) return c.json(invalidNotes, 400);
-  const result = await rejectRequest(
-    createDb(c.env.DATABASE_URL), c.req.param('projectId'), id, releaseActor(c.var), notes
-  );
+  const result = await rejectRelease(c.env, c.req.param('projectId'), id, releaseActor(c.var), notes,
+    task => c.executionCtx.waitUntil(task));
   if (result?.self) return c.json(signedDecision, 403);
   if (!result?.rejected) return c.json(reviewRequired, 409);
   return c.json({ ok: true });
 });
+
+type Defer = (task: Promise<unknown>) => void;
+
+// The Slack callback supplies a verified reviewer. Never take that identity
+// (or the decision channel) from a dashboard request body.
+export async function rejectRelease(
+  env: Env, projectId: string, id: string, actor: ReleaseActor, notes: string | null, defer: Defer, slack?: SlackReviewer
+) {
+  const result = await rejectRequest(createDb(env.DATABASE_URL), projectId, id, actor, notes, slack);
+  if (result?.rejected && result.webhook) {
+    defer(sendSlackRelease(result.webhook, {
+      projectId, projectName: result.projectName, env: result.env, requestId: id, dashboardUrl: env.DASHBOARD_URL,
+      actor, action: 'reject',
+    }).catch(() => {}));
+  }
+  return result;
+}
 
 function prepareBundles(review: ReleaseComparison) {
   const rows = review.rows;
@@ -415,37 +451,44 @@ releaseRoutes.post(
       return c.json({ ok: false, error: 'Approvals preserve the requested release note.' }, 400);
     }
   }
+  return publishRelease(c.env, c.req.url, projectId, body, releaseActor(c.var), task => c.executionCtx.waitUntil(task));
+});
+
+export async function publishRelease(
+  env: Env, url: string, projectId: string, body: PublishBody, actor: ReleaseActor, defer: Defer, slack?: SlackReviewer
+) {
+  const json = (data: unknown, status: number) => Response.json(data, { status });
   let notes = releaseNotes(body.notes);
-  if (notes === undefined) return c.json(invalidNotes, 400);
+  if (notes === undefined) return json(invalidNotes, 400);
   if ((body.env === 'prod' || body.requestId) && !validToken(body.reviewToken)) {
-    return c.json(reviewRequired, 409);
+    return json(reviewRequired, 409);
   }
 
-  const db = createDb(c.env.DATABASE_URL);
+  const db = createDb(env.DATABASE_URL);
   const review = await readReleaseDiff(db, projectId, body.env, 'publish');
-  if (!review) return c.json({ ok: false, error: 'Environment not found' }, 404);
+  if (!review) return json({ ok: false, error: 'Environment not found' }, 404);
   const pending = review.pending_request;
   if (body.requestId) {
-    if (!pending || pending.id !== body.requestId) return c.json(reviewRequired, 409);
-    if (pending.requestedBy.id === c.var.authUser?.userId) return c.json(signedDecision, 403);
-    if (pending.stale) return c.json(reviewRequired, 409);
+    if (!pending || pending.id !== body.requestId) return json(reviewRequired, 409);
+    if (pending.requestedBy.id === actor.id) return json(signedDecision, 403);
+    if (pending.stale) return json(reviewRequired, 409);
     notes = pending.notes;
   } else if (pending) {
-    return c.json(requestPending, 409);
+    return json(requestPending, 409);
   }
   if ((body.reviewToken !== undefined && body.reviewToken !== review.review_token) ||
-      !validSnapshot(review, body.env)) return c.json(reviewRequired, 409);
+      !validSnapshot(review, body.env)) return json(reviewRequired, 409);
   const checked = prepareBundles(review);
-  if ('error' in checked) return c.json(checked, 422);
+  if ('error' in checked) return json(checked, 422);
   const { grouped } = checked;
 
   const [project] = await db.select({
     name: projects.name, slug: projects.slug, deliveryKey: projects.deliveryKey,
     defaultLocale: projects.defaultLocale, slackWebhookUrl: projects.slackWebhookUrl,
   }).from(projects).where(eq(projects.id, projectId)).limit(1);
-  if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+  if (!project) return json({ ok: false, error: 'Project not found' }, 404);
   if (project.defaultLocale !== review.default_locale || project.deliveryKey !== review.delivery_key) {
-    return c.json(reviewRequired, 409);
+    return json(reviewRequired, 409);
   }
   const [latestRelease] = await db
     .select({ versionNumber: releases.versionNumber })
@@ -455,7 +498,7 @@ releaseRoutes.post(
     .limit(1);
   const nextVersion = (latestRelease?.versionNumber ?? 0) + 1;
 
-  const cdnBase = resolveCdnBase(c.req.url, c.env.CDN_BASE_URL);
+  const cdnBase = resolveCdnBase(url, env.CDN_BASE_URL);
   const path = deliveryPath(project.deliveryKey, body.env);
   const manifestLocales: Manifest['locales'] = {};
   const bundleHashes: Record<string, string> = {};
@@ -497,7 +540,7 @@ releaseRoutes.post(
     const chunk = bundleUploadTasks.slice(i, i + UPLOAD_CONCURRENCY);
     await Promise.all(
       chunk.map((task) =>
-        c.env.BUNDLES.put(task.objectKey, task.serialized, {
+        env.BUNDLES.put(task.objectKey, task.serialized, {
           httpMetadata: {
             contentType: 'application/json; charset=utf-8',
             cacheControl: 'public, max-age=31536000, immutable',
@@ -529,29 +572,40 @@ releaseRoutes.post(
   };
 
   const manifestKey = `${path}/manifest.json`;
-  const previous = await c.env.BUNDLES.get(manifestKey);
+  const previous = await env.BUNDLES.get(manifestKey);
   const live = await previous?.json<Manifest>().catch(() => null);
   if (previous && (live?.project !== project.deliveryKey || live.env !== body.env ||
       !Number.isInteger(live.releaseVersion) || live.releaseVersion <= 0 || live.releaseVersion > 2147483647)) {
-    return c.json(deliveryUnconfirmed, 409);
+    return json(deliveryUnconfirmed, 409);
   }
   const committed = await commitRelease(
-    db, projectId, manifest, bundleHashes, releaseActor(c.var), notes,
-    review.activation, live?.releaseVersion ?? null, review.review_token, body.requestId
+    db, projectId, manifest, bundleHashes, actor, notes,
+    review.activation, live?.releaseVersion ?? null, review.review_token, body.requestId, slack
   );
   const superseded = { ok: false, error: 'A newer action changed the active release' };
-  if (committed?.aligned === false) return c.json(deliveryUnconfirmed, 409);
-  if (!committed?.id) return c.json(reviewRequired, 409);
+  if (committed?.aligned === false) return json(deliveryUnconfirmed, 409);
+  if (!committed?.id) return json(reviewRequired, 409);
   const { aligned, eventId, activation, previousId, ...createdRelease } = committed;
-  const delivery = await deliverAndRecord(
-    db, c.env.BUNDLES, manifestKey, previous, review.environment_id, committed.id, manifest,
-    { eventId, activation, previousId }
-  );
-  if (delivery === 'failed') return c.json({ ok: false, error: 'Could not update release manifest' }, 503);
-  if (delivery === 'superseded') return c.json(superseded, 409);
+  let delivery: 'pending' | 'succeeded' | 'failed' | 'superseded' = 'pending';
+  try {
+    delivery = await deliverAndRecord(
+      db, env.BUNDLES, manifestKey, previous, review.environment_id, committed.id, manifest,
+      { eventId, activation, previousId }
+    );
+  } finally {
+    // Approval is durable even when the separate CDN write fails.
+    if (project.slackWebhookUrl && body.requestId) {
+      defer(sendSlackRelease(project.slackWebhookUrl, {
+        projectId, projectName: project.name, env: body.env, requestId: body.requestId, actor, delivery,
+        action: 'approve', version: nextVersion, dashboardUrl: env.DASHBOARD_URL,
+      }).catch(() => {}));
+    }
+  }
+  if (delivery === 'failed') return json({ ok: false, error: 'Could not update release manifest' }, 503);
+  if (delivery === 'superseded') return json(superseded, 409);
 
-  if (project.slackWebhookUrl) {
-    c.executionCtx.waitUntil(
+  if (project.slackWebhookUrl && !body.requestId) {
+    defer(
       sendSlackNotification(project.slackWebhookUrl, {
         title: `🚀 [LingoPulse] ${project.name} (${body.env}) v${nextVersion} 배포 완료`,
         plainBody: !!notes,
@@ -564,13 +618,13 @@ releaseRoutes.post(
           { label: 'Bundles', value: `${bundleUploadTasks.length}개 번들` },
           { label: 'Active A/B', value: `${review.experiments.length}건` },
         ],
-        dashboardUrl: c.env.DASHBOARD_URL,
+        dashboardUrl: env.DASHBOARD_URL,
       }).catch(() => {})
     );
   }
 
-  return c.json({ ok: true, release: createdRelease, manifest }, 201);
-});
+  return json({ ok: true, release: createdRelease, manifest }, 201);
+}
 
 /**
  * Manifest-pointer rollback: re-points active_release_id and manifest.json to an immutable prior release.

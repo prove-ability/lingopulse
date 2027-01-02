@@ -4,6 +4,8 @@ import { sql } from 'drizzle-orm';
 import { createDb } from './lib/db.js';
 import { adminRoutes } from './routes/admin.js';
 import { aiRoutes } from './routes/ai.js';
+import { slackSettingsRoutes } from './routes/slackSettings.js';
+import { slackActions } from './routes/slackActions.js';
 import { authRoutes } from './routes/auth.js';
 import { cdnRoutes } from './routes/cdn.js';
 import {
@@ -100,10 +102,12 @@ app.get('/health/db', async (c) => {
 
 app.route('/cdn', cdnRoutes);
 app.route('/api/v1/auth', authRoutes);
+app.route('/api/v1/slack', slackActions);
 app.route('/api/v1/admin', adminRoutes);
 app.route('/api/v1/sdk', telemetryRoutes);
 // Match the four opt-in sync handlers before the management-only wildcard.
 app.route('/api/v1/projects', syncRoutes);
+app.route('/api/v1/projects', slackSettingsRoutes);
 app.route('/api/v1/projects', projectRoutes);
 app.route('/api/v1/projects', releaseRoutes);
 app.route('/api/v1/projects', glossaryRoutes);

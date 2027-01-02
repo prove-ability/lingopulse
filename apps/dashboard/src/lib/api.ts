@@ -157,6 +157,7 @@ export interface ReleaseEvent {
   id: string;
   action: 'publish' | 'rollback' | 'request' | 'approve' | 'reject';
   requestId?: string | null;
+  slack?: { teamId: string; userId: string } | null;
   fromVersion: number | null;
   toVersion: number | null;
   createdAt: string;
@@ -165,7 +166,21 @@ export interface ReleaseEvent {
   status: DeliveryStatus;
 }
 
+export interface SlackApprovals {
+  available: boolean;
+  enabled: boolean;
+  appId: string | null;
+  teamId: string | null;
+  slackUserId: string | null;
+}
+
+function validSlackId(id: unknown, kind: 'A' | 'T' | 'user') {
+  return typeof id === 'string' && /^[A-Z0-9]{2,32}$/.test(id) &&
+    (kind === 'user' ? /^[UW]/.test(id) : id.startsWith(kind));
+}
+
 interface AuditPage {
+  requestId?: string | null;
   env: EnvironmentName;
   events: ReleaseEvent[];
   nextCursor: string | null;
@@ -180,6 +195,8 @@ function validActor(actor: ReleaseActor) {
 function validEvent(event: ReleaseEvent) {
   if (!event || !validActor(event.actor)) return false;
   const { action, actor, fromVersion, toVersion, notes, requestId, status } = event;
+  if (event.slack != null && ((action !== 'approve' && action !== 'reject') ||
+      !validSlackId(event.slack.teamId, 'T') || !validSlackId(event.slack.userId, 'user'))) return false;
   const decision = action === 'request' || action === 'approve' || action === 'reject';
   const linked = typeof requestId === 'string' && !!requestId;
   return typeof event.id === 'string' && !!event.id && (action === 'publish' || action === 'rollback' || decision) &&
@@ -527,18 +544,43 @@ export class LingoPulseApiClient {
     return res.releases;
   }
 
-  async getReleaseAudit(projectId: string, env: EnvironmentName, cursor?: string): Promise<AuditPage> {
+  async getReleaseAudit(projectId: string, env: EnvironmentName, cursor?: string, requestId?: string): Promise<AuditPage> {
     const query = new URLSearchParams({ env });
     if (cursor) query.set('cursor', cursor);
+    if (requestId) query.set('requestId', requestId);
     const page = await this.request<AuditPage & { ok: true }>(
       'GET', `/api/v1/projects/${encodeURIComponent(projectId)}/releases/audit?${query}`
     );
     if (!page?.ok || page.env !== env || !Array.isArray(page.events) || !page.events.every(validEvent) ||
+        (requestId && (page.requestId !== requestId || page.events.some(event => event.requestId !== requestId))) ||
         (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || !page.nextCursor ||
           !page.events.length || page.nextCursor === cursor))) {
       throw new Error('Invalid release audit page');
     }
     return page;
+  }
+
+  get slackInteractionUrl() {
+    const origin = this.baseUrl || (typeof window === 'undefined' ? '' : window.location.origin);
+    return origin + '/api/v1/slack/interactions';
+  }
+
+  async slackApprovals(
+    projectId: string, action?: { enabled: boolean } | { code: string } | { unlink: true }
+  ): Promise<SlackApprovals> {
+    const path = `/api/v1/projects/${encodeURIComponent(projectId)}/slack/approvals`;
+    const method = !action ? 'GET' : 'enabled' in action ? 'PUT' : 'code' in action ? 'POST' : 'DELETE';
+    const linking = method === 'POST' || method === 'DELETE';
+    const result = await this.request<SlackApprovals & { ok: true }>(
+      method, linking ? path + '/link' : path, method === 'DELETE' ? {} : action
+    );
+    if (!result?.ok || typeof result.available !== 'boolean' || typeof result.enabled !== 'boolean' ||
+        (result.appId !== null && !validSlackId(result.appId, 'A')) ||
+        (result.teamId !== null && !validSlackId(result.teamId, 'T')) ||
+        (result.slackUserId !== null && !validSlackId(result.slackUserId, 'user'))) {
+      throw new Error('Invalid Slack approval settings');
+    }
+    return result;
   }
 
   async getPendingRequest(projectId: string, env: EnvironmentName) {

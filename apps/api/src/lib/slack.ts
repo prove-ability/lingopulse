@@ -11,6 +11,11 @@
 
 const ALLOWED_SLACK_HOSTS = new Set(['hooks.slack.com', 'hooks.slack-gov.com']);
 
+function trustedHook(url: URL) {
+  return url.protocol === 'https:' && ALLOWED_SLACK_HOSTS.has(url.hostname) &&
+    !url.port && !url.username && !url.password && !url.search && !url.hash;
+}
+
 export interface SlackWebhookValidationResult {
   valid: boolean;
   normalized?: string;
@@ -34,7 +39,7 @@ export function validateSlackWebhookUrl(raw: string): SlackWebhookValidationResu
     return { valid: false, error: 'Slack 웹훅은 HTTPS URL만 허용됩니다.' };
   }
 
-  if (!ALLOWED_SLACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+  if (!trustedHook(parsed)) {
     return {
       valid: false,
       error:
@@ -42,7 +47,7 @@ export function validateSlackWebhookUrl(raw: string): SlackWebhookValidationResu
     };
   }
 
-  if (!parsed.pathname.startsWith('/services/') || parsed.pathname.split('/').filter(Boolean).length < 4) {
+  if (!/^\/services\/[\w-]+\/[\w-]+\/[\w-]+$/.test(parsed.pathname)) {
     return {
       valid: false,
       error: '올바른 Slack Incoming Webhook 경로(/services/T.../B.../...)가 아닙니다.',
@@ -125,37 +130,69 @@ export function buildSlackPayload(input: SlackMessageInput): Record<string, unkn
   };
 }
 
-export async function sendSlackNotification(
-  webhookUrl: string | null | undefined,
-  input: SlackMessageInput,
+// A response URL can carry a private account-link code. An incoming webhook
+// posts publicly even when given response_type=ephemeral. Keep them separate.
+export function isSlackResponseUrl(raw: string, teamId: string): boolean {
+  try {
+    const url = new URL(raw);
+    return trustedHook(url) && /^\/actions\/[A-Z0-9]+\/[\w-]+\/[\w-]+$/.test(url.pathname)
+      && url.pathname.split('/')[2] === teamId;
+  } catch {
+    return false;
+  }
+}
+
+async function postSlack(
+  url: string,
+  payload: Record<string, unknown>,
   fetchImpl: typeof fetch = (u, init) => globalThis.fetch(u, init)
 ): Promise<{ sent: boolean; status?: number; error?: string }> {
-  if (!webhookUrl) return { sent: false };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      redirect: 'error',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+    // Neither remote bodies nor transport exceptions are safe to expose.
+    return res.ok
+      ? { sent: true, status: res.status }
+      : { sent: false, status: res.status, error: `Slack returned HTTP ${res.status}` };
+  } catch {
+    return { sent: false, error: 'Slack request failed' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
+export function sendSlackPayload(
+  webhookUrl: string | null | undefined, payload: Record<string, unknown>, fetchImpl?: typeof fetch
+): ReturnType<typeof postSlack> {
+  if (!webhookUrl) return Promise.resolve({ sent: false });
   const validation = validateSlackWebhookUrl(webhookUrl);
   if (!validation.valid || !validation.normalized) {
-    return { sent: false, error: validation.error };
+    return Promise.resolve({ sent: false, error: validation.error });
   }
+  return postSlack(validation.normalized, payload, fetchImpl);
+}
 
-  try {
-    const res = await fetchImpl(validation.normalized, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(buildSlackPayload(input)),
-    });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      return {
-        sent: false,
-        status: res.status,
-        error: errText || `Slack returned HTTP ${res.status}`,
-      };
-    }
-    return { sent: true, status: res.status };
-  } catch (err) {
-    return {
-      sent: false,
-      error: err instanceof Error ? err.message : 'Slack request failed',
-    };
+export function sendSlackNotification(
+  webhookUrl: string | null | undefined, input: SlackMessageInput, fetchImpl?: typeof fetch
+) {
+  return sendSlackPayload(webhookUrl, buildSlackPayload(input), fetchImpl);
+}
+
+export function sendSlackEphemeral(
+  responseUrl: string, teamId: string, payload: { text: string; blocks?: unknown[] }, fetchImpl?: typeof fetch
+): ReturnType<typeof postSlack> {
+  if (!isSlackResponseUrl(responseUrl, teamId)) {
+    return Promise.resolve({ sent: false, error: 'Invalid Slack response URL' });
   }
+  return postSlack(responseUrl, {
+    text: payload.text, blocks: payload.blocks, response_type: 'ephemeral', replace_original: false,
+    unfurl_links: false, unfurl_media: false,
+  }, fetchImpl);
 }

@@ -251,6 +251,7 @@ it('applies the additive migration twice without losing pre-approval history', a
     await pg.exec('DROP TABLE release_requests');
     await pg.exec(sql);
     await pg.exec(sql);
+    await pg.exec(await readFile(new URL('005-slack-approvals.sql', migration), 'utf8'));
     expect(await audit()).toEqual(history);
     const submitted = await submit();
     await pg.exec(sql);

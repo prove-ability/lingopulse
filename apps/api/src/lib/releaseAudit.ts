@@ -99,7 +99,7 @@ export async function failDelivery(
 }
 
 export async function readReleaseAudit(
-  db: Database, projectId: string, env: EnvironmentName, cursor?: string
+  db: Database, projectId: string, env: EnvironmentName, cursor?: string, requestId?: string
 ) {
   const limit = 20;
   // Keep all timestamps at database precision. Request/decision identity is
@@ -111,23 +111,28 @@ export async function readReleaseAudit(
       SELECT id FROM environments WHERE project_id = ${projectId} AND name = ${env}
     ), timeline AS NOT MATERIALIZED (
       SELECT a.id, a.action, a.from_version, a.to_version, a.actor_type, a.actor_id, a.actor_name,
-             a.notes, a.created_at, a.status, q.id AS request_id
+             a.notes, a.created_at, a.status, q.id AS request_id, NULL::jsonb AS slack
       FROM release_audit_events a JOIN scope s ON s.id = a.environment_id
       LEFT JOIN release_requests q ON a.action = 'publish'
         AND q.environment_id = a.environment_id AND q.approved_version = a.to_version
       UNION ALL
       SELECT q.id, 'request', q.from_version, NULL, 'user', q.requested_by, q.requester_name,
              q.notes, q.requested_at,
-             CASE WHEN q.decision = 'superseded' THEN 'superseded' ELSE 'succeeded' END, q.id
+             CASE WHEN q.decision = 'superseded' THEN 'superseded' ELSE 'succeeded' END, q.id, NULL::jsonb
       FROM release_requests q JOIN scope s ON s.id = q.environment_id
       UNION ALL
       SELECT q.decision_id, q.decision, q.from_version, q.approved_version, 'user', q.decided_by, q.reviewer_name,
-             q.decision_notes, q.decided_at, 'succeeded', q.id
+             q.decision_notes, q.decided_at, 'succeeded', q.id,
+             CASE WHEN q.decision_slack_user_id IS NOT NULL THEN jsonb_build_object(
+               'teamId', q.decision_slack_team_id, 'userId', q.decision_slack_user_id
+             ) END
       FROM release_requests q JOIN scope s ON s.id = q.environment_id WHERE q.decision_id IS NOT NULL
+    ), filtered AS NOT MATERIALIZED (
+      SELECT * FROM timeline ${requestId ? sql`WHERE request_id = ${requestId}` : sql``}
     ), anchor AS (
-      SELECT created_at, id FROM timeline WHERE id = ${cursor ?? null}
+      SELECT created_at, id FROM filtered WHERE id = ${cursor ?? null}
     ), page AS (
-      SELECT * FROM timeline
+      SELECT * FROM filtered
       ${cursor ? sql`WHERE (created_at, id) < (SELECT created_at, id FROM anchor)` : sql``}
       ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}
     )
@@ -135,7 +140,7 @@ export async function readReleaseAudit(
       COALESCE(jsonb_agg(jsonb_build_object(
         'id', id, 'action', action, 'fromVersion', from_version, 'toVersion', to_version,
         'actor', jsonb_build_object('type', actor_type, 'id', actor_id, 'name', actor_name),
-        'notes', notes, 'createdAt', created_at, 'status', status, 'requestId', request_id
+        'notes', notes, 'createdAt', created_at, 'status', status, 'requestId', request_id, 'slack', slack
       ) ORDER BY created_at DESC, id DESC), '[]') AS events
     FROM page
   `);

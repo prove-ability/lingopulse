@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { EnvironmentName } from '@lingopulse/core';
+import { slackCommitGuard, type SlackReviewer } from './slackIdentity.js';
 import type { Database } from './db.js';
 import type { ReleaseComparison } from './releaseDiff.js';
 import type { ReleaseActor } from './releaseAudit.js';
@@ -120,7 +121,7 @@ export async function submitRequest(
   // Take the same lock as activation. Bump xmin without changing the active
   // release so a direct publish already in flight cannot bypass a new request.
   // Preserve the original xmin whenever a manifest write may need compensation.
-  const result = await db.execute<{ request: PendingRequest }>(sql`
+  const result = await db.execute<{ request: PendingRequest; projectName: string; webhook: string | null }>(sql`
     WITH ${releaseInputs(projectId, env, true)}, accepted AS (
       UPDATE environments e SET active_release_id = e.active_release_id
       FROM revision r
@@ -147,29 +148,34 @@ export async function submitRequest(
       ON CONFLICT (environment_id) WHERE decision IS NULL DO NOTHING
       RETURNING *
     )
-    SELECT ${requestJson} AS request FROM submitted q CROSS JOIN revision
+    SELECT ${requestJson} AS request, p.name AS "projectName", p.slack_webhook_url AS webhook
+    FROM submitted q CROSS JOIN revision JOIN projects p ON p.id = revision.project_id
   `);
-  return result.rows[0]?.request;
+  return result.rows[0];
 }
 
 export async function rejectRequest(
-  db: Database, projectId: string, id: string, actor: ReleaseActor, notes: string | null
+  db: Database, projectId: string, id: string, actor: ReleaseActor, notes: string | null, slack?: SlackReviewer
 ) {
-  const result = await db.execute<{ self: boolean; rejected: boolean }>(sql`
+  const result = await db.execute<{ self: boolean; rejected: boolean; env: EnvironmentName; projectName: string; webhook: string | null }>(sql`
     WITH target AS (
-      SELECT q.id, q.requested_by FROM release_requests q
-      JOIN environments e ON e.id = q.environment_id
+      SELECT q.id, q.requested_by, e.name AS env, p.name AS project_name, p.slack_webhook_url AS webhook
+      FROM release_requests q
+      JOIN environments e ON e.id = q.environment_id JOIN projects p ON p.id = e.project_id
       WHERE q.id = ${id} AND e.project_id = ${projectId} AND q.decision IS NULL
         AND ${memberAtCommit(projectId, actor, 'reviewer')}
+        AND ${slack ? slackCommitGuard(projectId, actor.id, slack) : sql`TRUE`}
       FOR UPDATE OF q
     ), rejected AS (
       UPDATE release_requests q SET decision = 'reject', decision_id = gen_random_uuid(),
         decided_by = ${actor.id}, reviewer_name = ${actor.name}, decision_notes = ${notes},
+        decision_slack_team_id = ${slack?.teamId ?? null}, decision_slack_user_id = ${slack?.slackUserId ?? null},
         decided_at = GREATEST(clock_timestamp(), q.requested_at + interval '1 microsecond')
       FROM target t WHERE t.id = q.id AND t.requested_by <> ${actor.id} AND q.decision IS NULL
       RETURNING q.id
     )
-    SELECT requested_by = ${actor.id} AS self, EXISTS(SELECT FROM rejected) AS rejected FROM target
+    SELECT requested_by = ${actor.id} AS self, EXISTS(SELECT FROM rejected) AS rejected,
+      env, project_name AS "projectName", webhook FROM target
   `);
   return result.rows[0];
 }

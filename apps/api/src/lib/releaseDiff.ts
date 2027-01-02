@@ -1,5 +1,6 @@
 import type { ActiveExperiment, EnvironmentName, Manifest } from '@lingopulse/core';
 import { sql } from 'drizzle-orm';
+import { slackCommitGuard, type SlackReviewer } from './slackIdentity.js';
 import type { Database } from './db.js';
 import { insertAudit, type Activation, type ReleaseActor } from './releaseAudit.js';
 import { eligibleRequester, memberAtCommit, pendingRequest, releaseInputs, type PendingRequest } from './releaseRequests.js';
@@ -64,7 +65,7 @@ const orderedChanges = sql`
  * rows from this exact snapshot to validate QA and construct the bundles.
  */
 export async function readReleaseDiff(
-  db: Database, projectId: string, env: EnvironmentName, mode: 'compare' | 'publish' = 'compare'
+  db: Database, projectId: string, env: EnvironmentName, mode: 'compare' | 'publish' | 'request' = 'compare'
 ) {
   const result = await db.execute<ReleaseComparison>(sql`
     WITH ${releaseInputs(projectId, env)}, active AS (
@@ -84,11 +85,11 @@ export async function readReleaseDiff(
            version_number, manifest_json,
            activation, token AS review_token, pending_request, (SELECT experiments FROM config) AS experiments,
            COALESCE(manifest_json->'activeExperiments', '[]') IS DISTINCT FROM (SELECT experiments FROM config) AS experiments_changed,
-           ${mode === 'publish' ? sql`(SELECT items FROM ordered_draft)` : sql`'[]'::jsonb`} AS rows,
+           ${mode !== 'compare' ? sql`(SELECT items FROM ordered_draft)` : sql`'[]'::jsonb`} AS rows,
            COALESCE((SELECT jsonb_agg(jsonb_build_array(locale, namespace)) FROM snapshots), '[]') AS snapshot_bundles,
            EXISTS (SELECT FROM snapshots WHERE messages IS NULL OR messages = '{}')
              OR EXISTS (SELECT FROM live WHERE jsonb_typeof(value) <> 'string') AS invalid_snapshot,
-           ${mode === 'compare' ? orderedChanges : sql`'[]'::jsonb`} AS changes
+           ${mode !== 'publish' ? orderedChanges : sql`'[]'::jsonb`} AS changes
     FROM active
   `);
   return result.rows[0];
@@ -169,7 +170,7 @@ export async function readReleasePair(
 export async function commitRelease(
   db: Database, projectId: string, manifest: Manifest, bundleHashes: Record<string, string>,
   actor: ReleaseActor, notes: string | null, sourceActivation: string, deliveredVersion: number | null,
-  expected: string, requestId?: string
+  expected: string, requestId?: string, slack?: SlackReviewer
 ) {
   const authorized = actor.type === 'user' ? memberAtCommit(projectId, actor, 'reviewer') : sql`TRUE`;
   const allowed = requestId ? sql`
@@ -178,6 +179,7 @@ export async function commitRelease(
       WHERE q.environment_id = source.environment_id AND q.id = ${requestId} AND q.decision IS NULL
         AND q.requested_by <> ${actor.id} AND q.review_token = source.token
         AND q.notes IS NOT DISTINCT FROM ${notes} AND ${eligibleRequester(true)}
+        AND ${slack ? slackCommitGuard(projectId, actor.id, slack) : sql`TRUE`}
       FOR UPDATE OF q
     )
   ` : sql`
@@ -226,6 +228,7 @@ export async function commitRelease(
     ), approved AS (
       UPDATE release_requests q SET decision = 'approve', decision_id = gen_random_uuid(),
         decided_by = ${actor.id}, reviewer_name = ${actor.name}, approved_version = a.to_version,
+        decision_slack_team_id = ${slack?.teamId ?? null}, decision_slack_user_id = ${slack?.slackUserId ?? null},
         decided_at = GREATEST(clock_timestamp(), q.requested_at + interval '1 microsecond')
       FROM activated a WHERE q.id = ${requestId ?? null} AND q.environment_id = a.environment_id AND q.decision IS NULL
       RETURNING q.decided_at
