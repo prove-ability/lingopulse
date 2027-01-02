@@ -119,7 +119,11 @@ function AppContent({
     document.documentElement.lang = pageLanguage;
   }, [pageLanguage]);
 
+  // A new Slack tab only needs a session restore. Look up providers once
+  // the sign-in form is actually needed, after the session check finishes.
+  const needsProviders = showAuthScreen && !sessionStatus && !connected && !legalDoc && link !== 'invalid';
   useEffect(() => {
+    if (!needsProviders) return;
     let cancelled = false;
     const probe = new LingoPulseApiClient({ token: '', baseUrl: apiBaseUrl });
     void probe.getAuthProviders().then(
@@ -127,7 +131,7 @@ function AppContent({
       () => { if (!cancelled) setGoogleEnabled(false); }
     );
     return () => { cancelled = true; };
-  }, [apiBaseUrl]);
+  }, [apiBaseUrl, needsProviders]);
 
   function leaveSession() {
     ++generation.current;

@@ -46,6 +46,7 @@ it('shares only the signed session, preserves expiry, and never returns the toke
   const restore = await send(path + '/restore', 'POST', { ...current(token), [marker]: 'restore' });
   expect(await restore.json()).toEqual(expected);
   expect(restore.headers.get('Set-Cookie')).toBeNull();
+  expect(restore.headers.get('Access-Control-Max-Age')).toBeNull();
   expect(restore.headers.get('Cache-Control')).toBe('no-store');
   expect(await (await send('/auth/me', 'GET', current(token))).json()).toEqual({ ok: true, user });
   const logout = await send(path, 'DELETE', current(token));
@@ -79,8 +80,10 @@ it('limits credentialed preflights to the configured origin and supports the ide
     expect(allowed.headers.get('Access-Control-Allow-Origin')).toBe(origin);
     expect(allowed.headers.get('Access-Control-Allow-Headers')).toContain('x-lingopulse-session');
     expect(allowed.headers.get('Vary')).toContain('Origin');
+    expect(allowed.headers.get('Access-Control-Max-Age')).toBe('600');
     const local = await send(route, 'OPTIONS', { ...headers, origin: 'http://localhost:5173' });
     expect(local.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+    expect(local.headers.get('Access-Control-Max-Age')).toBeNull();
   }
 });
 

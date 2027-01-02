@@ -45,6 +45,18 @@ describe('dashboard sessions', () => {
     expect(sharedApi(baseUrl, baseUrl, 'http://localhost:5173')).toBe(false);
   });
 
+  it('avoids an extra provider preflight and still sends JSON on sign-in', async () => {
+    const client = new LingoPulseApiClient({ baseUrl, token: '' });
+    request.mockResolvedValueOnce(json({ ok: true, email: true, google: true }))
+      .mockResolvedValueOnce(json({ ...session, token }));
+    await client.getAuthProviders();
+    await client.login({ email: user.email, password: 'fixture' });
+    const [read, write] = request.mock.calls.map(([, init]) => new Headers(init?.headers));
+    expect(read!.has('Content-Type')).toBe(false);
+    expect(read!.has(header)).toBe(false);
+    expect(write!.get('Content-Type')).toBe('application/json');
+  });
+
   it('enrolls once, restores in a blank tab and pins requests and logout to the expected user', async () => {
     request.mockResolvedValueOnce(json(session)).mockResolvedValueOnce(json(projects))
       .mockResolvedValueOnce(json(session)).mockResolvedValueOnce(json(projects))

@@ -72,6 +72,8 @@ const dashboardCors = cors({
     const dashboard = (c.env as Env | undefined)?.DASHBOARD_URL;
     if (isDashboardOrigin(origin, dashboard)) {
       c.header('Access-Control-Allow-Credentials', 'true');
+      // Reuse the preflight only. Cookie and membership checks still run on each request.
+      if (c.req.method === 'OPTIONS') c.header('Access-Control-Max-Age', '600');
     }
     return resolveDashboardCorsOrigin(origin, dashboard);
   },
