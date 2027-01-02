@@ -1,7 +1,8 @@
-import type { EnvironmentName, Manifest } from '@lingopulse/core';
+import type { ActiveExperiment, EnvironmentName, Manifest } from '@lingopulse/core';
 import { sql } from 'drizzle-orm';
 import type { Database } from './db.js';
 import { insertAudit, type Activation, type ReleaseActor } from './releaseAudit.js';
+import { eligibleRequester, memberAtCommit, pendingRequest, releaseInputs, type PendingRequest } from './releaseRequests.js';
 
 interface TranslationChange {
   namespace: string;
@@ -25,8 +26,12 @@ export type ReleaseComparison = {
   delivery_key: string;
   default_locale: string;
   environment_id: string;
-  review_token: string | null;
-  rows: DraftRow[] | null;
+  activation: string;
+  review_token: string;
+  pending_request: PendingRequest | null;
+  experiments: ActiveExperiment[];
+  experiments_changed: boolean;
+  rows: DraftRow[];
   has_active: boolean;
   version_number: number | null;
   manifest_json: Manifest | null;
@@ -34,40 +39,6 @@ export type ReleaseComparison = {
   invalid_snapshot: boolean;
   changes: TranslationChange[];
 };
-
-// Reuse exactly the same project scope and draft selection for preview, QA
-// and commit. Lock the environment only during the short final DB statement.
-function releaseInputs(projectId: string, env: EnvironmentName, lock = false) {
-  return sql`
-    scope AS (
-      SELECT e.project_id, e.id AS environment_id, e.name AS env_name,
-             e.active_release_id, e.xmin::text AS activation, p.delivery_key, p.default_locale
-      FROM environments e
-      JOIN projects p ON p.id = e.project_id
-      WHERE e.project_id = ${projectId} AND e.name = ${env}
-      ${lock ? sql`FOR UPDATE OF e` : sql``}
-    ), draft AS (
-      SELECT k.id AS "keyId", n.name AS namespace, k.key, k.placeholders, t.locale, t.value, t.version
-      FROM scope
-      JOIN string_keys k ON k.project_id = scope.project_id AND NOT k.is_archived
-      JOIN namespaces n ON n.id = k.namespace_id AND n.project_id = scope.project_id
-      JOIN translations t ON t.string_key_id = k.id
-    ), ordered_draft AS (
-      SELECT COALESCE(jsonb_agg(draft ORDER BY "keyId", locale COLLATE "C"), '[]') AS items
-      FROM draft
-    )
-  `;
-}
-
-// A revision identifier, never an authorization grant. Use the full digest of
-// ordered, structured rows so equal counts, empty strings and locale moves
-// cannot disguise a change. PostgreSQL provides sha256 without an extension.
-const reviewToken = sql`
-  encode(sha256(convert_to(jsonb_build_array(
-    project_id, environment_id, env_name, active_release_id, delivery_key, default_locale,
-    (SELECT items FROM ordered_draft)
-  )::text, 'UTF8')), 'hex')
-`;
 
 // Both comparisons join on the full identity. SQL NULL means a missing
 // translation, while an empty JSON string is still a real translation.
@@ -89,7 +60,7 @@ const orderedChanges = sql`
 /**
  * Read the active pointer, immutable snapshots and saved translations in one
  * PostgreSQL statement so concurrent saves or rollbacks cannot mix revisions.
- * A comparison only returns differences. For production publishing, use the
+ * A comparison only returns differences. For publishing, use the
  * rows from this exact snapshot to validate QA and construct the bundles.
  */
 export async function readReleaseDiff(
@@ -97,8 +68,8 @@ export async function readReleaseDiff(
 ) {
   const result = await db.execute<ReleaseComparison>(sql`
     WITH ${releaseInputs(projectId, env)}, active AS (
-      SELECT scope.*, r.id AS release_id, r.version_number, r.manifest_json
-      FROM scope LEFT JOIN releases r ON r.id = active_release_id AND r.environment_id = scope.environment_id
+      SELECT revision.*, ${pendingRequest} AS pending_request, r.id AS release_id, r.version_number, r.manifest_json
+      FROM revision LEFT JOIN releases r ON r.id = active_release_id AND r.environment_id = revision.environment_id
     ), snapshots AS (
       SELECT s.locale, s.namespace_name AS namespace,
              CASE WHEN jsonb_typeof(s.messages) = 'object' THEN s.messages END AS messages
@@ -111,8 +82,9 @@ export async function readReleaseDiff(
     ), ${changes}
     SELECT delivery_key, default_locale, environment_id, active_release_id IS NOT NULL AS has_active,
            version_number, manifest_json,
-           ${env === 'prod' ? reviewToken : sql`NULL`} AS review_token,
-           ${mode === 'publish' ? sql`(SELECT items FROM ordered_draft)` : sql`NULL`} AS rows,
+           activation, token AS review_token, pending_request, (SELECT experiments FROM config) AS experiments,
+           COALESCE(manifest_json->'activeExperiments', '[]') IS DISTINCT FROM (SELECT experiments FROM config) AS experiments_changed,
+           ${mode === 'publish' ? sql`(SELECT items FROM ordered_draft)` : sql`'[]'::jsonb`} AS rows,
            COALESCE((SELECT jsonb_agg(jsonb_build_array(locale, namespace)) FROM snapshots), '[]') AS snapshot_bundles,
            EXISTS (SELECT FROM snapshots WHERE messages IS NULL OR messages = '{}')
              OR EXISTS (SELECT FROM live WHERE jsonb_typeof(value) <> 'string') AS invalid_snapshot,
@@ -192,25 +164,25 @@ export async function readReleasePair(
   return result.rows[0];
 }
 
-type Snapshot = { namespaceName: string; locale: string; messages: Record<string, string> };
-
-// Use one atomic insert / snapshot / activation / audit statement in every
-// environment. Prod rechecks its exact reviewed snapshot under the lock.
-// In other environments preserve the exact messages sent to R2, even if a
-// teammate changed a draft during the upload.
+// A request is consumed only by a successful activation. Lock the exact
+// pending row, so a competing rejection or approval cannot also win.
 export async function commitRelease(
   db: Database, projectId: string, manifest: Manifest, bundleHashes: Record<string, string>,
-  actor: ReleaseActor, notes: string | null, snapshots: Snapshot[],
-  sourceActivation: string, deliveredVersion: number | null, expected?: string
+  actor: ReleaseActor, notes: string | null, sourceActivation: string, deliveredVersion: number | null,
+  expected: string, requestId?: string
 ) {
-  const prod = manifest.env === 'prod';
-  const saved = prod ? sql`
-    SELECT c.id, d.namespace, d.locale, jsonb_object_agg(d.key, d.value)
-    FROM created c CROSS JOIN draft d GROUP BY c.id, d.namespace, d.locale
+  const authorized = actor.type === 'user' ? memberAtCommit(projectId, actor, 'reviewer') : sql`TRUE`;
+  const allowed = requestId ? sql`
+    EXISTS (
+      SELECT FROM release_requests q
+      WHERE q.environment_id = source.environment_id AND q.id = ${requestId} AND q.decision IS NULL
+        AND q.requested_by <> ${actor.id} AND q.review_token = source.token
+        AND q.notes IS NOT DISTINCT FROM ${notes} AND ${eligibleRequester(true)}
+      FOR UPDATE OF q
+    )
   ` : sql`
-    SELECT c.id, s."namespaceName", s.locale, s.messages
-    FROM created c CROSS JOIN jsonb_to_recordset(${JSON.stringify(snapshots)}::jsonb)
-      AS s("namespaceName" text, locale text, messages jsonb)
+    NOT EXISTS (SELECT FROM release_requests q
+      WHERE q.environment_id = source.environment_id AND q.decision IS NULL)
   `;
   // Match the strongly consistent R2 source under the environment lock. If
   // an earlier writer is still delivering, compensation must never point to
@@ -232,22 +204,31 @@ export async function commitRelease(
   `;
   const result = await db.execute<Activation & { id: string | null; aligned: boolean }>(sql`
     WITH ${releaseInputs(projectId, manifest.env, true)}, source AS (
-      SELECT s.*, (${aligned}) AS aligned FROM scope s
+      SELECT s.*, (${aligned}) AS aligned FROM revision s
     ), created AS (
       INSERT INTO releases (environment_id, version_number, manifest_json, bundle_hashes, notes, published_by)
       SELECT environment_id, ${manifest.releaseVersion}, ${JSON.stringify(manifest)}::jsonb,
              ${JSON.stringify(bundleHashes)}::jsonb, ${notes}, ${actor.type === 'user' ? actor.id : null}
-      FROM source WHERE aligned AND activation = ${sourceActivation} AND ${prod ? sql`${reviewToken} = ${expected ?? null}` : sql`TRUE`}
+      FROM source WHERE aligned AND activation = ${sourceActivation} AND token = ${expected}
+        AND ${authorized} AND ${allowed}
       ON CONFLICT (environment_id, version_number) DO NOTHING
       RETURNING *
     ), saved AS (
-      INSERT INTO release_snapshots (release_id, namespace_name, locale, messages) ${saved}
+      INSERT INTO release_snapshots (release_id, namespace_name, locale, messages)
+      SELECT c.id, d.namespace, d.locale, jsonb_object_agg(d.key, d.value)
+      FROM created c CROSS JOIN draft d GROUP BY c.id, d.namespace, d.locale
     ), activated AS (
       UPDATE environments e SET active_release_id = c.id
       FROM created c JOIN scope s ON c.environment_id = s.environment_id
       WHERE e.id = c.environment_id
       RETURNING e.id AS environment_id, e.xmin::text AS activation,
                 s.active_release_id AS previous_id, c.version_number AS to_version
+    ), approved AS (
+      UPDATE release_requests q SET decision = 'approve', decision_id = gen_random_uuid(),
+        decided_by = ${actor.id}, reviewer_name = ${actor.name}, approved_version = a.to_version,
+        decided_at = GREATEST(clock_timestamp(), q.requested_at + interval '1 microsecond')
+      FROM activated a WHERE q.id = ${requestId ?? null} AND q.environment_id = a.environment_id AND q.decision IS NULL
+      RETURNING q.decided_at
     ), logged AS (${insertAudit('publish', actor, notes)})
     SELECT source.aligned, c.id, c.environment_id AS "environmentId", c.version_number AS "versionNumber",
            c.manifest_json AS "manifestJson", c.bundle_hashes AS "bundleHashes", c.notes,

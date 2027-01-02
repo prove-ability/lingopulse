@@ -152,15 +152,37 @@ Sync reads and writes editable translations, including drafts. See the [CLI guid
 
 ### Review saved drafts before publishing
 
-In the dashboard, select **dev**, **staging** or **prod** and open **Compare drafts** beside **Publish**. Search by namespace, key or text and filter by locale or change type. Each row shows one translation in the active release alongside its saved value. An empty string and an absent translation are different.
+In the dashboard, select **dev**, **staging** or **prod** and open **Compare drafts** in the workspace header. Search by namespace, key or text and filter by locale or change type. Each row shows one translation in the active release alongside its saved value. An empty string and an absent translation are different.
 
-Before the first release, every saved translation appears as an addition. After a rollback the comparison follows the restored version. Use **Refresh** to pick up changes from a teammate or CLI push. Unsaved edits, project settings and A/B tests are excluded. Publishing is a separate action and includes all saved translations, even when you filter the comparison.
+Before the first release, every saved translation appears as an addition. After a rollback the comparison follows the restored version. Use **Refresh** to pick up changes from a teammate or CLI push. The totals count translations only. Review dialogs also show the default locale and flag changes to active A/B tests. Publishing is a separate action and includes all saved translations, even when you filter the comparison.
 
 **Publish to prod** opens a final review. Check the project, current version, totals and every translation marked for removal. Removing a key translated into three locales counts as three removals. Expand the full comparison to inspect the text. Cancel or press Escape to leave without publishing.
 
-If the saved translations or active release change after comparison, select **Review latest changes** and confirm again. LingoPulse checks the reviewed revision on the server and never retries a rejected publish automatically. **dev** and **staging** keep their direct publish flow.
+If the saved translations or active release change after comparison, select **Review latest changes** and confirm again. LingoPulse checks the reviewed revision on the server and never retries a rejected publish automatically. For owners and admins, **dev** and **staging** keep their direct publish flow when there is no pending request.
 
 **API clients** publishing to prod must first fetch `GET /api/v1/projects/:id/releases/diff?env=prod`. Review the full response, then send its `reviewToken` with `env: "prod"` to `POST /api/v1/projects/:id/releases`. A missing or outdated token returns HTTP 409 with `details.code` set to `REVIEW_REQUIRED`. Fetch a new comparison and obtain a new confirmation. The token does not grant publish access.
+
+### Request and approve a release
+
+The workflow applies separately to **dev**, **staging** and **prod**.
+
+1. **Editor** — Save your drafts, choose **Request release to prod** (or the selected environment), review the changes and add an optional release note. **Send request** leaves the active release and CDN untouched.
+2. **Owner or admin** — Open the same project and environment. Use **Refresh** if the workspace is already open. Choose **Review request** to check the requester, note, additions, edits, removals, default locale and A/B test warning. Choose **Approve and publish** to publish that revision immediately, or **Reject…** to return it with an optional reason. The requester cannot decide their own request, even if promoted.
+3. **Team** — Open **Locales · Releases · Keys → Release audit log**. Match the request ID across the request, decision and publish result. Approval and CDN delivery have separate outcomes. A failed delivery does not reopen the approved request.
+
+One request can be pending per environment. Changes to the saved revision, live release, default locale or active experiments can invalidate it. Removing the requester or reducing them to viewer also prevents approval. An editor can replace an outdated request after reviewing the latest changes. An owner or admin can reject it. Direct publishing, including automation with full secret keys, is blocked until the request is resolved. With no pending request, owners, admins and full secret keys retain direct publishing. Viewers have read-only access. CLI keys cannot access the release workflow.
+
+For API clients, use paths relative to `/api/v1/projects/:id`. Request and decision actions require signed-in users.
+
+| Action | Endpoint and input |
+| --- | --- |
+| Check the queue | `GET /releases/requests?env=prod` returns the current request or `null`. |
+| Review | `GET /releases/diff?env=prod` returns the diff, `reviewToken` and `pendingRequest`. |
+| Request | Editor sends `env`, `reviewToken` and optional `notes` to `POST /releases/requests`. |
+| Approve and publish | A different owner or admin fetches the diff, reviews it and sends `env`, `requestId` and `reviewToken` to `POST /releases`. The release keeps the original note. |
+| Reject | A different owner or admin sends `{}` or optional `notes` to `POST /releases/requests/:id/reject`. |
+
+HTTP 409 with `REQUEST_PENDING` calls for reviewing the pending request. For `REVIEW_REQUIRED`, refresh and review the latest state before taking another action. Never automatically retry a decision.
 
 ## Compare releases and review a rollback
 
@@ -174,7 +196,7 @@ For API clients, all paths below are relative to `/api/v1/projects/:id`. Use rel
 2. Fetch the current impact with `GET /releases/compare?env=prod&from=active&to=<target-id>`. Review the returned versions, changes and experiment summary.
 3. After confirmation, send `{"reviewToken":"<token from step 2>"}` to `POST /releases/<target-id>/rollback`. All environments require this token. A missing or stale review returns HTTP 409 with `REVIEW_REQUIRED`. Refresh the history, review again and obtain a new confirmation. Never automatically retry the action.
 
-Project viewers can compare releases. Rollback requires an owner, admin, editor or full secret key. CLI keys cannot use these routes.
+Project viewers can compare releases. Rollback requires an owner, admin or full secret key. CLI keys cannot use these routes.
 
 ## Release audit log
 
@@ -184,9 +206,9 @@ Open **Locales · Releases · Keys → Release audit log** to see who published 
 - A signed-in action uses the session identity. Secret-key activity uses the key’s database ID. The dashboard abbreviates IDs to distinguish actors with similar names. Bootstrap admin activity has a separate label. No credential material is used for attribution.
 - Each activation starts as `pending` and becomes `succeeded` after the manifest write. Delivery errors are `failed`, and a newer action can leave an older one `superseded`. An interrupted operation may remain unconfirmed. Refresh the history and check delivery before taking further action. Cancellation and rejections before activation leave no execution record.
 
-Both publish and rollback requests accept the optional JSON field `notes`. Read the log with `GET /api/v1/projects/:id/releases/audit?env=prod`. For the next page, send the returned `nextCursor` as `cursor` with the same environment. Project members and full secret keys can read the log. CLI keys cannot. Audit data stays out of public CDN files.
+Direct publication, release requests, rejections and rollbacks accept the optional JSON field `notes` (500 UTF-16 code units). Rejection reasons stay in the audit log. Read the log with `GET /api/v1/projects/:id/releases/audit?env=prod`. For the next page, send the returned `nextCursor` as `cursor` with the same environment. Project members and full secret keys can read the log. CLI keys cannot. Audit data stays out of public CDN files.
 
-**Self-hosting** requires [migration 003](./packages/db/migrations/003-release-audit.sql) before deploying the updated API to an existing database. New installations use [schema.sql](./packages/db/schema.sql). No history is inferred for past actions.
+**Self-hosting** requires [migration 003](./packages/db/migrations/003-release-audit.sql) followed by [migration 004](./packages/db/migrations/004-release-approvals.sql) before deploying the updated API to an existing database. New installations use [schema.sql](./packages/db/schema.sql). No history is inferred for past actions.
 
 ## Dashboard languages
 
@@ -201,7 +223,7 @@ lingopulse/
 │   ├── core/              # @lingopulse/core — zero-dep runtime, BCP 47 fallback, Intl.PluralRules, Korean josa, QA, FNV-1a, Z-test
 │   ├── react/             # @lingopulse/react — CopyProvider (SSR-safe), useT (with dir), <T />, InContextOverlay
 │   ├── i18next-adapter/   # @lingopulse/i18next-adapter — drop-in i18next backend plugin
-│   └── db/                # PostgreSQL schema.sql & Drizzle ORM schema (17 tables)
+│   └── db/                # PostgreSQL schema.sql & Drizzle ORM schema (18 tables)
 ├── apps/
 │   ├── api/               # Hono Workers API (Auth, RBAC, R2 publish/rollback, QA, A/B, Slack webhooks)
 │   ├── dashboard/         # Landing, Free JSON QA Checker, and multi-tenant Dashboard SPA

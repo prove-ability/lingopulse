@@ -225,6 +225,47 @@ export const releaseAuditEvents = pgTable(
   ]
 );
 
+export const releaseRequests = pgTable(
+  'release_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    environmentId: uuid('environment_id').notNull().references(() => environments.id, { onDelete: 'cascade' }),
+    reviewToken: text('review_token').notNull(),
+    fromVersion: integer('from_version'),
+    requestedBy: uuid('requested_by').notNull(),
+    requesterName: text('requester_name'),
+    notes: text('notes'),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+    decision: text('decision', { enum: ['approve', 'reject', 'superseded'] }),
+    decisionId: uuid('decision_id').unique(),
+    decidedBy: uuid('decided_by'),
+    reviewerName: text('reviewer_name'),
+    decisionNotes: text('decision_notes'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    approvedVersion: integer('approved_version'),
+  },
+  (t) => [
+    unique().on(t.environmentId, t.approvedVersion),
+    uniqueIndex('idx_release_requests_pending').on(t.environmentId).where(sql`${t.decision} IS NULL`),
+    index('idx_release_requests_history').on(t.environmentId, t.requestedAt.desc(), t.id.desc()),
+    index('idx_release_decisions_history').on(t.environmentId, t.decidedAt.desc(), t.decisionId.desc())
+      .where(sql`${t.decisionId} IS NOT NULL`),
+    check('release_requests_review_token_check', sql`${t.reviewToken} ~ '^[a-f0-9]{64}$'`),
+    check('release_requests_from_version_check', sql`${t.fromVersion} > 0`),
+    check('release_requests_notes_check', sql`char_length(${t.notes}) <= 500`),
+    check('release_requests_decision_check', sql`${t.decision} IN ('approve', 'reject', 'superseded')`),
+    check('release_requests_decision_notes_check', sql`char_length(${t.decisionNotes}) <= 500`),
+    check('release_requests_approved_version_check', sql`${t.approvedVersion} > 0`),
+    check('release_request_decision', sql`
+      (${t.decision} IS NULL) = (${t.decidedAt} IS NULL)
+      AND COALESCE(${t.decision} IN ('approve', 'reject'), false) = (${t.decidedBy} IS NOT NULL)
+      AND (${t.decidedBy} IS NULL) = (${t.decisionId} IS NULL)
+      AND COALESCE(${t.decision} = 'approve', false) = (${t.approvedVersion} IS NOT NULL)
+      AND (${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.requestedBy})
+    `),
+  ]
+);
+
 export const glossaryTerms = pgTable('glossary_terms', {
   id: uuid('id').defaultRandom().primaryKey(),
   projectId: uuid('project_id')

@@ -24,7 +24,7 @@ export function ReleaseDiffPanel({ client, projectId, env, activeVersion, onRefr
     void client.getReleaseDiff(projectId, env).then(diff => {
       if (cancelled) return;
       if (diff.activeVersion !== activeVersion) return setResult('stale');
-      if (env === 'prod' && diff.reviewToken) onCompared(diff.reviewToken);
+      onCompared(diff.reviewToken);
       setResult(diff);
     }, () => {
       if (!cancelled) setResult('failed');

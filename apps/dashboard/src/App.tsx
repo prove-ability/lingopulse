@@ -9,7 +9,8 @@ import { LandingView } from './components/LandingView';
 import { LegalView, type LegalDocKind } from './components/LegalView';
 import { OnboardingCoachmark } from './components/OnboardingCoachmark';
 import { ReleaseNote } from './components/ReleaseNote';
-import { ProdReviewDialog } from './components/ProdReviewDialog';
+import { releaseAccess, RequestInfo } from './components/ReleaseApproval';
+import { PublishReviewDialog, type ReleaseAction } from './components/PublishReviewDialog';
 import { QaTab } from './components/QaTab';
 import { ReleaseDiffPanel } from './components/ReleaseDiffPanel';
 import { SettingsTab } from './components/SettingsTab';
@@ -32,7 +33,7 @@ import {
   type GlossaryTermRecord,
   type OrgMemberRecord,
   type ProjectSummary,
-  type PublishInput,
+  type PendingRequest,
   type QaIssueRecord,
   type ReleaseRecord,
   type StringItem,
@@ -369,9 +370,13 @@ function ProjectWorkspace({
   const [dirty, setDirty] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const [publishNote, setPublishNote] = useState('');
-  const [comparedProd, setComparedProd] = useState<string>();
+  const [comparedToken, setComparedToken] = useState<string>();
   const [review, setReview] = useState<{ comparedToken?: string } | null>(null);
-  const [loaded, setLoaded] = useState<{ env: EnvironmentName; revision: number } | null>(null);
+  const [loaded, setLoaded] = useState<{
+    env: EnvironmentName;
+    revision: number;
+    pending: PendingRequest | null | undefined;
+  } | null>(null);
   const loadedEnv = loaded?.env;
   const latestRead = useRef(0);
   const [showGuide, setShowGuide] = useState(
@@ -423,7 +428,7 @@ function ProjectWorkspace({
       const read = ++latestRead.current;
       setBusy(true);
       try {
-        const [s, r, k, g, q, exps, mems] = await Promise.all([
+        const [s, r, k, g, q, exps, mems, pending] = await Promise.all([
           client.getStrings(projectId),
           client.getReleases(projectId, targetEnv),
           client.listKeys(projectId),
@@ -431,6 +436,8 @@ function ProjectWorkspace({
           client.listQaIssues(projectId, 'open'),
           client.listExperiments(projectId, targetEnv),
           client.listMembers(projectId),
+          // Keep editing available on failure, but never infer a clear queue.
+          client.getPendingRequest(projectId, targetEnv).catch(() => undefined),
         ]);
         if (read !== latestRead.current) return false;
         setStrings(s);
@@ -443,7 +450,7 @@ function ProjectWorkspace({
         setQaIssues(q);
         setExperiments(exps);
         setMembers(mems);
-        setLoaded({ env: targetEnv, revision: read });
+        setLoaded({ env: targetEnv, revision: read, pending });
         setBanner((current) => current && 'loadError' in current ? null : current);
         return true;
       } catch (err) {
@@ -463,45 +470,58 @@ function ProjectWorkspace({
     void refreshProjectData(selectedProject.id, env);
   }, [selectedProject.id, env, refreshProjectData]);
 
+  const pending = loaded?.env === env ? loaded.pending : undefined;
+  const role = currentUser ? members.find(m => m.userId === currentUser.id)?.role : 'token';
+  const access = releaseAccess(role, currentUser?.id, pending);
+  const mode = access.request ? 'request' : access.decide ? 'approval' : 'prod';
   const publishHint = dirty ? t('app.unsaved')
-    : loadedEnv === env && !strings.length && !releases.length ? t('app.emptyProject') : null;
-  const canPublish = !busy && loadedEnv === env && !publishHint;
+    : loadedEnv === env && !pending && !strings.length && !releases.length ? t('app.emptyProject') : null;
+  const canPublish = !busy && loadedEnv === env && !publishHint && (access.direct || access.request || access.decide);
 
-  async function handlePublish(input: PublishInput) {
-    if (!canPublish || input.env !== env) return;
+  async function handleRelease(command: ReleaseAction) {
+    if (!canPublish) return;
     setBusy(true);
     setBanner(null);
     try {
-      const res = await client.publishRelease(selectedProject.id, input);
+      let message: string;
+      if (command.action === 'request') {
+        if (!access.request) return;
+        await client.requestRelease(selectedProject.id, env, command.reviewToken, command.notes);
+        message = t('approval.sent', { env });
+      } else if (command.action === 'reject') {
+        if (!access.decide || pending?.id !== command.requestId) return;
+        await client.rejectRelease(selectedProject.id, command.requestId, command.notes);
+        message = t('approval.rejected', { env });
+      } else {
+        const { input } = command;
+        if (input.env !== env || (input.requestId
+          ? !access.decide || pending?.id !== input.requestId || pending.stale
+          : !access.direct)) return;
+        const res = await client.publishRelease(selectedProject.id, input);
+        message = t('app.published', { env, version: res.manifest.releaseVersion });
+      }
       setPublishNote('');
       setReview(null);
-      if (env === 'prod') setComparedProd(undefined);
-      setBanner({
-        kind: 'ok',
-        text: t('app.published', { env, version: res.manifest.releaseVersion }),
-      });
+      setComparedToken(undefined);
+      setBanner({ kind: 'ok', text: message });
       await refreshProjectData(selectedProject.id, env);
     } catch (err) {
-      if (env === 'prod' && err instanceof LingoPulseApiError && err.status === 409 && !deliveryUnconfirmed(err)) {
+      const conflict = err instanceof LingoPulseApiError && err.status === 409 && !deliveryUnconfirmed(err);
+      const direct = command.action === 'publish' && !command.input.requestId;
+      if (conflict && direct && env === 'prod' && (err.details as { code?: string })?.code !== 'REQUEST_PENDING') {
         return 'stale' as const;
       }
       setReview(null);
-      if (err instanceof LingoPulseApiError && err.status === 422) {
-        setBanner({
-          kind: 'err',
-          text: t('app.blocked'),
-        });
-      } else {
-        setBanner({
-          kind: 'err',
-          text: deliveryUnconfirmed(err) ? t('audit.delivery') : uiError(err, locale, t('app.publishFailed')),
-        });
-        // The server may have recorded a failed or unconfirmed delivery.
-        // Refresh the visible audit trail without retrying the publish.
-        if (activeTab === 'settings' && (!(err instanceof LingoPulseApiError) || err.status >= 500 || err.status === 409)) {
-          await refreshProjectData(selectedProject.id, env);
-        }
-      }
+      setComparedToken(undefined);
+      setBanner({
+        kind: 'err',
+        text: deliveryUnconfirmed(err) ? t('audit.delivery')
+          : conflict ? t('approval.changed')
+          : err instanceof LingoPulseApiError && err.status === 422 ? t('app.blocked')
+          : uiError(err, locale, t(direct ? 'app.publishFailed' : 'approval.failed')),
+      });
+      // A decision may have reached the server. Refresh only, never replay.
+      await refreshProjectData(selectedProject.id, env);
     } finally {
       setBusy(false);
     }
@@ -536,6 +556,8 @@ function ProjectWorkspace({
                 onClick={() => {
                   if (eName === env) return;
                   setPublishNote('');
+                  setComparedToken(undefined);
+                  setReview(null);
                   setReleases([]);
                   setExperiments([]);
                   setBanner(null);
@@ -650,20 +672,33 @@ function ProjectWorkspace({
                 <path d="m3 6 5 5 5-5" stroke="currentColor" strokeWidth="1.5" />
               </svg>
             </Button>
-            <Button
-              size="sm"
-              disabled={!canPublish}
-              aria-describedby={publishHint ? 'publish-hint' : undefined}
-              aria-haspopup={env === 'prod' ? 'dialog' : undefined}
-              onClick={() => {
-                if (env === 'prod') setReview({ comparedToken: comparedProd });
-                else void handlePublish({ env, notes: publishNote.trim() || undefined });
-              }}
-            >
-              {t('app.publish', { env })}
-            </Button>
+            {(access.direct || access.request || access.decide) && (
+              <Button
+                id={access.request ? 'request-release' : access.decide ? 'review-request' : 'publish-release'}
+                size="sm"
+                disabled={!canPublish}
+                aria-describedby={publishHint ? 'publish-hint' : pending ? 'pending-request' : undefined}
+                aria-haspopup={!access.direct || env === 'prod' ? 'dialog' : undefined}
+                onClick={() => {
+                  if (!access.direct || env === 'prod') setReview({ comparedToken });
+                  else void handleRelease({ action: 'publish', input: { env, notes: publishNote.trim() || undefined } });
+                }}
+              >
+                {access.decide ? t('approval.review')
+                  : access.request ? t(pending ? 'approval.resubmit' : 'approval.request', { env })
+                  : t('app.publish', { env })}
+              </Button>
+            )}
           </div>
-          {env !== 'prod' && (
+          {loadedEnv === env && pending === undefined && (
+            <p className="w-full text-sm text-danger" role="alert">{t('approval.unavailable')}</p>
+          )}
+          {pending && (
+            <div id="pending-request" className="w-full min-w-0" data-stale={pending.stale}>
+              <RequestInfo request={pending} env={env} />
+            </div>
+          )}
+          {access.direct && env !== 'prod' && (
             <details id="publish-note-options" key={env} className="w-full">
               <summary className="ml-auto w-fit cursor-pointer text-xs font-medium text-brand">
                 {t(publishNote.trim() ? 'audit.edit' : 'audit.add')}
@@ -680,8 +715,11 @@ function ProjectWorkspace({
           )}
         </header>
 
-        {review && env === 'prod' && (
-          <ProdReviewDialog
+        {review && pending !== undefined && (
+          <PublishReviewDialog
+            env={env}
+            mode={mode}
+            pending={pending}
             client={client}
             project={selectedProject}
             comparedToken={review.comparedToken}
@@ -691,11 +729,11 @@ function ProjectWorkspace({
             onDismiss={refresh => {
               setReview(null);
               if (refresh) {
-                setComparedProd(undefined);
+                setComparedToken(undefined);
                 void refreshProjectData(selectedProject.id, env);
               }
             }}
-            onConfirm={(reviewToken, notes) => handlePublish({ env: 'prod', reviewToken, notes })}
+            onConfirm={handleRelease}
           />
         )}
 
@@ -713,7 +751,7 @@ function ProjectWorkspace({
           {showDiff && loaded?.env === env && (
             <ReleaseDiffPanel
               key={loaded.revision}
-              onCompared={setComparedProd}
+              onCompared={setComparedToken}
               client={client}
               projectId={selectedProject.id}
               env={env}
@@ -938,7 +976,8 @@ function ProjectWorkspace({
             client={client}
             revision={loadedEnv === env ? loaded?.revision ?? 0 : 0}
             releases={loadedEnv === env ? releases : []}
-            canRollback={!currentUser || !members.some(m => m.userId === currentUser.id && m.role === 'viewer')}
+            canRollback={access.canManage}
+            canManage={access.canManage}
             onRefresh={() => { void refreshProjectData(selectedProject.id, env); }}
             keys={keyList?.projectId === selectedProject.id ? keyList.items : []}
             members={members}
@@ -948,7 +987,7 @@ function ProjectWorkspace({
               setBanner(null);
               try {
                 const res = await client.rollbackRelease(selectedProject.id, releaseId, reviewToken, notes);
-                if (env === 'prod') setComparedProd(undefined);
+                setComparedToken(undefined);
                 setBanner({ kind: 'ok', text: t('app.rolledBack', { version: res.rolledBackTo }) });
                 await refreshProjectData(selectedProject.id, env);
               } finally {

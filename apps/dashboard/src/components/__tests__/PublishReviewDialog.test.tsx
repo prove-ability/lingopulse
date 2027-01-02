@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { CopyProvider } from '@lingopulse/react';
-import type { ProdReview, TranslationChange } from '../../lib/api.js';
+import type { ReleaseReview, TranslationChange } from '../../lib/api.js';
 import { APP_COPY } from '../../lib/dashboardMessages.js';
-import { ProdSummary } from '../ProdReviewDialog.js';
+import { PublishSummary } from '../PublishReviewDialog.js';
 
 const reviewToken = 'e'.repeat(64);
 const key = { namespace: 'cart', key: 'submit' };
@@ -14,11 +14,14 @@ const changes: TranslationChange[] = [
   { ...key, locale: 'zh-Hant', kind: 'removed', before: '', after: null },
 ];
 function render(locale: string, rows = changes, version: number | null = 7, expanded = false) {
-  const review: ProdReview = { env: 'prod', reviewToken, changes: rows, activeVersion: version };
+  const review: ReleaseReview = {
+    env: 'prod', reviewToken, pendingRequest: null, changes: rows, activeVersion: version,
+    defaultLocale: 'en', activeDefaultLocale: version === null ? null : 'en', experimentCount: 0, experimentsChanged: false,
+  };
   return renderToStaticMarkup(
     <CopyProvider project="test" publishableKey="pk_test" locale={locale} defaultLocale="en"
       fallback={APP_COPY} namespaces={['dashboard']} seenSampleRate={0}>
-      <ProdSummary review={review} expanded={expanded} />
+      <PublishSummary review={review} expanded={expanded} />
     </CopyProvider>
   );
 }

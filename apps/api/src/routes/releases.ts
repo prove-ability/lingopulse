@@ -1,19 +1,13 @@
 import { Hono } from 'hono';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import {
   environments,
-  experimentVariants,
-  experiments,
-  namespaces,
   projects,
   releaseAuditEvents,
   releases,
-  stringKeys,
-  translations,
 } from '@lingopulse/db';
 import {
   missingPlaceholders,
-  type ActiveExperiment,
   type BundlePayload,
   type EnvironmentName,
   type Manifest,
@@ -32,6 +26,7 @@ import {
 import {
   commitRollback, failDelivery, finishAudit, readReleaseAudit, releaseActor, releaseNotes, type Activation,
 } from '../lib/releaseAudit.js';
+import { readPendingRequest, rejectRequest, submitRequest } from '../lib/releaseRequests.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
@@ -43,11 +38,12 @@ interface PublishBody {
   env: EnvironmentName;
   notes?: string;
   reviewToken?: string;
+  requestId?: string;
 }
 
 const reviewRequired = {
   ok: false,
-  error: 'Review the latest production changes before publishing.',
+  error: 'Review the latest release changes before continuing.',
   details: { code: 'REVIEW_REQUIRED' },
 } as const;
 
@@ -296,97 +292,95 @@ releaseRoutes.get('/:projectId/releases/diff', async (c) => {
   }
   return c.json({
     ok: true, env, activeVersion: diff.version_number, changes: diff.changes,
-    ...(env === 'prod' ? { reviewToken: diff.review_token } : {}),
+    reviewToken: diff.review_token, pendingRequest: diff.pending_request,
+    defaultLocale: diff.default_locale, activeDefaultLocale: diff.manifest_json?.defaultLocale ?? null,
+    experimentCount: diff.experiments.length, experimentsChanged: diff.experiments_changed,
   });
 });
 
-/**
- * Publishes immutable versioned bundles to R2 via native binding,
- * validates placeholders, then swaps the short-TTL manifest pointer.
- */
-releaseRoutes.post(
-  '/:projectId/releases',
-  requireProjectRole('owner', 'admin', 'editor'),
-  async (c) => {
-  const projectId = c.req.param('projectId');
-  const body = await c.req.json<PublishBody>().catch(() => null);
-  if (!body || !isEnvironment(body.env)) {
-    return c.json({ ok: false, error: 'Specify one env (dev, staging or prod)' }, 400);
+const requestPending = {
+  ok: false,
+  error: 'Review or reject the pending release request first.',
+  details: { code: 'REQUEST_PENDING' },
+} as const;
+
+const signedDecision = { ok: false, error: 'A different signed-in owner or admin must review this request.' };
+const validToken = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+releaseRoutes.get('/:projectId/releases/requests', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const names = c.req.queries('env');
+  const env = names?.[0];
+  if (names?.length !== 1 || !isEnvironment(env)) {
+    return c.json({ ok: false, error: 'Specify one environment' }, 400);
   }
+  const result = await readPendingRequest(createDb(c.env.DATABASE_URL), c.req.param('projectId'), env);
+  if (!result) return c.json({ ok: false, error: 'Environment not found' }, 404);
+  return c.json({ ok: true, env, request: result.request });
+});
+
+releaseRoutes.post('/:projectId/releases/requests', requireProjectRole('editor'), async (c) => {
+  if (!c.var.authUser) return c.json({ ok: false, error: 'A signed-in editor must request publication.' }, 403);
+  const body = await c.req.json<PublishBody>().catch(() => null);
+  if (!body || !isEnvironment(body.env)) return c.json({ ok: false, error: 'Specify one environment' }, 400);
   const notes = releaseNotes(body.notes);
   if (notes === undefined) return c.json(invalidNotes, 400);
-  if (body.env === 'prod' && (typeof body.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(body.reviewToken))) {
-    return c.json(reviewRequired, 409);
-  }
-
+  if (!validToken(body.reviewToken)) return c.json(reviewRequired, 409);
+  const projectId = c.req.param('projectId');
   const db = createDb(c.env.DATABASE_URL);
-  const [project] = await db
-    .select()
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .limit(1);
-  if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+  const diff = await readReleaseDiff(db, projectId, body.env, 'publish');
+  if (!diff) return c.json({ ok: false, error: 'Environment not found' }, 404);
+  if (!validSnapshot(diff, body.env) || diff.review_token !== body.reviewToken) return c.json(reviewRequired, 409);
+  if (diff.pending_request && !diff.pending_request.stale) return c.json(requestPending, 409);
+  const checked = prepareBundles(diff);
+  if ('error' in checked) return c.json(checked, 422);
+  const request = await submitRequest(db, projectId, body.env, diff, releaseActor(c.var), notes);
+  if (!request) return c.json(reviewRequired, 409);
+  return c.json({ ok: true, request }, 201);
+});
 
-  const [envRow] = await db
-    .select({ id: environments.id, name: environments.name, activation: sql<string>`xmin::text` })
-    .from(environments)
-    .where(and(eq(environments.projectId, projectId), eq(environments.name, body.env)))
-    .limit(1);
-  if (!envRow) return c.json({ ok: false, error: 'Environment not found' }, 404);
+releaseRoutes.post('/:projectId/releases/requests/:id/reject', requireProjectRole('owner', 'admin'), async (c) => {
+  if (!c.var.authUser) return c.json(signedDecision, 403);
+  const id = c.req.param('id');
+  if (!releaseIdPattern.test(id)) return c.json({ ok: false, error: 'Invalid request ID' }, 400);
+  const body = await c.req.json<{ notes?: string }>().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json(invalidNotes, 400);
+  const notes = releaseNotes(body.notes);
+  if (notes === undefined) return c.json(invalidNotes, 400);
+  const result = await rejectRequest(
+    createDb(c.env.DATABASE_URL), c.req.param('projectId'), id, releaseActor(c.var), notes
+  );
+  if (result?.self) return c.json(signedDecision, 403);
+  if (!result?.rejected) return c.json(reviewRequired, 409);
+  return c.json({ ok: true });
+});
 
-  const [latestRelease] = await db
-    .select({ versionNumber: releases.versionNumber })
-    .from(releases)
-    .where(eq(releases.environmentId, envRow.id))
-    .orderBy(desc(releases.versionNumber))
-    .limit(1);
-
-  const nextVersion = (latestRelease?.versionNumber ?? 0) + 1;
-
-  const review = body.env === 'prod' ? await readReleaseDiff(db, projectId, body.env, 'publish') : undefined;
-  if (body.env === 'prod' && (!review?.rows || !validSnapshot(review, body.env) ||
-      review.review_token !== body.reviewToken || review.environment_id !== envRow.id ||
-      review.default_locale !== project.defaultLocale || review.delivery_key !== project.deliveryKey)) {
-    return c.json(reviewRequired, 409);
-  }
-  const rows = review?.rows?.map(row => ({ ...row, namespaceName: row.namespace })) ?? await db
-    .select({
-      keyId: stringKeys.id,
-      namespaceName: namespaces.name,
-      key: stringKeys.key,
-      placeholders: stringKeys.placeholders,
-      locale: translations.locale,
-      value: translations.value,
-    })
-    .from(translations)
-    .innerJoin(stringKeys, eq(translations.stringKeyId, stringKeys.id))
-    .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
-    .where(and(eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false)));
-
+function prepareBundles(review: ReleaseComparison) {
+  const rows = review.rows;
   // Read source text from this same snapshot. Older metadata may omit i18next
   // tokens or store their names without the double braces.
   const sources = new Map<string, string>();
   for (const row of rows) {
-    if (row.locale === project.defaultLocale) sources.set(row.keyId, row.value);
+    if (row.locale === review.default_locale) sources.set(row.keyId, row.value);
   }
   const placeholderErrors: Array<{ key: string; locale: string; missing: string[] }> = [];
   const grouped = new Map<string, Map<string, string>>();
 
   for (const row of rows) {
-    if (!validBundlePart(row.locale) || !validBundleNamespace(row.namespaceName)) {
-      return c.json({ ok: false, error: 'Invalid locale or namespace for CDN delivery' }, 422);
+    if (!validBundlePart(row.locale) || !validBundleNamespace(row.namespace)) {
+      return { ok: false, error: 'Invalid locale or namespace for CDN delivery' };
     }
     const expected = Array.isArray(row.placeholders) ? row.placeholders : [];
     const missing = missingPlaceholders(sources.get(row.keyId) ?? '', row.value, expected);
     if (missing.length > 0) {
       placeholderErrors.push({
-        key: `${row.namespaceName}:${row.key}`,
+        key: `${row.namespace}:${row.key}`,
         locale: row.locale,
         missing,
       });
     }
 
-    const groupKey = `${row.locale}::${row.namespaceName}`;
+    const groupKey = `${row.locale}::${row.namespace}`;
     // Saved keys are literal strings, including names inherited from Object.
     const map = grouped.get(groupKey) ?? new Map<string, string>();
     map.set(row.key, row.value);
@@ -394,29 +388,83 @@ releaseRoutes.post(
   }
 
   if (placeholderErrors.length > 0) {
-    return c.json(
-      { ok: false, error: 'Placeholder validation failed', details: placeholderErrors },
-      422
-    );
+    return { ok: false, error: 'Placeholder validation failed', details: placeholderErrors };
+  }
+  return { grouped };
+}
+
+/**
+ * Publishes immutable versioned bundles to R2 via native binding,
+ * validates placeholders, then swaps the short-TTL manifest pointer.
+ */
+releaseRoutes.post(
+  '/:projectId/releases',
+  requireProjectRole('owner', 'admin'),
+  async (c) => {
+  const projectId = c.req.param('projectId');
+  const body = await c.req.json<PublishBody>().catch(() => null);
+  if (!body || !isEnvironment(body.env)) {
+    return c.json({ ok: false, error: 'Specify one env (dev, staging or prod)' }, 400);
+  }
+  if (body.requestId !== undefined) {
+    if (!c.var.authUser) return c.json(signedDecision, 403);
+    if (typeof body.requestId !== 'string' || !releaseIdPattern.test(body.requestId)) {
+      return c.json({ ok: false, error: 'Invalid request ID' }, 400);
+    }
+    if (body.notes !== undefined) {
+      return c.json({ ok: false, error: 'Approvals preserve the requested release note.' }, 400);
+    }
+  }
+  let notes = releaseNotes(body.notes);
+  if (notes === undefined) return c.json(invalidNotes, 400);
+  if ((body.env === 'prod' || body.requestId) && !validToken(body.reviewToken)) {
+    return c.json(reviewRequired, 409);
   }
 
+  const db = createDb(c.env.DATABASE_URL);
+  const review = await readReleaseDiff(db, projectId, body.env, 'publish');
+  if (!review) return c.json({ ok: false, error: 'Environment not found' }, 404);
+  const pending = review.pending_request;
+  if (body.requestId) {
+    if (!pending || pending.id !== body.requestId) return c.json(reviewRequired, 409);
+    if (pending.requestedBy.id === c.var.authUser?.userId) return c.json(signedDecision, 403);
+    if (pending.stale) return c.json(reviewRequired, 409);
+    notes = pending.notes;
+  } else if (pending) {
+    return c.json(requestPending, 409);
+  }
+  if ((body.reviewToken !== undefined && body.reviewToken !== review.review_token) ||
+      !validSnapshot(review, body.env)) return c.json(reviewRequired, 409);
+  const checked = prepareBundles(review);
+  if ('error' in checked) return c.json(checked, 422);
+  const { grouped } = checked;
+
+  const [project] = await db.select({
+    name: projects.name, slug: projects.slug, deliveryKey: projects.deliveryKey,
+    defaultLocale: projects.defaultLocale, slackWebhookUrl: projects.slackWebhookUrl,
+  }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+  if (project.defaultLocale !== review.default_locale || project.deliveryKey !== review.delivery_key) {
+    return c.json(reviewRequired, 409);
+  }
+  const [latestRelease] = await db
+    .select({ versionNumber: releases.versionNumber })
+    .from(releases)
+    .where(eq(releases.environmentId, review.environment_id))
+    .orderBy(desc(releases.versionNumber))
+    .limit(1);
+  const nextVersion = (latestRelease?.versionNumber ?? 0) + 1;
+
   const cdnBase = resolveCdnBase(c.req.url, c.env.CDN_BASE_URL);
-  const path = deliveryPath(project.deliveryKey, envRow.name);
+  const path = deliveryPath(project.deliveryKey, body.env);
   const manifestLocales: Manifest['locales'] = {};
   const bundleHashes: Record<string, string> = {};
-  const snapshotsToInsert: Array<{
-    namespaceName: string;
-    locale: string;
-    messages: Record<string, string>;
-  }> = [];
-
   const bundleUploadTasks: Array<{
     locale: string;
     namespaceName: string;
     objectKey: string;
     serialized: string;
     hash: string;
-    messages: Record<string, string>;
   }> = [];
 
   for (const [groupKey, entries] of grouped.entries()) {
@@ -440,7 +488,6 @@ releaseRoutes.post(
       objectKey,
       serialized,
       hash,
-      messages,
     });
   }
 
@@ -468,47 +515,7 @@ releaseRoutes.post(
       bytes: task.serialized.length,
     };
     bundleHashes[`${task.locale}:${task.namespaceName}`] = task.hash;
-    snapshotsToInsert.push({
-      namespaceName: task.namespaceName,
-      locale: task.locale,
-      messages: task.messages,
-    });
   }
-
-  // Collect running A/B experiments for this environment so SDKs bucket traffic immediately
-  const runningExps = await db
-    .select({
-      id: experiments.id,
-      namespace: namespaces.name,
-      stringKey: stringKeys.key,
-      trafficPercent: experiments.trafficPercent,
-    })
-    .from(experiments)
-    .innerJoin(stringKeys, eq(experiments.stringKeyId, stringKeys.id))
-    .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
-    .where(
-      and(eq(experiments.environmentId, envRow.id), eq(experiments.status, 'running'))
-    );
-
-  const activeExperiments: ActiveExperiment[] = await Promise.all(
-    runningExps.map(async (exp) => {
-      const variants = await db
-        .select()
-        .from(experimentVariants)
-        .where(eq(experimentVariants.experimentId, exp.id));
-      return {
-        id: exp.id,
-        namespace: exp.namespace,
-        stringKey: exp.stringKey,
-        trafficPercent: exp.trafficPercent,
-        variants: variants.map((v) => ({
-          key: v.variantKey,
-          weight: v.weight,
-          messages: v.messages ?? {},
-        })),
-      };
-    })
-  );
 
   const manifest: Manifest = {
     schemaVersion: 1,
@@ -518,26 +525,26 @@ releaseRoutes.post(
     publishedAt: new Date().toISOString(),
     defaultLocale: project.defaultLocale,
     locales: manifestLocales,
-    activeExperiments,
+    activeExperiments: review.experiments,
   };
 
   const manifestKey = `${path}/manifest.json`;
   const previous = await c.env.BUNDLES.get(manifestKey);
   const live = await previous?.json<Manifest>().catch(() => null);
-  if (previous && (live?.project !== project.deliveryKey || live.env !== envRow.name ||
+  if (previous && (live?.project !== project.deliveryKey || live.env !== body.env ||
       !Number.isInteger(live.releaseVersion) || live.releaseVersion <= 0 || live.releaseVersion > 2147483647)) {
     return c.json(deliveryUnconfirmed, 409);
   }
   const committed = await commitRelease(
-    db, projectId, manifest, bundleHashes, releaseActor(c.var), notes, snapshotsToInsert,
-    envRow.activation, live?.releaseVersion ?? null, body.reviewToken
+    db, projectId, manifest, bundleHashes, releaseActor(c.var), notes,
+    review.activation, live?.releaseVersion ?? null, review.review_token, body.requestId
   );
   const superseded = { ok: false, error: 'A newer action changed the active release' };
   if (committed?.aligned === false) return c.json(deliveryUnconfirmed, 409);
-  if (!committed?.id) return c.json(body.env === 'prod' ? reviewRequired : superseded, 409);
+  if (!committed?.id) return c.json(reviewRequired, 409);
   const { aligned, eventId, activation, previousId, ...createdRelease } = committed;
   const delivery = await deliverAndRecord(
-    db, c.env.BUNDLES, manifestKey, previous, envRow.id, committed.id, manifest,
+    db, c.env.BUNDLES, manifestKey, previous, review.environment_id, committed.id, manifest,
     { eventId, activation, previousId }
   );
   if (delivery === 'failed') return c.json({ ok: false, error: 'Could not update release manifest' }, 503);
@@ -555,7 +562,7 @@ releaseRoutes.post(
           { label: 'Project', value: `\`${project.slug}\`` },
           { label: 'Environment / Version', value: `\`${body.env}\` · *v${nextVersion}*` },
           { label: 'Bundles', value: `${bundleUploadTasks.length}개 번들` },
-          { label: 'Active A/B', value: `${activeExperiments.length}건` },
+          { label: 'Active A/B', value: `${review.experiments.length}건` },
         ],
         dashboardUrl: c.env.DASHBOARD_URL,
       }).catch(() => {})
@@ -570,7 +577,7 @@ releaseRoutes.post(
  */
 releaseRoutes.post(
   '/:projectId/releases/:releaseId/rollback',
-  requireProjectRole('owner', 'admin', 'editor'),
+  requireProjectRole('owner', 'admin'),
   async (c) => {
   const projectId = c.req.param('projectId');
   const releaseId = c.req.param('releaseId');

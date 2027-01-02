@@ -23,6 +23,8 @@ export function DeliveryBadge({ status }: { status: DeliveryStatus }) {
   return <Badge tone={tone[status]}>{t(`audit.${status}`)}</Badge>;
 }
 
+const actionIcon = { publish: '↑', rollback: '↶', request: '→', approve: '✓', reject: '×' };
+
 export function AuditEvents({ events }: { events: ReleaseEvent[] }) {
   const { t, locale } = useDashboardCopy();
   const formatter = new Intl.DateTimeFormat(locale, {
@@ -32,18 +34,26 @@ export function AuditEvents({ events }: { events: ReleaseEvent[] }) {
   return (
     <ol className="divide-y divide-line">
       {events.map(event => (
-        <li key={event.id} data-event={event.action} data-status={event.status}
+        <li key={event.id} data-event={event.action} data-status={event.status} data-request-id={event.requestId}
           className="flex min-w-0 items-start gap-3 py-4 text-sm last:pb-0">
           <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-lg text-lg ${
-            event.action === 'publish' ? 'bg-brand-soft text-brand' : 'bg-amber-500/10 text-warning'
-          }`}>{event.action === 'publish' ? '↑' : '↶'}</span>
+            event.action === 'reject' || event.action === 'rollback' ? 'bg-amber-500/10 text-warning' : 'bg-brand-soft text-brand'
+          }`}>{actionIcon[event.action]}</span>
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="font-semibold">{t(`audit.${event.action}`)}</span>
-              <span className="font-mono text-xs font-semibold" dir="ltr">
-                {event.fromVersion !== null && 'v' + event.fromVersion + ' → '}v{event.toVersion}
-              </span>
-              <DeliveryBadge status={event.status} />
+              {event.toVersion !== null ? (
+                <span className="font-mono text-xs font-semibold" dir="ltr">
+                  {event.fromVersion !== null && 'v' + event.fromVersion + ' → '}v{event.toVersion}
+                </span>
+              ) : event.fromVersion !== null && (
+                <span className="text-xs text-ink-muted">{t('approval.base', { version: event.fromVersion })}</span>
+              )}
+              {event.requestId && (
+                <Badge>{t('approval.id', { id: event.requestId.slice(0, 8) })}</Badge>
+              )}
+              {(event.action === 'publish' || event.action === 'rollback' || event.status === 'superseded') &&
+                <DeliveryBadge status={event.status} />}
               <time className="text-xs text-ink-muted sm:ml-auto" dateTime={event.createdAt}>
                 {formatter.format(new Date(event.createdAt))}
               </time>
