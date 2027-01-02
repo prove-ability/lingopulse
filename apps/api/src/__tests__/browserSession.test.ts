@@ -1,9 +1,12 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { signUserSession } from '../lib/session.js';
 import { app, bootstrap, env, pg } from './releaseFixture.js';
 
 const origin = 'https://dashboard.example.test';
-const bindings = { ...env, DASHBOARD_URL: origin + '/' };
+const bindings = {
+  ...env, DASHBOARD_URL: origin + '/',
+  SESSION_RESTORE_LIMITER: { limit: async () => ({ success: true }) },
+};
 const path = '/auth/browser-session';
 const marker = 'X-LingoPulse-Session';
 const user = { id: crypto.randomUUID(), email: 'member@example.test', name: 'Member' };
@@ -84,6 +87,61 @@ it('limits credentialed preflights to the configured origin and supports the ide
     const local = await send(route, 'OPTIONS', { ...headers, origin: 'http://localhost:5173' });
     expect(local.headers.get('Access-Control-Allow-Credentials')).toBeNull();
     expect(local.headers.get('Access-Control-Max-Age')).toBeNull();
+  }
+});
+
+it('keeps restore preflights outside the quota and returns a readable 429 without changing the cookie', async () => {
+  const limit = vi.fn().mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({ success: true });
+  const url = '/api/v1' + path + '/restore';
+  const request = (method: string, headers: Record<string, string>) =>
+    app.request(url, { method, headers }, { ...bindings, SESSION_RESTORE_LIMITER: { limit } });
+  const preflight = await request('OPTIONS', {
+    origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-lingopulse-session',
+  });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('x-lingopulse-session');
+  expect(preflight.headers.get('Access-Control-Max-Age')).toBe('600');
+
+  const { token } = await session();
+  const headers = { ...current(token), [marker]: 'restore', 'CF-Connecting-IP': '192.0.2.10' };
+  const denied = await request('POST', { ...headers, [marker]: 'start' });
+  expect(denied.status).toBe(403);
+  const foreign = await request('POST', { ...headers, origin: 'https://other.example.test' });
+  expect(foreign.status).toBe(403);
+  expect(foreign.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  expect(foreign.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+  expect(limit).not.toHaveBeenCalled();
+
+  const limited = await request('POST', headers);
+  expect(limit).toHaveBeenCalledExactlyOnceWith({ key: '192.0.2.10' });
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get('Retry-After')).toBe('10');
+  expect(limited.headers.get('Access-Control-Expose-Headers')).toContain('Retry-After');
+  expect(await limited.json()).toMatchObject({ ok: false, details: { code: 'SESSION_RESTORE_LIMITED' } });
+  const next = await request('POST', headers);
+  expect(next.status).toBe(200);
+  expect(await next.json()).toMatchObject({ user });
+  for (const res of [preflight, denied, limited, next]) {
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+    expect(res.headers.get('Vary')).toContain('Origin');
+    expect(res.headers.get('Set-Cookie')).toBeNull();
+    if (res !== preflight) expect(res.headers.get('Cache-Control')).toBe('no-store');
+  }
+});
+
+it('fails closed when the restore limiter is unavailable', async () => {
+  const { token } = await session();
+  for (const limiter of [undefined, { limit: async () => { throw new Error('unavailable'); } }]) {
+    const res = await app.request('/api/v1' + path + '/restore', {
+      method: 'POST', headers: { ...current(token), [marker]: 'restore' },
+    }, { ...bindings, SESSION_RESTORE_LIMITER: limiter });
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('Set-Cookie')).toBeNull();
+    expect(await res.json()).not.toHaveProperty('user');
   }
 });
 

@@ -11,5 +11,6 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   GEMINI_API_KEY?: string;
   OPENAI_API_KEY?: string;
+  SESSION_RESTORE_LIMITER: RateLimit;
   BUNDLES: R2Bucket;
 }

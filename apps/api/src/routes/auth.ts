@@ -292,6 +292,22 @@ authRoutes.post('/browser-session/restore', async (c) => {
   if (c.req.header(SESSION_HEADER) !== 'restore' || c.req.header('authorization') !== undefined) {
     return c.json({ ok: false, error: 'Invalid session request' }, 403);
   }
+  // Run inside dashboardCors so a throttled restore is readable by the dashboard.
+  // Use the edge-provided address, never a client-supplied forwarding chain.
+  let allowed: boolean;
+  try {
+    const key = c.req.header('CF-Connecting-IP') || 'unknown';
+    allowed = (await c.env.SESSION_RESTORE_LIMITER.limit({ key })).success;
+  } catch {
+    return c.json({ ok: false, error: 'Session check temporarily unavailable' }, 503);
+  }
+  if (!allowed) {
+    c.header('Retry-After', '10');
+    c.header('Access-Control-Expose-Headers', 'Retry-After');
+    return c.json({
+      ok: false, error: 'Too many session checks', details: { code: 'SESSION_RESTORE_LIMITED' },
+    }, 429);
+  }
   const payload = await cookieUser(c, getSessionSecret(c.env));
   return c.json(payload ? browserSession(payload) : { ok: true, user: null });
 });
