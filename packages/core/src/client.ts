@@ -7,10 +7,11 @@ import {
   resolveBestLocale,
   type TextDirection,
 } from './locale.js';
+import { fetchSnapshot, parseSnapshot, validManifest, type Snapshot } from './snapshot.js';
+import { beginRefresh } from './snapshotCache.js';
 import type {
   ActiveExperiment,
   ApplyMode,
-  BundlePayload,
   EnvironmentName,
   FallbackTree,
   LingoPulseOptions,
@@ -22,20 +23,9 @@ import type {
 
 const DEFAULT_CDN_BASE = 'https://lingopulse-cdn.proveailab.dev';
 const DEFAULT_API_BASE = 'https://lingopulse-api.proveailab.dev';
-const CACHE_PREFIX = 'lp_cache_v1';
-
-interface CachedSnapshot {
-  releaseVersion: number;
-  hashes: Record<string, string>;
-  messages: FallbackTree;
-  activeExperiments: ActiveExperiment[];
-}
+const LEGACY_PREFIX = 'lp_cache_v1';
 
 type Listener = () => void;
-
-function hasBrowserStorage(): boolean {
-  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
-}
 
 function randomId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -59,8 +49,12 @@ export class LingoPulseClient {
 
   private locale: string;
   private defaultLocale: string | undefined;
+  private readonly fallback: FallbackTree;
+  private readonly configuredDefault?: string;
   private messages: FallbackTree;
-  private hashes: Record<string, string> = {};
+  // May be newer than the visible render in next-load mode.
+  private latest?: Snapshot;
+  private loadGeneration = 0;
   private experiments: ActiveExperiment[] = [];
   private experimentAssignments = new Map<string, string>();
   private reportedExposures = new Set<string>();
@@ -76,10 +70,9 @@ export class LingoPulseClient {
     this.env = options.env ?? 'prod';
     this.publishableKey = options.publishableKey;
     this.locale = normalizeLocale(options.locale) || options.locale;
-    this.defaultLocale = options.defaultLocale
-      ? normalizeLocale(options.defaultLocale)
-      : undefined;
-    this.namespaces = options.namespaces ?? ['common'];
+    this.configuredDefault = options.defaultLocale ? normalizeLocale(options.defaultLocale) : undefined;
+    this.defaultLocale = this.configuredDefault;
+    this.namespaces = Array.from(new Set(options.namespaces ?? ['common']));
     this.cdnBaseUrl = (options.cdnBaseUrl ?? DEFAULT_CDN_BASE).replace(/\/$/, '');
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_API_BASE).replace(/\/$/, '');
     this.applyMode = options.applyMode ?? 'next-load';
@@ -92,7 +85,8 @@ export class LingoPulseClient {
     this.sessionId = randomId('sess');
     this.anonId = options.anonId ?? this.getOrCreateAnonId();
 
-    this.messages = this.cloneFallback(options.fallback);
+    this.fallback = this.cloneFallback(options.fallback);
+    this.messages = this.cloneFallback(this.fallback);
 
     // Apply previously cached OTA snapshot immediately unless `ssrSafe` defers it to mount
     if (!options.ssrSafe) {
@@ -127,14 +121,14 @@ export class LingoPulseClient {
   }
 
   private get cacheKey(): string {
-    return `${CACHE_PREFIX}:${this.project}:${this.env}`;
+    return `lp_cache_v2:${encodeURIComponent(this.cdnBaseUrl)}:${this.project}:${this.env}`;
   }
 
   private cloneFallback(fallback?: FallbackTree): FallbackTree {
-    const copy: FallbackTree = {};
+    const copy: FallbackTree = Object.create(null);
     if (!fallback) return copy;
     for (const [loc, nsMap] of Object.entries(fallback)) {
-      copy[loc] = {};
+      copy[loc] = Object.create(null);
       for (const [ns, msgMap] of Object.entries(nsMap)) {
         copy[loc]![ns] = { ...msgMap };
       }
@@ -143,9 +137,9 @@ export class LingoPulseClient {
   }
 
   private getOrCreateAnonId(): string {
-    if (!hasBrowserStorage()) return randomId('anon');
+    if (typeof window === 'undefined') return randomId('anon');
     try {
-      const storageKey = `${CACHE_PREFIX}:anon_id`;
+      const storageKey = `${LEGACY_PREFIX}:anon_id`;
       const existing = window.localStorage.getItem(storageKey);
       if (existing) return existing;
       const created = randomId('anon');
@@ -157,39 +151,33 @@ export class LingoPulseClient {
   }
 
   private hydrateFromStorage(): boolean {
-    if (!hasBrowserStorage()) return false;
+    if (typeof window === 'undefined') return false;
     this.cacheHydrated = true;
     try {
+      // v0.2.0 merged fallback, overrides and obsolete keys. Its hashes cannot
+      // prove ownership, so never render or reuse those entries, even offline.
       const raw = window.localStorage.getItem(this.cacheKey);
-      if (!raw) return false;
-      const snapshot = JSON.parse(raw) as CachedSnapshot;
-      this.releaseVersion = snapshot.releaseVersion ?? 0;
-      this.hashes = snapshot.hashes ?? {};
-      this.experiments = snapshot.activeExperiments ?? [];
-
-      for (const [loc, nsMap] of Object.entries(snapshot.messages ?? {})) {
-        if (!this.messages[loc]) this.messages[loc] = {};
-        for (const [ns, msgMap] of Object.entries(nsMap)) {
-          this.messages[loc]![ns] = {
-            ...(this.messages[loc]![ns] ?? {}),
-            ...msgMap,
-          };
-        }
-      }
+      const snapshot = raw && parseSnapshot(raw);
+      if (!snapshot) return false;
+      this.latest = snapshot;
+      this.activate(snapshot);
       return true;
     } catch {
-      // Never break customer app on corrupt cache
       return false;
     }
   }
 
-  private persistSnapshot(snapshot: CachedSnapshot): void {
-    if (!hasBrowserStorage()) return;
-    try {
-      window.localStorage.setItem(this.cacheKey, JSON.stringify(snapshot));
-    } catch {
-      // Ignore quota or privacy mode errors
+  private activate(snapshot: Snapshot): void {
+    const tree = this.cloneFallback(this.fallback);
+    for (const { locale, namespace, messages } of snapshot.bundles) {
+      const entry = tree[locale] ??= Object.create(null);
+      entry[namespace] = { ...entry[namespace], ...messages };
     }
+    this.messages = tree;
+    this.defaultLocale = this.configuredDefault ?? normalizeLocale(snapshot.defaultLocale);
+    this.experiments = snapshot.activeExperiments;
+    this.experimentAssignments.clear();
+    this.releaseVersion = snapshot.releaseVersion;
   }
 
   private handlePageHide = (): void => {
@@ -229,8 +217,8 @@ export class LingoPulseClient {
     const chain = getLocaleFallbackChain(this.locale, this.defaultLocale);
     for (const candidate of chain) {
       const matched = resolveBestLocale(candidate, Object.keys(this.messages));
-      const val = matched ? this.messages[matched]?.[namespace]?.[key] : undefined;
-      if (val !== undefined) return val;
+      const values = matched ? this.messages[matched]?.[namespace] : undefined;
+      if (values && Object.hasOwn(values, key)) return values[key]!;
     }
     return key;
   }
@@ -240,9 +228,8 @@ export class LingoPulseClient {
    * and notifies React subscribers so the edited copy reflects on-screen immediately.
    */
   setLocalOverride(namespace: string, key: string, value: string, locale = this.locale): void {
-    if (!this.messages[locale]) this.messages[locale] = {};
-    if (!this.messages[locale]![namespace]) this.messages[locale]![namespace] = {};
-    this.messages[locale]![namespace]![key] = value;
+    const entry = this.messages[locale] ??= Object.create(null);
+    entry[namespace] = { ...entry[namespace], [key]: value };
     this.notify();
   }
 
@@ -260,76 +247,39 @@ export class LingoPulseClient {
   }
 
   /**
-   * Fetches latest pointer manifest and only downloads immutable bundles whose hashes changed.
+   * Only the most recent load may commit. Compare request order, never version
+   * numbers: a later request for a lower release is a valid rollback.
    */
   async load(targetLocale = this.locale): Promise<void> {
+    const generation = ++this.loadGeneration;
+    const refresh = beginRefresh(this.cacheKey);
     try {
       const manifestUrl = `${this.cdnBaseUrl}/v1/${encodeURIComponent(this.project)}/${encodeURIComponent(this.env)}/manifest.json`;
       const res = await this.fetchImpl(manifestUrl, { cache: 'default' });
       if (!res.ok) return;
-
       const manifest = (await res.json()) as Manifest;
-      if (!this.defaultLocale && manifest.defaultLocale) {
-        this.defaultLocale = normalizeLocale(manifest.defaultLocale);
-      }
+      if (generation !== this.loadGeneration || !validManifest(manifest, this.project, this.env)) return;
 
-      const availableLocales = Object.keys(manifest.locales);
-      const matchedLocale = resolveBestLocale(
-        targetLocale,
-        availableLocales,
-        this.defaultLocale ?? manifest.defaultLocale
+      const previous = this.latest;
+      const next = await fetchSnapshot(
+        manifest, previous, targetLocale, this.configuredDefault, this.namespaces, this.fetchImpl
       );
-      if (!matchedLocale) return;
+      if (generation !== this.loadGeneration) return;
+      if (!refresh.commit(next, manifest, `${LEGACY_PREFIX}:${this.project}:${this.env}`)) return;
+      this.cacheHydrated = true;
+      this.latest = next;
 
-      const localeEntry = manifest.locales[matchedLocale];
-      if (!localeEntry) return;
-
-      const nextMessages: FallbackTree = this.cloneFallback(this.messages);
-      const nextHashes: Record<string, string> = { ...this.hashes };
-      let changed = false;
-
-      await Promise.all(
-        this.namespaces.map(async (ns) => {
-          const ref = localeEntry[ns];
-          if (!ref) return;
-          const hashKey = `${matchedLocale}:${ns}`;
-          if (this.hashes[hashKey] === ref.hash) return;
-
-          const bundleRes = await this.fetchImpl(ref.url, { cache: 'force-cache' });
-          if (!bundleRes.ok) return;
-          const payload = (await bundleRes.json()) as BundlePayload;
-
-          if (!nextMessages[matchedLocale]) nextMessages[matchedLocale] = {};
-          nextMessages[matchedLocale]![ns] = {
-            ...(nextMessages[matchedLocale]![ns] ?? {}),
-            ...payload.messages,
-          };
-          nextHashes[hashKey] = ref.hash;
-          changed = true;
-        })
-      );
-
-      const nextSnapshot: CachedSnapshot = {
-        releaseVersion: manifest.releaseVersion,
-        hashes: nextHashes,
-        messages: nextMessages,
-        activeExperiments: manifest.activeExperiments ?? [],
-      };
-
-      this.persistSnapshot(nextSnapshot);
-
-      // Update active in-memory state only if immediate mode, or if nothing changed except metadata
-      if (this.applyMode === 'immediate' && (changed || manifest.releaseVersion !== this.releaseVersion)) {
-        this.messages = nextMessages;
-        this.hashes = nextHashes;
-        this.experiments = nextSnapshot.activeExperiments;
-        this.releaseVersion = manifest.releaseVersion;
-        this.notify();
-      } else if (this.experiments.length === 0 && nextSnapshot.activeExperiments.length > 0) {
-        this.experiments = nextSnapshot.activeExperiments;
-      }
+      // Keep the current render, default locale and experiments together.
+      if (this.applyMode === 'next-load') return;
+      if (previous?.releaseVersion === next.releaseVersion &&
+          previous.bundles.length === next.bundles.length &&
+          previous.bundles.every((bundle, index) => bundle === next.bundles[index])) return;
+      this.activate(next);
+      this.notify();
     } catch {
-      // Silent fallback: never crash host app when CDN is unreachable
+      // No partial bundle set has been committed. Keep the last working snapshot.
+    } finally {
+      refresh.finish();
     }
   }
 
@@ -497,6 +447,7 @@ export class LingoPulseClient {
   }
 
   destroy(): void {
+    ++this.loadGeneration;
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
