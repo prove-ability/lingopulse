@@ -1,4 +1,5 @@
 import type {
+  ActiveExperiment,
   EnvironmentName,
   EvaluatedVariantStat,
   Manifest,
@@ -285,7 +286,16 @@ export type ReleaseReview = ReleaseDiff & {
   activeDefaultLocale: string | null;
   experimentCount: number;
   experimentsChanged: boolean;
+  experiments?: ActiveExperiment[];
 };
+
+function validExperiment(exp: ActiveExperiment) {
+  return exp && typeof exp.id === 'string' && typeof exp.namespace === 'string' &&
+    typeof exp.stringKey === 'string' && Number.isFinite(exp.trafficPercent) && Array.isArray(exp.variants) &&
+    exp.variants.every(v => v && typeof v.key === 'string' && v.messages &&
+      typeof v.messages === 'object' && !Array.isArray(v.messages) &&
+      Object.values(v.messages).every(message => typeof message === 'string'));
+}
 export type PublishInput =
   | { env: EnvironmentName; reviewToken: string; requestId: string; notes?: never }
   | { env: 'prod'; reviewToken: string; notes?: string; requestId?: never }
@@ -666,6 +676,9 @@ export class LingoPulseApiClient {
         (result.activeDefaultLocale !== null && typeof result.activeDefaultLocale !== 'string') ||
         !Number.isSafeInteger(result.experimentCount) || result.experimentCount < 0 ||
         typeof result.experimentsChanged !== 'boolean' ||
+        ((result.experimentCount > 0 || result.experiments !== undefined) &&
+          (!Array.isArray(result.experiments) || result.experiments.length !== result.experimentCount ||
+            !result.experiments.every(validExperiment))) ||
         (result.pendingRequest !== null && !validRequest(result.pendingRequest)) ||
         (result.activeVersion !== null && !Number.isInteger(result.activeVersion))) {
       throw new Error('Invalid release comparison');

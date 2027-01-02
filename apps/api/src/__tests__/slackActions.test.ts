@@ -167,10 +167,17 @@ it('refuses invalid Slack credentials, malformed callbacks and non-private reply
   expect(await audit()).toHaveLength(1);
 });
 
-it.each(['edit', 'revoke', 'unlink'])('rechecks the reviewed revision and role at publication (%s)', async change => {
+it.each(['edit', 'experiment', 'revoke', 'unlink'])('rechecks the reviewed revision and role at publication (%s)', async change => {
   const { owner, api, preview, click, audit, save, messages } = await fixture();
   const confirm = await preview();
   if (change === 'edit') await save('Unreviewed change');
+  else if (change === 'experiment') await pg.exec(`
+    INSERT INTO experiments(environment_id, string_key_id, name, status)
+    SELECT e.id, k.id, 'Experiment', 'running' FROM environments e
+      JOIN string_keys k ON k.project_id = e.project_id WHERE e.name = 'prod';
+    INSERT INTO experiment_variants(experiment_id, variant_key, messages)
+    SELECT id, v, jsonb_build_object('en', v) FROM experiments CROSS JOIN (VALUES ('A'),('B')) variants(v);
+  `);
   else put.mockImplementationOnce(async (...args) => {
     if (change === 'unlink') await api('/slack/approvals/link', undefined, owner.token, 'DELETE');
     else await pg.query("UPDATE org_members SET role='viewer' WHERE user_id=$1", [owner.userId]);
@@ -178,6 +185,7 @@ it.each(['edit', 'revoke', 'unlink'])('rechecks the reviewed revision and role a
   });
   await click(confirm);
   expect(await audit()).toMatchObject([{ action: 'request' }]);
+  if (change === 'experiment') expect(put).not.toHaveBeenCalled();
   expect(messages).toHaveLength(1);
   expect([...objects.keys()].some(key => key.endsWith('manifest.json'))).toBe(false);
 });

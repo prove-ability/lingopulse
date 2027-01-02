@@ -20,6 +20,7 @@ import {
 import { shortHash } from '../lib/crypto.js';
 import { createDb, type Database } from '../lib/db.js';
 import { validBundlePart, validBundleNamespace } from '../lib/delivery.js';
+import { experimentQa } from '../lib/experimentQa.js';
 import {
   commitRelease, readReleaseDiff, readReleasePair, type ReleaseComparison, type ReleasePair,
 } from '../lib/releaseDiff.js';
@@ -302,6 +303,7 @@ releaseRoutes.get('/:projectId/releases/diff', async (c) => {
     reviewToken: diff.review_token, pendingRequest: diff.pending_request,
     defaultLocale: diff.default_locale, activeDefaultLocale: diff.manifest_json?.defaultLocale ?? null,
     experimentCount: diff.experiments.length, experimentsChanged: diff.experiments_changed,
+    experiments: diff.experiments,
   });
 });
 
@@ -425,6 +427,22 @@ function prepareBundles(review: ReleaseComparison) {
 
   if (placeholderErrors.length > 0) {
     return { ok: false, error: 'Placeholder validation failed', details: placeholderErrors };
+  }
+  // Review and publish both use these same revision-bound rows. Never read a
+  // fresh source separately from the experiment configuration being shipped.
+  if (review.experiments.length) {
+    const originals = new Map(rows.filter(row => row.locale === review.default_locale)
+      .map(row => [`${row.namespace}:${row.key}`, row]));
+    for (const experiment of review.experiments) {
+      const key = `${experiment.namespace}:${experiment.stringKey}`;
+      const source = originals.get(key);
+      const issue = experimentQa({
+        key, experimentId: experiment.id, sourceText: source?.value, placeholders: source?.placeholders,
+        supportedLocales: review.supported_locales,
+        variants: experiment.variants.map(v => ({ variantKey: v.key, messages: v.messages })),
+      });
+      if (issue) return issue;
+    }
   }
   return { grouped };
 }

@@ -308,7 +308,7 @@ it('compares only saved, publishable translations by namespace, key and locale',
   const base = `/projects/${project.id}`;
   const revision = {
     reviewToken: expect.stringMatching(/^[a-f0-9]{64}$/), pendingRequest: null,
-    defaultLocale: 'ko', activeDefaultLocale: null, experimentCount: 0, experimentsChanged: false,
+    defaultLocale: 'ko', activeDefaultLocale: null, experimentCount: 0, experimentsChanged: false, experiments: [],
   };
   const compare = async (env: string) => {
     const res = await request(base + '/releases/diff?env=' + env);
@@ -809,7 +809,7 @@ it('reports the active release in history and diff even after a deep rollback', 
   put.mockClear();
   expect(await (await request(path + '/diff?env=staging')).json()).toEqual({
     ok: true, env: 'staging', activeVersion: 1, pendingRequest: null, reviewToken: expect.any(String),
-    defaultLocale: 'ko', activeDefaultLocale: 'ko', experimentCount: 0, experimentsChanged: false,
+    defaultLocale: 'ko', activeDefaultLocale: 'ko', experimentCount: 0, experimentsChanged: false, experiments: [],
     changes: [{ namespace: 'common', key: 'title', locale: 'ko', kind: 'changed', before: 'One', after: 'Two' }],
   });
   expect(put).not.toHaveBeenCalled();

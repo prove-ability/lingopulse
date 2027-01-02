@@ -55,3 +55,17 @@ project and environment. It preserves other projects, environments and the
 anonymous ID. No manual browser data reset is required. New snapshots are
 scoped to the CDN base URL, project and environment. If storage is unavailable,
 only immediate mode can display freshly downloaded copy in the current session.
+
+## Experiment locales in 0.2.1
+
+An English experiment can reach `en-GB` through `en`. A Korean-only experiment
+never enrolls that visitor through the project's default language. The regular
+translation still uses the full fallback chain. The same regional rules cover
+`zh-TW` → `zh-Hant` and `zh-CN` → `zh-Hans`.
+
+Every variant must have non-empty text for the selected language. When an older
+manifest has incomplete variants or drops required variables from the regular
+template, the client keeps the regular copy and emits no experiment exposure.
+Switching locales clears the previous conversion assignment. Resolve the copy
+again in the new locale before calling `trackConversion`. Exposures are counted
+once per session, experiment, variant and locale.

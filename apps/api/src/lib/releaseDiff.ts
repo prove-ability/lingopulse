@@ -26,6 +26,7 @@ interface DraftRow {
 export type ReleaseComparison = {
   delivery_key: string;
   default_locale: string;
+  supported_locales: string[];
   environment_id: string;
   activation: string;
   review_token: string;
@@ -81,7 +82,7 @@ export async function readReleaseDiff(
     ), incoming AS (
       SELECT namespace, key, locale, to_jsonb(value) AS value FROM draft
     ), ${changes}
-    SELECT delivery_key, default_locale, environment_id, active_release_id IS NOT NULL AS has_active,
+    SELECT delivery_key, default_locale, supported_locales, environment_id, active_release_id IS NOT NULL AS has_active,
            version_number, manifest_json,
            activation, token AS review_token, pending_request, (SELECT experiments FROM config) AS experiments,
            COALESCE(manifest_json->'activeExperiments', '[]') IS DISTINCT FROM (SELECT experiments FROM config) AS experiments_changed,

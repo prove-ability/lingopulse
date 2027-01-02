@@ -3,6 +3,7 @@ import type { EnvironmentName } from '@lingopulse/core';
 import type { LingoPulseApiClient, PendingRequest, ProjectSummary, PublishInput, ReleaseReview } from '../lib/api';
 import { useDashboardCopy } from '../lib/dashboardMessages';
 import { RequestInfo } from './ReleaseApproval';
+import { ExperimentReview } from './ExperimentReview';
 import { ReleaseAccount } from './ReleaseAccessNotice';
 import { ChangeSummary, ReleaseChanges } from './ReleaseDiffPanel';
 import { ReleaseNote } from './ReleaseNote';
@@ -148,7 +149,7 @@ export function PublishSummary({ review, expanded = false }: { review: ReleaseRe
       {review.activeDefaultLocale && review.defaultLocale !== review.activeDefaultLocale && (
         <Banner kind="warn">{t('history.locale', { from: review.activeDefaultLocale, to: review.defaultLocale })}</Banner>
       )}
-      {review.experimentsChanged && <Banner kind="warn">{t('approval.experiments')}</Banner>}
+      <ExperimentReview review={review} id="release-experiments" />
       <ChangeSummary changes={changes} removalId="prod-deletions" />
       {changes.length ? (
         <details id="prod-review-details" open={expanded}>

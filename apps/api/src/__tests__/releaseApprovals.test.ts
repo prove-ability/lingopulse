@@ -188,16 +188,54 @@ it('requires a replacement after a same-count edit even if a reviewer supplies t
 it('invalidates a pending release if a running experiment changes without a translation edit', async () => {
   const { path, owner, submit, pending } = await team();
   await pg.exec(`
+    INSERT INTO translations(string_key_id, locale, value) SELECT id, 'ko', '첫째' FROM string_keys;
     INSERT INTO experiments(environment_id, string_key_id, name, status)
     SELECT e.id, k.id, 'Experiment', 'running' FROM environments e
       JOIN string_keys k ON k.project_id = e.project_id WHERE e.name = 'prod';
     INSERT INTO experiment_variants(experiment_id, variant_key, messages)
-    SELECT id, 'A', '{"en":"First"}' FROM experiments;
+    SELECT id, v, jsonb_build_object('en', v) FROM experiments CROSS JOIN (VALUES ('A'),('B')) variants(v);
   `);
   const input = await submit();
   await pg.exec(`UPDATE experiment_variants SET messages = '{"en":"Second"}'`);
   expect(await pending()).toMatchObject({ stale: true });
   expect((await request(path, input, owner.token)).status).toBe(409);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('applies experiment QA to editor requests and approval, including legacy pending requests', async () => {
+  const { path, owner, editor, submit, review, pending, audit } = await team();
+  await pg.exec(`
+    INSERT INTO translations(string_key_id, locale, value) SELECT id, 'ko', '안녕 {{user.name}}' FROM string_keys;
+    UPDATE translations SET value = 'First {{user.name}}' WHERE locale = 'en';
+    INSERT INTO experiments(environment_id, string_key_id, name, status)
+    SELECT e.id, k.id, 'Experiment', 'running' FROM environments e
+      JOIN string_keys k ON k.project_id = e.project_id WHERE e.name = 'prod';
+    INSERT INTO experiment_variants(experiment_id, variant_key, messages)
+    SELECT id, v, jsonb_build_object('en', v || ' {{user.name}}') FROM experiments
+      CROSS JOIN (VALUES ('A'),('B')) variants(v);
+  `);
+  const approved = await submit();
+  await pg.exec(`UPDATE projects SET supported_locales = ARRAY['ko']`);
+  expect(await pending()).toMatchObject({ stale: true });
+  expect((await request(path, approved, owner.token)).status).toBe(409);
+  await pg.exec(`
+    UPDATE projects SET supported_locales = ARRAY['ko','en'];
+    UPDATE experiment_variants SET messages = '{"en":"Missing"}' WHERE variant_key = 'B';
+  `);
+  const { reviewToken } = await review();
+  const body = { env: 'prod', reviewToken };
+  const attempted = await request(path + '/requests', body, editor.token);
+  expect(attempted.status).toBe(422);
+  expect(await attempted.json()).toMatchObject({ details: { code: 'EXPERIMENT_QA_FAILED', issues: [
+    { reason: 'missing_placeholders', variantKey: 'B', locale: 'en', missing: ['{{user.name}}'] },
+  ] } });
+
+  // A pending request accepted before experiment validation existed must
+  // still pass QA when its matching revision is approved.
+  await pg.query('UPDATE release_requests SET review_token = $1', [reviewToken]);
+  expect((await request(path, { ...body, requestId: approved.requestId }, owner.token)).status).toBe(422);
+  expect(await audit()).toMatchObject([{ action: 'request', status: 'succeeded' }]);
+  expect(await pending()).toMatchObject({ id: approved.requestId });
   expect(put).not.toHaveBeenCalled();
 });
 
@@ -283,6 +321,7 @@ it.each(['removed', 'viewer'])('requires a new request after the original editor
 it('does not reorder live A/B buckets when approving a copy change to a legacy release', async () => {
   const { path, owner, submit, save } = await team('staging');
   await pg.exec(`
+    INSERT INTO translations(string_key_id, locale, value) SELECT id, 'ko', '첫째' FROM string_keys;
     INSERT INTO experiments(environment_id, string_key_id, name, status)
     SELECT e.id, k.id, 'Checkout', 'running' FROM environments e
       JOIN string_keys k ON k.project_id = e.project_id WHERE e.name = 'staging';

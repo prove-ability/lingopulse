@@ -55,7 +55,10 @@ describe('release approvals', () => {
       await expect(client.getPendingRequest('p', 'dev')).rejects.toThrow('Invalid pending');
     }
     for (const invalid of [{ pendingRequest: undefined }, { pendingRequest: { ...pending, id: '' } },
-      { reviewToken: '' }, { experimentCount: -1 }, { experimentsChanged: 1 }, { defaultLocale: '' }]) {
+      { reviewToken: '' }, { experimentCount: -1 }, { experimentsChanged: 1 }, { defaultLocale: '' },
+      { experimentCount: 1 }, { experimentCount: 1, experiments: [] },
+      { experimentCount: 1, experiments: [{ id: 'exp', namespace: 'shop', stringKey: 'cta', trafficPercent: 60,
+        variants: [{ key: 'a', weight: 50, messages: { en: false } }] }] }]) {
       fetchMock.mockResolvedValueOnce(jsonRes({ ...review, ...invalid }));
       await expect(client.getReleaseDiff('p', 'dev')).rejects.toThrow('Invalid release comparison');
     }

@@ -19,14 +19,33 @@ import {
   requireProjectSecret,
   type AuthVariables,
 } from '../lib/auth.js';
-import { createDb } from '../lib/db.js';
-import { validBundlePart } from '../lib/delivery.js';
+import { createDb, type Database } from '../lib/db.js';
+import { experimentQa } from '../lib/experimentQa.js';
 import { sendSlackNotification } from '../lib/slack.js';
 import type { Env } from '../types.js';
 
 export const experimentRoutes = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 experimentRoutes.use('/:projectId/*', requireProjectSecret);
+
+async function sourceFor(db: Database, projectId: string, keyId: string) {
+  const [source] = await db.select({
+    key: sql<string>`${namespaces.name} || ':' || ${stringKeys.key}`,
+    placeholders: stringKeys.placeholders,
+    supportedLocales: projects.supportedLocales,
+    sourceText: translations.value,
+  }).from(stringKeys)
+    .innerJoin(projects, eq(projects.id, stringKeys.projectId))
+    .innerJoin(namespaces, and(eq(namespaces.id, stringKeys.namespaceId), eq(namespaces.projectId, projectId)))
+    .leftJoin(translations, and(eq(translations.stringKeyId, stringKeys.id), eq(translations.locale, projects.defaultLocale)))
+    .where(and(eq(stringKeys.id, keyId), eq(stringKeys.projectId, projectId), eq(stringKeys.isArchived, false)));
+  return source;
+}
+
+function variantsFor(db: Database, id: string) {
+  return db.select({ variantKey: experimentVariants.variantKey, messages: experimentVariants.messages })
+    .from(experimentVariants).where(eq(experimentVariants.experimentId, id));
+}
 
 /**
  * Lists A/B experiments with variants, aggregated daily stats, and Z-test evaluation.
@@ -55,8 +74,8 @@ experimentRoutes.get('/:projectId/experiments', async (c) => {
     })
     .from(experiments)
     .innerJoin(environments, eq(experiments.environmentId, environments.id))
-    .innerJoin(stringKeys, eq(experiments.stringKeyId, stringKeys.id))
-    .innerJoin(namespaces, eq(stringKeys.namespaceId, namespaces.id))
+    .innerJoin(stringKeys, and(eq(experiments.stringKeyId, stringKeys.id), eq(stringKeys.projectId, projectId)))
+    .innerJoin(namespaces, and(eq(stringKeys.namespaceId, namespaces.id), eq(namespaces.projectId, projectId)))
     .where(
       envName
         ? and(eq(environments.projectId, projectId), eq(environments.name, envName))
@@ -132,11 +151,13 @@ experimentRoutes.post(
   const projectId = c.req.param('projectId');
   const body = await c.req.json<CreateExperimentBody>().catch(() => null);
   if (
-    !body?.env ||
-    !body.stringKeyId ||
-    !body.name?.trim() ||
+    !body || !['dev', 'staging', 'prod'].includes(body.env) ||
+    typeof body.stringKeyId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.stringKeyId) ||
+    typeof body.name !== 'string' || !body.name.trim() ||
+    !Number.isInteger(body.trafficPercent ?? 100) || !Number.isInteger(body.minSamplePerVariant ?? 500) ||
     !Array.isArray(body.variants) ||
-    body.variants.length < 2
+    body.variants.length < 2 ||
+    body.variants.some(v => typeof v?.variantKey !== 'string' || !Number.isInteger(v.weight))
   ) {
     return c.json(
       { ok: false, error: 'env, stringKeyId, name, and at least 2 variants are required' },
@@ -151,6 +172,11 @@ experimentRoutes.post(
     .where(and(eq(environments.projectId, projectId), eq(environments.name, body.env)))
     .limit(1);
   if (!envRow) return c.json({ ok: false, error: 'Environment not found' }, 404);
+
+  const source = await sourceFor(db, projectId, body.stringKeyId);
+  if (!source) return c.json({ ok: false, error: 'String not found' }, 404);
+  const issue = experimentQa({ ...source, variants: body.variants });
+  if (issue) return c.json(issue, 422);
 
   const [created] = await db
     .insert(experiments)
@@ -199,12 +225,22 @@ experimentRoutes.patch(
   const db = createDb(c.env.DATABASE_URL);
   // Scope verification: ensure experiment belongs to this project (prevents cross-project IDOR)
   const [owned] = await db
-    .select({ id: experiments.id })
+    .select({ id: experiments.id, stringKeyId: experiments.stringKeyId })
     .from(experiments)
     .innerJoin(environments, eq(experiments.environmentId, environments.id))
     .where(and(eq(experiments.id, expId), eq(environments.projectId, projectId)))
     .limit(1);
   if (!owned) return c.json({ ok: false, error: 'Experiment not found' }, 404);
+
+  // Keep stop and pause available for legacy experiments that no longer pass QA.
+  if (body.status === 'running') {
+    const [source, variants] = await Promise.all([
+      sourceFor(db, projectId, owned.stringKeyId), variantsFor(db, expId),
+    ]);
+    if (!source) return c.json({ ok: false, error: 'String not found' }, 404);
+    const issue = experimentQa({ ...source, variants, experimentId: expId });
+    if (issue) return c.json(issue, 422);
+  }
 
   const patch: Record<string, unknown> = { status: body.status };
   if (body.status === 'running') patch.startedAt = new Date();
@@ -257,36 +293,27 @@ experimentRoutes.post(
     .limit(1);
   if (!exp) return c.json({ ok: false, error: 'Experiment not found' }, 404);
 
-  const [variant] = await db
-    .select()
-    .from(experimentVariants)
-    .where(
-      and(
-        eq(experimentVariants.experimentId, exp.id),
-        eq(experimentVariants.variantKey, body.variantKey)
-      )
-    )
-    .limit(1);
+  const [source, variants] = await Promise.all([
+    sourceFor(db, projectId, exp.stringKeyId), variantsFor(db, exp.id),
+  ]);
+  if (!source) return c.json({ ok: false, error: 'String not found' }, 404);
+  const variant = variants.find(v => v.variantKey === body.variantKey);
   if (!variant) return c.json({ ok: false, error: 'Variant not found' }, 404);
-  if (!Object.keys(variant.messages ?? {}).every(validBundlePart)) {
-    return c.json({ ok: false, error: 'Invalid locale for CDN delivery' }, 400);
-  }
+  const issue = experimentQa({ ...source, variants, experimentId: exp.id });
+  if (issue) return c.json(issue, 422);
 
-  for (const [locale, value] of Object.entries(variant.messages ?? {})) {
-    if (!value) continue;
-    await db
-      .insert(translations)
-      .values({
-        stringKeyId: exp.stringKeyId,
-        locale,
-        value,
-        status: 'approved',
-      })
-      .onConflictDoUpdate({
-        target: [translations.stringKeyId, translations.locale],
-        set: { value, status: 'approved', updatedAt: new Date() },
-      });
-  }
+  // Promote all tested languages in a single write, leaving other locales alone.
+  await db.insert(translations)
+    .values(Object.entries(variant.messages).map(([locale, value]) => ({
+      stringKeyId: exp.stringKeyId, locale, value, status: 'approved' as const,
+    })))
+    .onConflictDoUpdate({
+      target: [translations.stringKeyId, translations.locale],
+      set: {
+        value: sql`excluded.value`, status: 'approved',
+        version: sql`${translations.version} + 1`, updatedAt: new Date(),
+      },
+    });
 
   await db
     .update(experiments)
