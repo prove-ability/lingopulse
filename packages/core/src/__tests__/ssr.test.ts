@@ -26,16 +26,19 @@ describe('LingoPulseClient SSR-safe hydration', () => {
     vi.unstubAllGlobals();
   });
 
-  it('defers localStorage hydration until hydrateCache() when ssrSafe is true', () => {
-    store.set(
-      'lp_cache_v1:demo:prod',
-      JSON.stringify({
-        releaseVersion: 4,
-        hashes: { 'ko:common': 'h4' },
-        messages: { ko: { common: { 'hero.title': 'OTA 캐시 제목 v4' } } },
-        activeExperiments: [],
-      })
-    );
+  it('defers localStorage hydration until hydrateCache() when ssrSafe is true', async () => {
+    const seed = new LingoPulseClient({
+      project: 'demo', publishableKey: 'pk_live_ssr', locale: 'ko',
+      fetchImpl: async url => Response.json(String(url).endsWith('manifest.json') ? {
+        schemaVersion: 1, project: 'demo', env: 'prod', releaseVersion: 4,
+        defaultLocale: 'ko', publishedAt: '2027-01-01T00:00:00Z', activeExperiments: [],
+        locales: { ko: { common: { hash: 'h4', url: 'https://cdn.example.test/h4.json', bytes: 100 } } },
+      } : {
+        version: 4, locale: 'ko', namespace: 'common', messages: { 'hero.title': 'OTA 캐시 제목 v4' },
+      }),
+    });
+    await seed.load();
+    seed.destroy();
 
     const client = new LingoPulseClient({
       project: 'demo',

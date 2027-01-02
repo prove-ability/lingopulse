@@ -42,12 +42,10 @@ describe('@lingopulse/react SSR & bindings', () => {
   it('keeps initial render identical to SSR fallback even when localStorage has cached OTA copy', () => {
     const store = new Map<string, string>([
       [
-        'lp_cache_v1:ssr-app:prod',
+        'lp_cache_v2:https%3A%2F%2Flingopulse-cdn.proveailab.dev:ssr-app:prod',
         JSON.stringify({
-          releaseVersion: 9,
-          hashes: {},
-          messages: { ko: { common: { title: '캐시된 v9 제목' } } },
-          activeExperiments: [],
+          releaseVersion: 9, defaultLocale: 'ko', activeExperiments: [],
+          bundles: [{ locale: 'ko', namespace: 'common', version: 9, hash: 'h9', messages: { title: '캐시된 v9 제목' } }],
         }),
       ],
     ]);
