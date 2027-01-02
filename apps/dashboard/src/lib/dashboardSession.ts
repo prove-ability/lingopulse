@@ -83,6 +83,7 @@ type SessionOptions = {
   baseUrl: string;
   shared: boolean;
   onExpired: () => void;
+  onProjectAccessLost?: (projectId: string) => void;
 };
 
 async function browserConnection(options: SessionOptions, session: BrowserSession, version: string | null) {
@@ -95,12 +96,15 @@ async function browserConnection(options: SessionOptions, session: BrowserSessio
     return null;
   });
   ensureUnchanged(version);
-  const client = new LingoPulseApiClient({ ...config, onSessionExpired: options.onExpired });
+  const client = new LingoPulseApiClient({
+    ...config, onSessionExpired: options.onExpired, onProjectAccessLost: options.onProjectAccessLost,
+  });
   return { client, user, expiresAt, projects: projects ?? [], projectsFailed: !projects, version };
 }
 
-async function tabConnection(baseUrl: string, token: string, user?: AuthUser | null) {
-  const client = new LingoPulseApiClient({ baseUrl, token });
+async function tabConnection(options: SessionOptions, token: string, user?: AuthUser | null) {
+  const { baseUrl, onProjectAccessLost } = options;
+  const client = new LingoPulseApiClient({ baseUrl, token, onProjectAccessLost });
   const identity = user ?? (token.startsWith('lp_sess_') ? await client.me() : null);
   const projects = await client.listProjects();
   return { client, user: identity, expiresAt: null, projects, projectsFailed: false, version: null };
@@ -121,7 +125,7 @@ export async function connectSession(options: SessionOptions, token: string, use
     signalSessionChange('login');
     return browserConnection(options, session, sessionChange());
   }
-  const connection = await tabConnection(baseUrl, token, user);
+  const connection = await tabConnection(options, token, user);
   try {
     sessionStorage.setItem(TAB_BASE, baseUrl);
     sessionStorage.setItem(TAB_TOKEN, token);
@@ -134,7 +138,7 @@ export async function restoreSession(options: SessionOptions) {
   const saved = tabValue(TAB_TOKEN);
   if (saved && (!shared || !saved.startsWith('lp_sess_'))) {
     try {
-      return await tabConnection(baseUrl, saved);
+      return await tabConnection(options, saved);
     } catch (error) {
       if (error instanceof LingoPulseApiError && error.status === 401) clearTabSession();
       throw error;
@@ -156,3 +160,14 @@ export async function restoreSession(options: SessionOptions) {
 }
 
 export type DashboardSession = Awaited<ReturnType<typeof connectSession>>;
+
+// Access comes from one organization membership, including sibling projects.
+export function dropMembership(session: DashboardSession | null, projectId: string) {
+  if (!session) return null;
+  const revoked = session.projects.find(p => p.id === projectId);
+  if (!revoked) return session;
+  const projects = session.projects.filter(p =>
+    p.id !== projectId && (!revoked.orgId || p.orgId !== revoked.orgId)
+  );
+  return { ...session, projects };
+}
