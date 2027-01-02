@@ -141,11 +141,17 @@ it('rechecks organization membership and role for cookie reads and writes', asyn
   expect((await send(base + '/strings', 'PUT', headers, save)).status).toBe(200);
   expect((await send(base + '/strings', 'PUT', { ...headers, [marker]: 'stale' }, save)).status).toBe(401);
   await pg.query("UPDATE org_members SET role = 'viewer' WHERE user_id = $1", [user.id]);
-  expect((await send(base + '/strings', 'PUT', headers, save)).status).toBe(403);
+  const deniedWrite = await send(base + '/strings', 'PUT', headers, save);
+  expect(deniedWrite.status).toBe(403);
+  expect(await deniedWrite.json()).not.toHaveProperty('details.code', 'PROJECT_MEMBERSHIP_REQUIRED');
   const read = await send(base + '/overview', 'GET', headers);
   expect(read.status).toBe(200);
   expect(read.headers.get('Cache-Control')).toBe('no-store');
   await pg.query('DELETE FROM org_members WHERE user_id = $1', [user.id]);
-  expect((await send(base + '/overview', 'GET', headers)).status).toBe(403);
+  const revoked = await send(base + '/overview', 'GET', headers);
+  expect(revoked.status).toBe(403);
+  expect(await revoked.json()).toMatchObject({
+    ok: false, details: { code: 'PROJECT_MEMBERSHIP_REQUIRED', projectId: id },
+  });
   expect(await (await send('/admin/projects', 'GET', headers)).json()).toEqual({ ok: true, projects: [] });
 });

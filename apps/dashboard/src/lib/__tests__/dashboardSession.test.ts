@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LingoPulseApiClient } from '../api.js';
 import {
-  beginGoogleLogin, clearTabSession, connectSession, forgetCallback, publicLanding,
+  beginGoogleLogin, clearTabSession, connectSession, dropMembership, forgetCallback, publicLanding,
   readLoginTarget, restoreSession, sharedApi, signalSessionChange, tabApiBase,
 } from '../dashboardSession.js';
 import { releaseSearch } from '../releaseLink.js';
@@ -121,6 +121,38 @@ describe('dashboard sessions', () => {
     expect(options.onExpired).not.toHaveBeenCalled();
     await expect(connection.client.listProjects()).rejects.toMatchObject({ status: 401 });
     expect(options.onExpired).toHaveBeenCalledOnce();
+  });
+
+  it('drops all projects in the revoked organization and keeps the other organization signed in', async () => {
+    const allowed = { id: 'other', orgId: 'b' };
+    const list = [{ id: 'target', orgId: 'a' }, allowed, { id: 'sibling', orgId: 'a' }];
+    request.mockResolvedValueOnce(json(session)).mockResolvedValueOnce(json({ ok: true, projects: list }));
+    const connected = await restoreSession(options);
+    const updated = dropMembership(connected, 'target');
+    expect(updated).toMatchObject({ user, projects: [allowed] });
+    expect(updated?.client).toBe(connected?.client);
+    expect(dropMembership(updated, 'target')).toBe(updated);
+    expect(connected?.projects).toEqual(list);
+  });
+
+  it.each([true, false])('only invalidates a confirmed membership loss for the requested project (shared=%s)', async shared => {
+    const onProjectAccessLost = vi.fn();
+    const config = { ...options, shared, onProjectAccessLost };
+    if (shared) request.mockResolvedValueOnce(json(session));
+    request.mockResolvedValueOnce(json(projects));
+    const { client } = await connectSession(config, token, user);
+    const details = { code: 'PROJECT_MEMBERSHIP_REQUIRED', projectId: 'project' };
+    request.mockResolvedValueOnce(json({ error: 'Insufficient role' }, 403))
+      .mockResolvedValueOnce(json({ details }, 503))
+      .mockResolvedValueOnce(json({ details: { ...details, projectId: 'another' } }, 403))
+      .mockResolvedValueOnce(json({ details }, 403));
+    for (const status of [403, 503, 403]) {
+      await expect(client.getReleases('project')).rejects.toMatchObject({ status });
+      expect(onProjectAccessLost).not.toHaveBeenCalled();
+    }
+    await expect(client.getReleaseAudit('project', 'prod')).rejects.toMatchObject({ status: 403, details });
+    expect(onProjectAccessLost).toHaveBeenCalledExactlyOnceWith('project');
+    expect(options.onExpired).not.toHaveBeenCalled();
   });
 
   it('never enrolls an admin token or mixes a bearer with a cookie on project reads', async () => {

@@ -21,7 +21,7 @@ import { Badge, Banner, Button, ThemeToggle, UiLocaleSelect } from './components
 import type { GoogleError } from './lib/loginCallback';
 import { ReleaseAccessNotice } from './components/ReleaseAccessNotice';
 import {
-  beginGoogleLogin, clearTabSession, connectSession, forgetCallback, publicLanding, readLoginTarget,
+  beginGoogleLogin, clearTabSession, connectSession, dropMembership, forgetCallback, publicLanding, readLoginTarget,
   restoreSession, sessionChange, sharedApi, signalSessionChange, tabApiBase, type DashboardSession,
 } from './lib/dashboardSession';
 import { AUTH_UI_COPY } from './lib/landingMessages';
@@ -150,6 +150,11 @@ function AppContent({
     return {
       baseUrl, shared: sharedApi(baseUrl, DEFAULT_API_BASE, window.location.origin),
       onExpired: () => { if (generation.current === attempt) leaveSession(); },
+      onProjectAccessLost: (projectId: string) => {
+        if (generation.current !== attempt) return;
+        setSession(prev => dropMembership(prev, projectId));
+        setSelectedProjectId(id => id === projectId ? null : id);
+      },
     };
   }
 
@@ -213,6 +218,25 @@ function AppContent({
       document.removeEventListener('visibilitychange', check);
     };
   }, [expiresAt, version]);
+
+  // Returning to a Slack review should not require a manual reload to notice revocation.
+  // Only remove access confirmed missing by the server. Never restore a stale project list.
+  useEffect(() => {
+    if (!session?.user || !link || link === 'invalid' || !session.projects.some(p => p.id === link.project)) return;
+    let latest = 0;
+    const recheck = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const read = ++latest;
+      const available = await session.client.listProjects().catch(() => null);
+      if (read !== latest || !available || available.some(p => p.id === link.project)) return;
+      setSession(prev => prev === session ? dropMembership(prev, link.project) : prev);
+    };
+    document.addEventListener('visibilitychange', recheck);
+    return () => {
+      ++latest;
+      document.removeEventListener('visibilitychange', recheck);
+    };
+  }, [session, link]);
 
   function handleGoogleLogin(nextBaseUrl: string) {
     const base = nextBaseUrl.replace(/\/$/, '');

@@ -362,6 +362,7 @@ export interface ApiClientConfig {
   /** Pin each cookie-authenticated request to the account that opened the editor. */
   sessionUserId?: string;
   onSessionExpired?: () => void;
+  onProjectAccessLost?: (projectId: string) => void;
 }
 
 /**
@@ -377,12 +378,14 @@ export class LingoPulseApiClient {
   private readonly fetchImpl: typeof fetch;
   private readonly sessionUserId?: string;
   private readonly onSessionExpired?: () => void;
+  private readonly onProjectAccessLost?: ApiClientConfig['onProjectAccessLost'];
 
   constructor(config: ApiClientConfig) {
     this.baseUrl = (config.baseUrl ?? '').replace(/\/$/, '');
     this.token = config.token.trim();
     this.sessionUserId = config.sessionUserId;
     this.onSessionExpired = config.onSessionExpired;
+    this.onProjectAccessLost = config.onProjectAccessLost;
     if (this.token && this.sessionUserId) throw new Error('Ambiguous authentication');
     // Wrap globalThis.fetch to avoid "Failed to execute 'fetch' on 'Window': Illegal invocation"
     // when invoked as a method (`this.fetchImpl(...)`) in browsers.
@@ -425,6 +428,15 @@ export class LingoPulseApiClient {
 
     if (!res.ok) {
       if (res.status === 401 && this.sessionUserId) this.onSessionExpired?.();
+      // Viewer restrictions are also 403s. Only evict the project named by this request.
+      if (res.status === 403) {
+        const details = parsed?.details as { code?: unknown; projectId?: unknown } | undefined;
+        const target = /^\/api\/v1\/projects\/([^/?]+)/.exec(path)?.[1];
+        if (details?.code === 'PROJECT_MEMBERSHIP_REQUIRED' && typeof details.projectId === 'string' &&
+            target === encodeURIComponent(details.projectId)) {
+          this.onProjectAccessLost?.(details.projectId);
+        }
+      }
       const msg =
         (typeof parsed?.error === 'string' && parsed.error) ||
         `HTTP ${res.status} error`;

@@ -166,7 +166,10 @@ async function authenticateProject(
       .limit(1);
 
     if (!membership) {
-      return c.json({ ok: false, error: 'Forbidden: not a member of this project' }, 403);
+      return c.json({
+        ok: false, error: 'Forbidden: not a member of this project',
+        details: { code: 'PROJECT_MEMBERSHIP_REQUIRED', projectId },
+      }, 403);
     }
 
     c.set('authUser', user);
