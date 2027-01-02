@@ -397,7 +397,7 @@ export class LingoPulseApiClient {
     extraHeaders?: Record<string, string>
   ): Promise<T> {
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...extraHeaders,
     };
     if (this.sessionUserId) headers['X-LingoPulse-Session'] = this.sessionUserId;
