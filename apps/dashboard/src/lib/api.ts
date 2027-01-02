@@ -397,7 +397,8 @@ export class LingoPulseApiClient {
     method: string,
     path: string,
     body?: unknown,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    signal?: AbortSignal
   ): Promise<T> {
     const headers: Record<string, string> = {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -413,6 +414,7 @@ export class LingoPulseApiClient {
       headers,
       credentials: headers['X-LingoPulse-Session'] ? 'include' : 'omit',
       redirect: 'error',
+      signal,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
 
@@ -485,10 +487,10 @@ export class LingoPulseApiClient {
     return res.user;
   }
 
-  async listProjects(): Promise<ProjectSummary[]> {
+  async listProjects(signal?: AbortSignal): Promise<ProjectSummary[]> {
     const res = await this.request<{ ok: true; projects: ProjectSummary[] }>(
       'GET',
-      '/api/v1/admin/projects'
+      '/api/v1/admin/projects', undefined, undefined, signal
     );
     return res.projects;
   }

@@ -22,7 +22,7 @@ import type { GoogleError } from './lib/loginCallback';
 import { ReleaseAccessNotice } from './components/ReleaseAccessNotice';
 import {
   beginGoogleLogin, clearTabSession, connectSession, dropMembership, forgetCallback, publicLanding, readLoginTarget,
-  restoreSession, sessionChange, sharedApi, signalSessionChange, tabApiBase, type DashboardSession,
+  restoreSession, sessionChange, sharedApi, signalSessionChange, tabApiBase, watchReviewAccess, type DashboardSession,
 } from './lib/dashboardSession';
 import { AUTH_UI_COPY } from './lib/landingMessages';
 import {
@@ -223,19 +223,9 @@ function AppContent({
   // Only remove access confirmed missing by the server. Never restore a stale project list.
   useEffect(() => {
     if (!session?.user || !link || link === 'invalid' || !session.projects.some(p => p.id === link.project)) return;
-    let latest = 0;
-    const recheck = async () => {
-      if (document.visibilityState !== 'visible') return;
-      const read = ++latest;
-      const available = await session.client.listProjects().catch(() => null);
-      if (read !== latest || !available || available.some(p => p.id === link.project)) return;
+    return watchReviewAccess(session.client, link.project, () => {
       setSession(prev => prev === session ? dropMembership(prev, link.project) : prev);
-    };
-    document.addEventListener('visibilitychange', recheck);
-    return () => {
-      ++latest;
-      document.removeEventListener('visibilitychange', recheck);
-    };
+    });
   }, [session, link]);
 
   function handleGoogleLogin(nextBaseUrl: string) {

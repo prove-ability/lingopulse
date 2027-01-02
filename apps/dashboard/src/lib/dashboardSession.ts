@@ -171,3 +171,53 @@ export function dropMembership(session: DashboardSession | null, projectId: stri
   );
   return { ...session, projects };
 }
+
+// Focus and visibility events may coincide, or both be missed by an embedded
+// browser. Check only an open review, never refresh the editor or its drafts.
+export function watchReviewAccess(client: LingoPulseApiClient, projectId: string, onLost: () => void) {
+  let timer: number | undefined;
+  let pending: AbortController | undefined;
+
+  function reset() {
+    window.clearTimeout(timer);
+    pending?.abort();
+    pending = undefined;
+  }
+
+  function schedule() {
+    if (document.visibilityState === 'visible') {
+      timer = window.setTimeout(check, 30_000);
+    }
+  }
+
+  async function check() {
+    reset();
+    if (document.visibilityState !== 'visible') return;
+    // Even a stalled request must not prevent the next check.
+    schedule();
+    const read = new AbortController();
+    pending = read;
+    const projects = await client.listProjects(read.signal).catch(() => null);
+    if (read.signal.aborted) return;
+    pending = undefined;
+    if (projects && !projects.some(p => p.id === projectId)) {
+      stop();
+      onLost();
+    }
+  }
+
+  function onFocus() {
+    if (!pending) void check();
+  }
+
+  function stop() {
+    reset();
+    document.removeEventListener('visibilitychange', check);
+    window.removeEventListener('focus', onFocus);
+  }
+
+  document.addEventListener('visibilitychange', check);
+  window.addEventListener('focus', onFocus);
+  schedule();
+  return stop;
+}
